@@ -132,6 +132,7 @@ def enrich_snapshots_with_clinical_context(
 
     placeholders = ", ".join("?" for _ in auth_ids)
 
+    # Only generated SQL placeholders are interpolated; values are bound separately.
     query = f"""
         SELECT
             id,

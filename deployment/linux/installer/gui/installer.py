@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import ipaddress
 import os
-import time
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 NETWORK_MODES = ("Preserve", "LocalOnly", "SecureLan", "Tailscale")

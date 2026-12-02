@@ -248,6 +248,7 @@ def _list_follow_up_snapshots(
 
     placeholders = ", ".join("?" for _ in root_snapshot_ids)
 
+    # Only generated SQL placeholders are interpolated; values are bound separately.
     query = f"""
         SELECT *
         FROM auth_decision_snapshots
@@ -279,6 +280,7 @@ def _list_follow_up_auth_states(
 
     placeholders = ", ".join("?" for _ in auth_ids)
 
+    # Only generated SQL placeholders are interpolated; values are bound separately.
     query = f"""
         SELECT
             id,

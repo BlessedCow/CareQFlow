@@ -36,7 +36,9 @@ def test_gui_import_does_not_require_gtk(gui):
     assert callable(gui.main)
 
 
-@pytest.mark.parametrize("operation", ("install", "upgrade", "repair", "rollback", "uninstall"))
+@pytest.mark.parametrize(
+    "operation", ("install", "upgrade", "repair", "rollback", "uninstall")
+)
 def test_local_only_and_non_network_operations(gui, operation):
     command = gui.build_command(operation, "LocalOnly", "")
     assert command[:3] == ["sudo", "bash", str(gui.INSTALL_SCRIPT)]
@@ -108,12 +110,15 @@ def test_invalid_exit_code_is_rejected(gui, value):
 def test_installer_interruption_signals(
     gui, pid, alive, terminal_return, elapsed, expected
 ):
-    assert gui.interruption_detected(
-        worker_pid=pid,
-        worker_alive=alive,
-        terminal_return=terminal_return,
-        elapsed=elapsed,
-    ) is expected
+    assert (
+        gui.interruption_detected(
+            worker_pid=pid,
+            worker_alive=alive,
+            terminal_return=terminal_return,
+            elapsed=elapsed,
+        )
+        is expected
+    )
 
 
 def test_installer_detection_handles_permission_denied(gui, tmp_path):
@@ -155,7 +160,9 @@ def build_test_archive(path: Path) -> None:
             tar.addfile(info, io.BytesIO(data))
 
 
-@pytest.mark.skipif(shutil.which("dpkg-deb") is None, reason="Debian tooling not installed")
+@pytest.mark.skipif(
+    shutil.which("dpkg-deb") is None, reason="Debian tooling not installed"
+)
 def test_deb_package_contents_and_dependencies(tmp_path):
     archive = tmp_path / "release.tar.gz"
     build_test_archive(archive)
@@ -176,7 +183,10 @@ def test_deb_package_contents_and_dependencies(tmp_path):
     ).stdout
     assert "usr/bin/careqflow-setup" in listing
     assert "usr/share/applications/org.careqflow.Setup.desktop" in listing
-    assert "usr/share/careqflow-setup/deployment/linux/installer/gui/installer.py" in listing
+    assert (
+        "usr/share/careqflow-setup/deployment/linux/installer/gui/installer.py"
+        in listing
+    )
     depends = subprocess.run(
         ["dpkg-deb", "--field", str(deb), "Depends"],
         capture_output=True,
@@ -196,7 +206,9 @@ def test_deb_package_contents_and_dependencies(tmp_path):
             assert line[:10] == "-rw-r--r--", line
 
 
-@pytest.mark.skipif(shutil.which("dpkg-deb") is None, reason="Debian tooling not installed")
+@pytest.mark.skipif(
+    shutil.which("dpkg-deb") is None, reason="Debian tooling not installed"
+)
 def test_deb_rejects_link_members(tmp_path):
     archive = tmp_path / "unsafe.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
@@ -247,8 +259,10 @@ def test_deb_unpack_filters_caches_and_normalizes_permissions(tmp_path):
         builder.unpack_release(archive, tmp_path / "unpacked")
     root = tmp_path / "unpacked"
     assert (root / "backend/authstatus_api/main.py").is_file()
-    assert (root / "backend/authstatus_api/main.py").stat().st_mode & 0o777 == 0o644
-    assert (root / "backend/authstatus_api").stat().st_mode & 0o777 == 0o755
+
+    if sys.platform != "win32":
+        assert (root / "backend/authstatus_api/main.py").stat().st_mode & 0o777 == 0o644
+        assert (root / "backend/authstatus_api").stat().st_mode & 0o777 == 0o755
     assert not (root / "backend/authstatus_api/__pycache__").exists()
     assert not (root / "backend/authstatus_api/.pytest_cache").exists()
     assert not (root / "backend/scripts/debug.pyo").exists()
