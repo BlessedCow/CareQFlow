@@ -5,12 +5,6 @@ const PROGRAMMING_DAY_MAP: Record<string, number[]> = {
   "7 days/week": [0, 1, 2, 3, 4, 5, 6],
 };
 
-const PROGRAMMING_HOURS_MAP: Record<string, number> = {
-  PHP: 6,
-  IOP: 3,
-  OP: 1,
-};
-
 function parseDateOnly(value: string) {
   if (!value) {
     return null;
@@ -41,7 +35,6 @@ export function calculateAuthEndDate(
   const startDate = parseDateOnly(startDateValue);
   const coveredDays = Number(coveredDaysValue);
   const allowedDays = PROGRAMMING_DAY_MAP[programmingDays];
-  const allowedHours = PROGRAMMING_HOURS_MAP[programmingDays];
 
   if (
     !startDate ||

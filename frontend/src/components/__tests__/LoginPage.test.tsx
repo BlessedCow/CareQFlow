@@ -29,6 +29,7 @@ const authSession: AuthSession = {
     password_changed_at: "2026-08-12T00:00:00+00:00",
     must_change_password: false,
     mfa_enabled: false,
+    walkthrough_status: "pending",
   },
   session: {
     expires_at: "2026-08-12T01:00:00+00:00",

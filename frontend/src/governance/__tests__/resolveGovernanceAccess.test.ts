@@ -5,25 +5,27 @@ import type { GovernanceStatus } from "../../api/governance";
 import { resolveGovernanceAccess } from "../resolveGovernanceAccess";
 
 const user: CurrentUser = {
-    id: 1,
-    username: "admin@example.com",
-    role: "Admin",
-    is_active: true,
-    must_change_password: false,
-    mfa_enabled: false,
-    walkthrough_status: "pending",
-    last_login_at: "2026-08-23T09:00:00+00:00",
-    password_changed_at: "2026-08-23T09:00:00+00:00",
-  };
+  id: 1,
+  username: "admin@example.com",
+  role: "Admin",
+  is_active: true,
+  must_change_password: false,
+  mfa_enabled: false,
+  walkthrough_status: "pending",
+  last_login_at: "2026-08-23T09:00:00+00:00",
+  password_changed_at: "2026-08-23T09:00:00+00:00",
+};
 
 const incompleteGovernance: GovernanceStatus = {
   required_version: 1,
+  required_document_revision: "governance-attestation-v1",
   current: false,
   attestation: null,
 };
 
 const currentGovernance: GovernanceStatus = {
   required_version: 1,
+  required_document_revision: "governance-attestation-v1",
   current: true,
   attestation: {
     id: 1,
@@ -34,6 +36,7 @@ const currentGovernance: GovernanceStatus = {
     accepted_by_username: "admin@example.com",
     accepted_at: "2026-08-23T09:00:00+00:00",
     app_version: "0.2.0",
+    document_revision: "governance-attestation-v1",
   },
 };
 

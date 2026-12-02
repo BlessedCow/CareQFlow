@@ -24,6 +24,7 @@ const acceptedAttestation: GovernanceAttestation = {
   accepted_by_username: "admin@example.com",
   accepted_at: "2026-08-23T09:00:00+00:00",
   app_version: "0.2.0",
+  document_revision: "governance-attestation-v1",
 };
 
 function renderPage({

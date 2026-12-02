@@ -2,7 +2,6 @@ import { useState } from "react";
 
 import type { AuthEvent } from "../api/authEvents";
 import type { AuthRequest } from "../types/auth";
-import type { NewAuthFormState } from "./useAuthorizationForm";
 
 interface UseAuthorizationSelectionArgs {
   resetNewAuthForm: () => void;

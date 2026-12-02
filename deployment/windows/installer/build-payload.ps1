@@ -380,14 +380,14 @@ try {
         -ErrorAction SilentlyContinue
 
     Invoke-CheckedCommand `
-        -Executable $npmCommand.Source `
+        -Executable $npmCommand.Name `
         -Arguments @("ci") `
         -FailureMessage (
         "Frontend dependency installation failed."
     )
 
     Invoke-CheckedCommand `
-        -Executable $npmCommand.Source `
+        -Executable $npmCommand.Name `
         -Arguments @("run", "build") `
         -FailureMessage "Frontend production build failed."
 }
