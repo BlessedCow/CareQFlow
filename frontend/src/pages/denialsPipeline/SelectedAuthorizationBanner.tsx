@@ -1,44 +1,22 @@
 import type { AuthRequest } from "../../types/auth";
-import { cn } from "../../utils/cn";
+import { SectionPanel } from "../../components/ui/SectionPanel";
+import { Button } from "../../components/ui/Button";
+import { formatDateOnly, formatValue } from "../../components/authorizations/recordFormatting";
 
-interface SelectedAuthorizationBannerProps {
+export function SelectedAuthorizationBanner({ selectedAuth, onBack, busy }: {
   selectedAuth: AuthRequest;
-  darkMode: boolean;
-}
-
-export function SelectedAuthorizationBanner({
-  selectedAuth,
-  darkMode,
-}: SelectedAuthorizationBannerProps) {
+  onBack: () => void;
+  busy: boolean;
+}) {
   return (
-    <div
-      className={cn(
-        "mb-6 rounded-xl border p-4",
-        darkMode
-          ? "border-amber-800 bg-amber-950/30"
-          : "border-amber-200 bg-amber-50"
-      )}
-    >
-      <div className="text-sm font-semibold">Selected authorization</div>
-
-      <div
-        className={cn(
-          "mt-1 text-sm",
-          darkMode ? "text-amber-100" : "text-amber-800"
-        )}
-      >
-        {selectedAuth.patientId} • {selectedAuth.facility} •{" "}
-        {selectedAuth.payer} • {selectedAuth.loc}
+    <SectionPanel title="Selected authorization">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0"><h3 className="break-words text-lg font-semibold">{selectedAuth.patientId}</h3><p className="mt-1 text-xs text-[color:var(--cqf-text-secondary)]">{selectedAuth.facility} · {selectedAuth.payer} · {selectedAuth.loc}</p></div>
+        <Button disabled={busy} onClick={onBack}>Back to Dashboard</Button>
       </div>
-
-      <p
-        className={cn(
-          "mt-2 text-xs",
-          darkMode ? "text-amber-200/80" : "text-amber-700"
-        )}
-      >
-        Update denial, P2P, appeal, or retro auth details for this authorization.
-      </p>
-    </div>
+      <dl className="mt-3 grid grid-cols-2 gap-3 text-[13px] lg:grid-cols-4">
+        {[ ["Payer reference",formatValue(selectedAuth.authNumber)], ["Authorization type",formatValue(selectedAuth.authType)], ["Current status",selectedAuth.status], ["Requested / approved days",`${selectedAuth.requestedDays} / ${selectedAuth.approvedDays}`], ["Denied days", formatValue(selectedAuth.deniedDays)], ["Authorization start", formatDateOnly(selectedAuth.dateStr)], ["Last covered day", formatDateOnly(selectedAuth.authEndDate)] ].map(([label,value]) => <div key={label}><dt className="text-xs text-[color:var(--cqf-text-secondary)]">{label}</dt><dd className="mt-1 break-words font-medium">{value}</dd></div>)}
+      </dl>
+    </SectionPanel>
   );
 }

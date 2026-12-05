@@ -1,5 +1,39 @@
 # Security Policy
 
+<details>
+<summary>On this page</summary>
+
+- [Supported Versions](#supported-versions)
+- [Reporting a Security Issue](#reporting-a-security-issue)
+- [Sensitive Data Rules](#sensitive-data-rules)
+- [Local Secrets](#local-secrets)
+- [Current Security Controls](#current-security-controls)
+- [Authentication](#authentication)
+- [Roles and Authorization](#roles-and-authorization)
+- [Session Security](#session-security)
+- [Cookie Security](#cookie-security)
+- [CSRF Protection](#csrf-protection)
+- [Governance Attestation](#governance-attestation)
+- [Encryption Model](#encryption-model)
+- [Field-Level Encryption](#field-level-encryption)
+- [SQLCipher Database Encryption](#sqlcipher-database-encryption)
+- [Database and Storage Paths](#database-and-storage-paths)
+- [Backup Security](#backup-security)
+- [Automated Backup Scheduling](#automated-backup-scheduling)
+- [PDF Intake Security](#pdf-intake-security)
+- [Audit Logging](#audit-logging)
+- [Operational Logging](#operational-logging)
+- [Error Handling](#error-handling)
+- [Private HTTPS Deployment](#private-https-deployment)
+- [Service Accounts and Permissions](#service-accounts-and-permissions)
+- [Upgrade and Rollback Security](#upgrade-and-rollback-security)
+- [Screenshots and Demonstrations](#screenshots-and-demonstrations)
+- [Dependency and Code Review](#dependency-and-code-review)
+- [Threat Model and Risk Register](#threat-model-and-risk-register)
+- [Production Readiness](#production-readiness)
+
+</details>
+
 CareQFlow is a local-first healthcare workflow application intended for private development, testing, and controlled deployment.
 
 It includes authentication, role-based authorization, TOTP multi-factor authentication, remembered-device MFA, single-session enforcement, inactivity-based session controls, CSRF protection, versioned governance attestation, encrypted storage, encrypted backups, audit logging, log sanitization, isolated PDF extraction, private HTTPS deployment, browser security headers, dependency checks, and backup scheduling support.
@@ -247,6 +281,8 @@ The current trusted-device lifetime is 30 days.
 A remembered device suppresses the TOTP step only while its trusted-device record and cookie remain valid. It does not create a persistent authenticated session.
 
 ## Roles and Authorization
+
+Personal notes are owner-scoped and writable by all authenticated application roles. Admin inspection and removal of other users' notes and Admin registered-name review alerts have separate backend permissions. Review names and note contents are field-encrypted. Alert status polling is non-touching so it does not extend session lifetime. Authorization voiding is distinct from Admin-only permanent deletion, which requires MFA verification. See [notes and alerts](docs/workflows/notes-and-alerts.md) and [authorization workflow](docs/workflows/authorization-workflow.md).
 
 CareQFlow currently supports:
 
@@ -682,7 +718,7 @@ Caddy serves the built frontend and proxies `/api` through HTTPS.
 
 The Caddy configuration also applies browser security headers, including Content Security Policy, frame denial, content-type sniffing protection, referrer policy, permissions policy, and HSTS.
 
-The packaged private deployment uses Caddy's internal certificate authority. Packaged Windows and Linux installations may run in local-only mode or Secure LAN mode.
+The packaged private deployment uses Caddy's internal certificate authority. Packaged Windows and Linux installations may run in Local Only, Secure LAN or Tailscale mode. Tailscale mode requires an existing connected tailnet, a validated host Tailscale IPv4 origin and separately managed tailnet access controls.
 
 Local-only installations use:
 

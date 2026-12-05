@@ -32,15 +32,28 @@ function getErrorMessage(action: string, response: Response) {
 }
 
 export async function fetchAuthDocuments(
-  authId: string
+  authId: string,
+  signal?: AbortSignal
 ): Promise<AuthDocumentRecord[]> {
-  const response = await authenticatedFetch(documentUrl(authId));
+  const response = await authenticatedFetch(documentUrl(authId), { signal });
 
   if (!response.ok) {
     throw new Error(getErrorMessage("load authorization documents", response));
   }
 
   const data = (await response.json()) as AuthDocumentListResponse;
+  if (
+    !Array.isArray(data?.documents) ||
+    data.documents.some(
+      (record) =>
+        !record ||
+        String(record.auth_id) !== authId ||
+        !Number.isSafeInteger(record.id) ||
+        record.id <= 0
+    )
+  ) {
+    throw new Error("Invalid authorization document response.");
+  }
   return data.documents;
 }
 
@@ -69,7 +82,16 @@ export async function uploadAuthDocument(
     throw new Error(getErrorMessage("upload authorization document", response));
   }
 
-  return (await response.json()) as AuthDocumentRecord;
+  const record = (await response.json()) as AuthDocumentRecord;
+  if (
+    !record ||
+    String(record.auth_id) !== authId ||
+    !Number.isSafeInteger(record.id) ||
+    record.id <= 0
+  ) {
+    throw new Error("Invalid authorization document response.");
+  }
+  return record;
 }
 
 export async function deleteAuthDocument(
@@ -86,30 +108,53 @@ export async function deleteAuthDocument(
   if (!response.ok) {
     throw new Error(getErrorMessage("delete authorization document", response));
   }
+  const result = await response.json();
+  if (result?.deleted !== true || result.id !== documentId) {
+    throw new Error("Invalid authorization document deletion response.");
+  }
 }
 
 export async function downloadAuthDocument(
-    authId: string,
-    documentRecord: AuthDocumentRecord
-  ): Promise<void> {
-    const response = await authenticatedFetch(
-      documentUrl(authId, `/${documentRecord.id}/pdf`)
+  authId: string,
+  documentRecord: AuthDocumentRecord,
+  signal?: AbortSignal
+): Promise<void> {
+  if (String(documentRecord.auth_id) !== authId) {
+    throw new Error("Invalid authorization document reference.");
+  }
+  signal?.throwIfAborted();
+  const response = await authenticatedFetch(
+    documentUrl(authId, `/${documentRecord.id}/pdf`),
+    { signal }
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      getErrorMessage("download authorization document", response)
     );
-  
-    if (!response.ok) {
-      throw new Error(getErrorMessage("download authorization document", response));
-    }
-  
-    const blob = await response.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    const link = window.document.createElement("a");
-  
+  }
+
+  if (
+    response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !==
+    "application/pdf"
+  ) {
+    throw new Error("Invalid authorization PDF response.");
+  }
+
+  const blob = await response.blob();
+  signal?.throwIfAborted();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = window.document.createElement("a");
+
+  try {
     link.href = objectUrl;
     link.download =
       documentRecord.original_filename || "authorization-document.pdf";
     link.rel = "noopener noreferrer";
     window.document.body.appendChild(link);
     link.click();
+  } finally {
     link.remove();
     URL.revokeObjectURL(objectUrl);
   }
+}

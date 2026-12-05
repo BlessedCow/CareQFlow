@@ -1,95 +1,63 @@
-import { useEffect, useMemo, useState } from 'react';
-import { subDays } from 'date-fns';
+import { useEffect, useMemo, useState } from "react";
+import { dateRangeLabel, localDateKey, previousDateRange, resolveDateRange, type DateRange } from "../utils/dateRanges";
 
-import type {
-  LocFilter,
-  WorkQueueFilter,
-} from '../components/Filters';
-import type { AuthRequest } from '../types/auth';
+import type { LocFilter, WorkQueueFilter } from "../components/Filters";
+import type { AuthRequest } from "../types/auth";
+import { normalizeLoc } from "../utils/levelOfCare";
 
-export type DateRange = '7d' | '30d' | '90d' | 'all';
+export type { DateRange } from "../utils/dateRanges";
 
-function matchesWorkQueueFilter(item: AuthRequest, workQueueFilter: WorkQueueFilter) {
-  if (workQueueFilter === 'All') {
+function matchesWorkQueueFilter(
+  item: AuthRequest,
+  workQueueFilter: WorkQueueFilter
+) {
+  if (workQueueFilter === "All") {
     return true;
   }
 
-  if (workQueueFilter === 'Needs Action') {
+  if (workQueueFilter === "Needs Action") {
     return (
-      item.status === 'Pending' ||
-      item.status === 'P2P' ||
-      item.status === 'Appealed' ||
-      item.status === 'Denied' ||
-      (item.status === 'Approved' && item.approvedDays < item.requestedDays)
+      item.status === "Pending" ||
+      item.status === "P2P" ||
+      item.status === "Appealed" ||
+      item.status === "Denied" ||
+      (item.status === "Approved" && item.approvedDays < item.requestedDays)
     );
   }
 
-  if (workQueueFilter === 'Partial Approvals') {
-    return item.status === 'Approved' && item.approvedDays < item.requestedDays;
+  if (workQueueFilter === "Partial Approvals") {
+    return item.status === "Approved" && item.approvedDays < item.requestedDays;
   }
 
   return item.status === workQueueFilter;
 }
 
-function normalizeLoc(loc: string): LocFilter {
-  const normalizedLoc = loc.trim().toLowerCase();
-
-  if (normalizedLoc === 'dtx' || normalizedLoc.includes('detox')) {
-    return 'DTX';
-  }
-
-  if (
-    normalizedLoc === 'rtc' ||
-    normalizedLoc.includes('residential')
-  ) {
-    return 'RTC';
-  }
-
-  if (normalizedLoc === 'php') {
-    return 'PHP';
-  }
-
-  if (normalizedLoc === 'iop') {
-    return 'IOP';
-  }
-
-  return 'UNKNOWN';
-}
-
 function matchesLocFilter(item: AuthRequest, locFilter: LocFilter) {
-  if (locFilter === 'All') {
+  if (locFilter === "All") {
     return true;
   }
 
-  return normalizeLoc(String(item.loc ?? '')) === locFilter;
-}
-
-function getDateRangeDays(range: DateRange) {
-  if (range === '7d') {
-    return 7;
-  }
-
-  if (range === '90d') {
-    return 90;
-  }
-
-  return 30;
+  return normalizeLoc(item.loc) === locFilter;
 }
 
 function getComparisonPeriodLabel(range: DateRange) {
-  if (range === 'all') {
-    return 'Showing all authorization records';
+  if (typeof range === "object") {
+    const previous = previousDateRange(range);
+    return previous ? `Compared with ${dateRangeLabel(previous)}` : "Comparison unavailable";
   }
-  
-  if (range === '7d') {
-    return 'Compared with the previous 7 days';
-  }
-
-  if (range === '90d') {
-    return 'Compared with the previous 90 days';
+  if (range === "all") {
+    return "Showing all authorization records";
   }
 
-  return 'Compared with the previous 30 days';
+  if (range === "7d") {
+    return "Compared with the previous 7 days";
+  }
+
+  if (range === "90d") {
+    return "Compared with the previous 90 days";
+  }
+
+  return "Compared with the previous 30 days";
 }
 
 interface UseAuthorizationFiltersArgs {
@@ -103,95 +71,57 @@ export function useAuthorizationFilters({
   facilityOptions,
   insuranceOptions,
 }: UseAuthorizationFiltersArgs) {
-  const [dateRange, setDateRange] = useState<DateRange>('30d');
-  const [selectedFacility, setSelectedFacility] = useState('All');
-  const [selectedInsurance, setSelectedInsurance] = useState('All');
-  const [selectedLoc, setSelectedLoc] = useState<LocFilter>('All');
-  const [selectedWorkQueue, setSelectedWorkQueue] = useState<WorkQueueFilter>('All');
+  const [dateRange, setDateRange] = useState<DateRange>("30d");
+  const [selectedFacility, setSelectedFacility] = useState("All");
+  const [selectedInsurance, setSelectedInsurance] = useState("All");
+  const [selectedLoc, setSelectedLoc] = useState<LocFilter>("All");
+  const [selectedWorkQueue, setSelectedWorkQueue] =
+    useState<WorkQueueFilter>("All");
+
+  const calendarData = useMemo(() => authRequests.filter((item) =>
+    (selectedFacility === "All" || item.facility === selectedFacility) &&
+    (selectedInsurance === "All" || item.payer === selectedInsurance) &&
+    matchesLocFilter(item, selectedLoc) && matchesWorkQueueFilter(item, selectedWorkQueue)
+  ), [authRequests, selectedFacility, selectedInsurance, selectedLoc, selectedWorkQueue]);
 
   const filteredData = useMemo(() => {
-    const today = new Date();
-    const daysToSubtract =
-      dateRange === 'all' ? null : getDateRangeDays(dateRange);
-    const startDate =
-      daysToSubtract === null ? null : subDays(today, daysToSubtract);
-  
-    return authRequests.filter((item) => {
-      const inDateRange =
-        startDate === null ||
-        (item.date >= startDate && item.date <= today);
-      const matchFacility =
-        selectedFacility === 'All' ||
-        item.facility === selectedFacility;
-      const matchInsurance =
-        selectedInsurance === 'All' ||
-        item.payer === selectedInsurance;
-      const matchLoc = matchesLocFilter(item, selectedLoc);
-      const matchWorkQueue = matchesWorkQueueFilter(
-        item,
-        selectedWorkQueue,
-      );
-  
-      return (
-        inDateRange &&
-        matchFacility &&
-        matchInsurance &&
-        matchLoc &&
-        matchWorkQueue
-      );
+    const bounds = resolveDateRange(dateRange);
+    return calendarData.filter((item) => {
+      const day = localDateKey(item.date);
+      return dateRange === "all" || (!!bounds && day >= bounds.start && day <= bounds.end);
     });
-  }, [
-    authRequests,
-    dateRange,
-    selectedFacility,
-    selectedInsurance,
-    selectedLoc,
-    selectedWorkQueue,
-  ]);
+  }, [calendarData, dateRange]);
 
   const comparisonFilteredData = useMemo(() => {
-    if (dateRange === 'all') {
+    if (dateRange === "all") {
       return [];
     }
-    const today = new Date();
-    const daysToSubtract = getDateRangeDays(dateRange);
-    const currentStartDate = subDays(today, daysToSubtract);
-    const previousStartDate = subDays(currentStartDate, daysToSubtract);
-
-    return authRequests.filter((item) => {
-      const inPreviousDateRange = item.date >= previousStartDate && item.date < currentStartDate;
-      const matchFacility = selectedFacility === 'All' || item.facility === selectedFacility;
-      const matchInsurance = selectedInsurance === 'All' || item.payer === selectedInsurance;
-      const matchLoc = matchesLocFilter(item, selectedLoc);
-      const matchWorkQueue = matchesWorkQueueFilter(item, selectedWorkQueue);
-
-      return (
-        inPreviousDateRange &&
-        matchFacility &&
-        matchInsurance &&
-        matchLoc &&
-        matchWorkQueue
-      );
+    const current = resolveDateRange(dateRange);
+    const previous = current ? previousDateRange(current) : null;
+    if (!previous) return [];
+    return calendarData.filter((item) => {
+      const day = localDateKey(item.date);
+      return day >= previous.start && day <= previous.end;
     });
-  }, [authRequests, dateRange, selectedFacility, selectedInsurance, selectedWorkQueue]);
+  }, [calendarData, dateRange]);
 
   const handleClearFilters = () => {
-    setDateRange('30d');
-    setSelectedFacility('All');
-    setSelectedInsurance('All');
-    setSelectedWorkQueue('All');
-    setSelectedLoc('All');
+    setDateRange("30d");
+    setSelectedFacility("All");
+    setSelectedInsurance("All");
+    setSelectedWorkQueue("All");
+    setSelectedLoc("All");
   };
 
   useEffect(() => {
     if (!facilityOptions.includes(selectedFacility)) {
-      setSelectedFacility('All');
+      setSelectedFacility("All");
     }
   }, [facilityOptions, selectedFacility]);
 
   useEffect(() => {
     if (!insuranceOptions.includes(selectedInsurance)) {
-      setSelectedInsurance('All');
+      setSelectedInsurance("All");
     }
   }, [insuranceOptions, selectedInsurance]);
 
@@ -207,6 +137,7 @@ export function useAuthorizationFilters({
     selectedWorkQueue,
     setSelectedWorkQueue,
     filteredData,
+    calendarData,
     comparisonFilteredData,
     comparisonPeriodLabel: getComparisonPeriodLabel(dateRange),
     handleClearFilters,

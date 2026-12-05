@@ -1,5 +1,47 @@
 # Users and Security
 
+<details>
+<summary>On this page</summary>
+
+- [Roles](#roles)
+- [Least Privilege](#least-privilege)
+- [User Administration](#user-administration)
+- [Account Names](#account-names)
+- [Create a User Through the Web Interface](#create-a-user-through-the-web-interface)
+- [Temporary Passwords](#temporary-passwords)
+- [Required Password Change](#required-password-change)
+- [Password Policy](#password-policy)
+- [First-Time Admin Setup](#first-time-admin-setup)
+- [Governance Attestation](#governance-attestation)
+- [Password Storage](#password-storage)
+- [Multi-Factor Authentication](#multi-factor-authentication)
+- [Remembered Devices](#remembered-devices)
+- [Admin MFA Reset](#admin-mfa-reset)
+- [Login](#login)
+- [Single Active Session](#single-active-session)
+- [Server-Side Sessions](#server-side-sessions)
+- [Inactivity Timeout](#inactivity-timeout)
+- [Browser Activity and Session Extension](#browser-activity-and-session-extension)
+- [Session Renewal](#session-renewal)
+- [Cross-Tab Session Behavior](#cross-tab-session-behavior)
+- [Cookie and CSRF Security](#cookie-and-csrf-security)
+- [Production Origin](#production-origin)
+- [Logout](#logout)
+- [Change Your Own Password](#change-your-own-password)
+- [Reset Another User's Password](#reset-another-users-password)
+- [Change Another User's Role](#change-another-users-role)
+- [Deactivate a User](#deactivate-a-user)
+- [Reactivate a User](#reactivate-a-user)
+- [User Offboarding](#user-offboarding)
+- [Periodic Access Review](#periodic-access-review)
+- [Shared and Service Accounts](#shared-and-service-accounts)
+- [Audit Events](#audit-events)
+- [Security Monitoring](#security-monitoring)
+- [Current Limitations](#current-limitations)
+- [Common Problems](#common-problems)
+
+</details>
+
 CareQFlow uses local application accounts, role-based access control, Argon2id password hashing, TOTP multi-factor authentication (MFA), browser-managed cookies, server-side sessions, CSRF protection, and versioned governance attestation.
 
 This guide covers the application account lifecycle and the security controls that affect users and administrators.
@@ -53,6 +95,8 @@ Read Only access can still expose sensitive information and should be approved, 
 Read Only users cannot use PDF intake preview.
 
 ## Least Privilege
+
+Read Only users may manage their own personal notes and reminders without gaining authorization write permissions. Admins may inspect or remove other users' notes. The Alerts workspace is Admin-only. See [notes and alerts](../workflows/notes-and-alerts.md).
 
 Assign the lowest role that supports the user's work:
 

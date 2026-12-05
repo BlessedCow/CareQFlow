@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fetchDenialInsights } from "../../api/denialInsights";
@@ -165,8 +165,20 @@ describe("DenialInsightsPage", () => {
     await waitFor(() => {
       expect(mockedFetchDenialInsights).toHaveBeenCalledWith({
         dimensions: ["insurance"],
-      });
+      }, expect.any(AbortSignal));
     });
+  });
+
+  it("queries inclusive custom calendar dates and clears them with all dates", async () => {
+    render(<DenialInsightsPage darkMode={false} />);
+    await screen.findByText("Payer A");
+    fireEvent.click(screen.getByRole("button", { name: "Choose custom date range" }));
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "09/01/2026" } });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "09/30/2026" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply range" }));
+    await waitFor(() => expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith({ dimensions: ["insurance"], start_at: "2026-09-01", end_at: "2026-09-30" }, expect.any(AbortSignal)));
+    fireEvent.change(screen.getByRole("combobox", { name: "Decision date range" }), { target: { value: "all" } });
+    await waitFor(() => expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith({ dimensions: ["insurance"] }, expect.any(AbortSignal)));
   });
 
   it("supports multiple dimensions", async () => {
@@ -183,7 +195,7 @@ describe("DenialInsightsPage", () => {
     await waitFor(() => {
       expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith({
         dimensions: ["insurance", "loc"],
-      });
+      }, expect.any(AbortSignal));
     });
   });
 
@@ -347,7 +359,7 @@ describe("DenialInsightsPage", () => {
       expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith({
         dimensions: ["insurance"],
         include_evidence_calculation: true,
-      });
+      }, expect.any(AbortSignal));
     });
 
     expect(await screen.findByText(/Sample strength:/)).toBeInTheDocument();
@@ -372,5 +384,48 @@ describe("DenialInsightsPage", () => {
 
     expect(screen.getByText("33.3%")).toBeInTheDocument();
   });
+
+  it("aborts superseded queries and ignores their late responses", async () => {
+    let resolveOld!: (value: ReturnType<typeof responseFor>) => void;
+    mockedFetchDenialInsights.mockReset();
+    mockedFetchDenialInsights.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }));
+    mockedFetchDenialInsights.mockResolvedValueOnce(responseFor(["insurance", "loc"]));
+    render(<DenialInsightsPage darkMode={false} />);
+    const signal = mockedFetchDenialInsights.mock.calls[0][1];
+    fireEvent.click(screen.getByRole("checkbox", { name: "Level of Care" }));
+    expect(signal?.aborted).toBe(true);
+    expect(await screen.findByText("RTC")).toBeInTheDocument();
+    await act(async () => resolveOld({ ...responseFor(), groups: [], evaluations: [] }));
+    expect(screen.getByText("RTC")).toBeInTheDocument();
+  });
+
+  it("keeps the query cohort unchanged when filtering displayed results", async () => {
+    render(<DenialInsightsPage darkMode={false} />);
+    await screen.findByText("Payer A");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search grouped results" }), { target: { value: "missing" } });
+    expect(screen.getByText("No grouped results match the display filters.")).toBeInTheDocument();
+    expect(mockedFetchDenialInsights).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search grouped results" }), { target: { value: "payer a" } });
+    expect(screen.getByText("Payer A")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Elevated vs baseline only" }));
+    expect(screen.getByText("No grouped results match the display filters.")).toBeInTheDocument();
+  });
+
+  it("allows retry after a failed query", async () => {
+    mockedFetchDenialInsights.mockRejectedValueOnce(new Error("Analysis unavailable"));
+    render(<DenialInsightsPage darkMode={false} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Analysis unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Payer A")).toBeInTheDocument();
+  });
+
+  it("aborts an outstanding query on unmount", () => {
+    mockedFetchDenialInsights.mockImplementationOnce(() => new Promise(() => {}));
+    const view = render(<DenialInsightsPage darkMode={false} />);
+    const signal = mockedFetchDenialInsights.mock.calls[0][1];
+    view.unmount();
+    expect(signal?.aborted).toBe(true);
+  });
+
 
 });

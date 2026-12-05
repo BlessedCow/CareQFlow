@@ -13,14 +13,10 @@ const BASE_TIME = new Date("2026-07-27T12:00:00.000Z");
 
 const mockedRenewCurrentSession = vi.mocked(renewCurrentSession);
 
-type SessionTimeoutManagerProps = ComponentProps<
-  typeof SessionTimeoutManager
->;
+type SessionTimeoutManagerProps = ComponentProps<typeof SessionTimeoutManager>;
 
 function expirationAfter(seconds: number): string {
-  return new Date(
-    BASE_TIME.getTime() + seconds * 1000
-  ).toISOString();
+  return new Date(BASE_TIME.getTime() + seconds * 1000).toISOString();
 }
 
 function renderSessionTimeoutManager(
@@ -49,14 +45,11 @@ function renderSessionTimeoutManager(
     onSessionExpired,
     onLogout,
     onWarningVisibilityChange,
-
   };
 }
 
 function StatefulSessionTimeoutManager() {
-  const [expiresAt, setExpiresAt] = useState(
-    expirationAfter(60)
-  );
+  const [expiresAt, setExpiresAt] = useState(expirationAfter(60));
 
   return (
     <SessionTimeoutManager
@@ -72,9 +65,7 @@ function StatefulSessionTimeoutManager() {
 }
 
 function ActivityUpdatedSessionTimeoutManager() {
-  const [expiresAt, setExpiresAt] = useState(
-    expirationAfter(60)
-  );
+  const [expiresAt, setExpiresAt] = useState(expirationAfter(60));
 
   return (
     <>
@@ -116,13 +107,9 @@ describe("SessionTimeoutManager", () => {
       showTimer: true,
     });
 
-    expect(
-      screen.getByText("Session: 10:00")
-    ).toBeInTheDocument();
+    expect(screen.getByText("Session: 10:00")).toBeInTheDocument();
 
-    expect(
-      screen.queryByRole("dialog")
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("hides the countdown when the timer preference is disabled", () => {
@@ -131,13 +118,9 @@ describe("SessionTimeoutManager", () => {
       showTimer: false,
     });
 
-    expect(
-      screen.queryByText(/Session:/)
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Session:/)).not.toBeInTheDocument();
 
-    expect(
-      screen.queryByRole("dialog")
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("shows the warning when one minute remains", () => {
@@ -151,9 +134,9 @@ describe("SessionTimeoutManager", () => {
       })
     ).toBeInTheDocument();
 
-    expect(
-      screen.getByText(/You will be signed out in/)
-    ).toHaveTextContent("1:00");
+    expect(screen.getByText(/You will be signed out in/)).toHaveTextContent(
+      "1:00"
+    );
   });
 
   it("shows the mandatory warning when the countdown is hidden", () => {
@@ -162,9 +145,7 @@ describe("SessionTimeoutManager", () => {
       showTimer: false,
     });
 
-    expect(
-      screen.queryByText(/Session:/)
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Session:/)).not.toBeInTheDocument();
 
     expect(
       screen.getByRole("dialog", {
@@ -223,15 +204,11 @@ describe("SessionTimeoutManager", () => {
     });
 
     expect(mockedRenewCurrentSession).toHaveBeenCalledTimes(1);
-    expect(onSessionRenewed).toHaveBeenCalledWith(
-      renewedExpiration
-    );
+    expect(onSessionRenewed).toHaveBeenCalledWith(renewedExpiration);
   });
 
   it("shows an error when session renewal fails", async () => {
-    mockedRenewCurrentSession.mockRejectedValue(
-      new Error("Renewal failed.")
-    );
+    mockedRenewCurrentSession.mockRejectedValue(new Error("Renewal failed."));
 
     renderSessionTimeoutManager({
       expiresAt: expirationAfter(60),
@@ -247,17 +224,13 @@ describe("SessionTimeoutManager", () => {
       await Promise.resolve();
     });
 
-    expect(
-      screen.getByRole("alert")
-    ).toHaveTextContent(
+    expect(screen.getByRole("alert")).toHaveTextContent(
       "The session could not be extended. Save your work and try again."
     );
   });
 
   it("disables the warning actions while renewal is in progress", async () => {
-    let resolveRenewal:
-      | ((value: { expires_at: string }) => void)
-      | undefined;
+    let resolveRenewal: ((value: { expires_at: string }) => void) | undefined;
 
     mockedRenewCurrentSession.mockImplementation(
       () =>
@@ -318,48 +291,74 @@ describe("SessionTimeoutManager", () => {
       await Promise.resolve();
     });
 
-    expect(
-      screen.queryByRole("dialog")
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-    expect(
-      screen.getByText("Session: 10:00")
-    ).toBeInTheDocument();
+    expect(screen.getByText("Session: 10:00")).toBeInTheDocument();
   });
 
   it("resets the warning when authenticated activity extends the session", () => {
     render(<ActivityUpdatedSessionTimeoutManager />);
-  
+
     expect(
       screen.getByRole("dialog", {
         name: "Your session is about to expire",
       })
     ).toBeInTheDocument();
-  
-    expect(
-      screen.getByText("Session: 1:00")
-    ).toBeInTheDocument();
-  
+
+    expect(screen.getByText("Session: 1:00")).toBeInTheDocument();
+
     fireEvent.click(
       screen.getByRole("button", {
         name: "Simulate authenticated activity",
       })
     );
-  
-    expect(
-      screen.queryByRole("dialog")
-    ).not.toBeInTheDocument();
-  
-    expect(
-      screen.getByText("Session: 10:00")
-    ).toBeInTheDocument();
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    expect(screen.getByText("Session: 10:00")).toBeInTheDocument();
   });
   it("reports when the mandatory warning becomes visible", () => {
-    const { onWarningVisibilityChange } =
-      renderSessionTimeoutManager({
-        expiresAt: expirationAfter(60),
-      });
-  
+    const { onWarningVisibilityChange } = renderSessionTimeoutManager({
+      expiresAt: expirationAfter(60),
+    });
+
     expect(onWarningVisibilityChange).toHaveBeenCalledWith(true);
+  });
+  it("renders the header countdown without a floating overlay", () => {
+    renderSessionTimeoutManager({
+      placement: "header",
+      showTimer: true,
+    });
+
+    const timer = screen.getByText("Session: 10:00");
+
+    expect(timer).toBeInTheDocument();
+    expect(timer).not.toHaveClass("fixed");
+    expect(timer).not.toHaveClass("bottom-4");
+    expect(timer).not.toHaveClass("right-4");
+    expect(timer).toHaveClass("tabular-nums");
+  });
+
+  it("preserves the mandatory warning when using header placement", () => {
+    renderSessionTimeoutManager({
+      placement: "header",
+      expiresAt: expirationAfter(60),
+      showTimer: false,
+    });
+
+    expect(screen.queryByText(/Session:/)).not.toBeInTheDocument();
+
+    const dialog = screen.getByRole("dialog", {
+      name: "Your session is about to expire",
+    });
+
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveClass("fixed", "z-[60]");
+
+    expect(
+      screen.getByRole("button", {
+        name: "Continue session",
+      })
+    ).toBeEnabled();
   });
 });

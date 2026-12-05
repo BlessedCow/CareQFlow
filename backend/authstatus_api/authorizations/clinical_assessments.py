@@ -20,6 +20,10 @@ class InvalidClinicalAssessmentError(ClinicalAssessmentError):
     pass
 
 
+class ClinicalAssessmentHasDocumentsError(ClinicalAssessmentError):
+    pass
+
+
 def _parse_timestamp(value: str) -> str:
     normalized = value.strip()
 
@@ -388,6 +392,20 @@ def delete_clinical_assessment(
     with get_conn() as conn:
         if not require_writable_auth(conn, auth_id):
             return False
+
+        linked_document = conn.execute(
+            """
+            SELECT 1 FROM auth_documents
+            WHERE auth_id = ? AND assessment_id = ?
+            LIMIT 1
+            """,
+            (auth_id, assessment_id),
+        ).fetchone()
+
+        if linked_document is not None:
+            raise ClinicalAssessmentHasDocumentsError(
+                "Remove supporting documents before deleting this assessment."
+            )
 
         cursor = conn.execute(
             """

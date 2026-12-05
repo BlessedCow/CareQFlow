@@ -1,5 +1,16 @@
 # Roadmap
 
+<details>
+<summary>On this page</summary>
+
+- [Current State](#current-state)
+- [Recently Completed](#recently-completed)
+- [Next Priorities](#next-priorities)
+- [Later Work](#later-work)
+- [Release Philosophy](#release-philosophy)
+
+</details>
+
 CareQFlow is under active development. The core authorization workflow, local authentication, MFA, session hardening, governance controls, encrypted storage and backups, PDF-assisted intake, packaged Windows and Linux deployment workflows, Windows and Linux Secure LAN hosting and client onboarding, an Android client, controlled upgrades, and failed-upgrade rollback workflows are in place.
 
 The current focus is release hardening, deployment validation, upgrade safety, maintainability, broader testing, and operational maturity.
@@ -60,6 +71,12 @@ CareQFlow currently includes:
 Packaged production deployments keep the CareQFlow API bound to the loopback interface and use Caddy to serve the frontend and proxy `/api` requests through private HTTPS.
 
 ## Recently Completed
+
+### Authorization workflow and usability
+
+CareQFlow 0.7.2 includes clinical assessment attachments, decision history and follow-up lineage, voided authorization management, denial analytics, improved PDF intake review, personal notes and reminders, Admin registered-name alerts, role-specific walkthroughs and consistent light/dark styling. Frontend code splitting and derived-data reuse reduce repeated work; database indexes and narrower metadata and summary queries reduce unnecessary data retrieval.
+
+The Linux GTK4 setup launcher and Debian setup package complement the command-line installer. Windows and Linux installers support optional Tailscale access using an existing connected tailnet.
 
 ### Session security and MFA
 
@@ -454,7 +471,7 @@ Remaining follow-up includes:
 
 - Android client validation against a Secure LAN-hosted instance
 - Broader multi-device session and concurrency validation
-- Optional Tailscale-based private remote access without public port forwarding
+- Continued Tailscale deployment validation and operational guidance
 - Additional operational guidance for server-address changes and client re-onboarding
 
 The SQLCipher database must remain host-local rather than being placed on a network share.

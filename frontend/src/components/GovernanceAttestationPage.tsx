@@ -1,5 +1,5 @@
 import { Activity, ShieldCheck } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 
 import {
   acceptGovernanceAttestation,
@@ -56,7 +56,7 @@ export function GovernanceAttestationPage({
     acknowledgeDeviceAndExportSafeguards &&
     acknowledgeTestDataRequirements;
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSubmissionError(null);
 

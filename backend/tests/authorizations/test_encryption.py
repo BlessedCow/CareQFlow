@@ -143,6 +143,8 @@ def test_rotate_field_encryption_data_rotates_authorization_fields(
         "event_notes": 0,
         "mfa_secrets": 0,
         "documents": 0,
+        "personal_notes": 0,
+        "registered_name_reviews": 0,
     }
 
     with get_conn() as conn:
@@ -188,6 +190,8 @@ def test_rotate_field_encryption_data_skips_current_key_values(
         "event_notes": 0,
         "mfa_secrets": 0,
         "documents": 0,
+        "personal_notes": 0,
+        "registered_name_reviews": 0,
     }
 
 
@@ -654,6 +658,8 @@ def test_rotate_field_encryption_data_rotates_event_notes(
         "event_notes": 1,
         "mfa_secrets": 0,
         "documents": 0,
+        "personal_notes": 0,
+        "registered_name_reviews": 0,
     }
 
     with get_conn() as conn:
@@ -720,6 +726,8 @@ def test_rotate_field_encryption_data_rotates_mfa_secret(
         "event_notes": 0,
         "mfa_secrets": 1,
         "documents": 0,
+        "personal_notes": 0,
+        "registered_name_reviews": 0,
     }
 
     with get_conn() as conn:
@@ -794,6 +802,8 @@ def test_rotate_field_encryption_data_rotates_document(
         "event_notes": 0,
         "mfa_secrets": 0,
         "documents": 1,
+        "personal_notes": 0,
+        "registered_name_reviews": 0,
     }
 
     with get_conn() as conn:
@@ -962,6 +972,8 @@ def test_audit_failure_reports_rotation_as_completed(
         "event_notes": 1,
         "mfa_secrets": 1,
         "documents": 1,
+        "personal_notes": 0,
+        "registered_name_reviews": 0,
     }
 
     def create_backup() -> Path:
@@ -1217,6 +1229,8 @@ def test_backup_verification_rotation_and_audit_run_in_order(
         "event_notes": 1,
         "mfa_secrets": 1,
         "documents": 1,
+        "personal_notes": 0,
+        "registered_name_reviews": 0,
     }
 
     def create_backup() -> Path:

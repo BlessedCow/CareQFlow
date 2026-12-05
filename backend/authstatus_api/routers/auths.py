@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from authstatus_api.audit.service import audit_field_names, record_audit_event
 from authstatus_api.authorizations.clinical_assessments import (
+    ClinicalAssessmentHasDocumentsError,
     InvalidClinicalAssessmentError,
     create_clinical_assessment,
     delete_clinical_assessment,
@@ -19,6 +20,7 @@ from authstatus_api.authorizations.decision_snapshots import (
     list_auth_decision_snapshots,
 )
 from authstatus_api.authorizations.documents import (
+    ASSESSMENT_DOCUMENT_TYPE,
     AuthDocumentLimitError,
     InvalidAuthDocumentError,
     InvalidAuthDocumentTypeError,
@@ -51,11 +53,14 @@ from authstatus_api.authorizations.records import (
     void_auth,
 )
 from authstatus_api.authorizations.state import VoidedAuthorizationError
+from authstatus_api.notes.registered_name_reviews import queue_registered_name_reviews
 from authstatus_api.pdf_intake.request_body import (
     PdfRequestBodyTooLargeError,
     read_pdf_request_body,
 )
 from authstatus_api.schemas import (
+    AssessmentDocumentListResponse,
+    AssessmentDocumentRecord,
     AuthCreate,
     AuthDecisionSnapshotCreate,
     AuthDecisionSnapshotListResponse,
@@ -109,7 +114,7 @@ def _raise_document_error(
     *,
     status_code: int,
     detail: str,
-) -> None:
+) -> NoReturn:
     raise HTTPException(
         status_code=status_code,
         detail=detail,
@@ -182,6 +187,7 @@ def create_auth_record(
         conn: object,
         record: dict,
     ) -> None:
+        queue_registered_name_reviews(conn, record, payload_data, current_user, request)
         record_audit_event(
             action="auth.create",
             resource_type="auth",
@@ -317,7 +323,7 @@ async def create_auth_document_record(
             detail="The uploaded document must be a PDF.",
         )
 
-    except VoidedAuthorizationError as exc:
+    except (ClinicalAssessmentHasDocumentsError, VoidedAuthorizationError) as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
@@ -420,6 +426,7 @@ def update_auth_record(
         conn: object,
         record: dict,
     ) -> None:
+        queue_registered_name_reviews(conn, record, payload_data, current_user, request)
         record_audit_event(
             action="auth.update",
             resource_type="auth",
@@ -998,7 +1005,10 @@ def delete_clinical_assessment_record(
             assessment_id,
             before_commit=audit_delete_clinical_assessment,
         )
-    except VoidedAuthorizationError as exc:
+    except (
+        ClinicalAssessmentHasDocumentsError,
+        VoidedAuthorizationError,
+    ) as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
@@ -1014,6 +1024,196 @@ def delete_clinical_assessment_record(
         deleted=True,
         id=assessment_id,
     )
+
+
+@router.get(
+    "/{auth_id}/clinical-assessments/{assessment_id}/documents",
+    response_model=AssessmentDocumentListResponse,
+)
+def read_assessment_document_records(
+    auth_id: int,
+    assessment_id: int,
+    request: Request,
+    response: Response,
+    current_user: dict = ReadAuthUser,
+) -> AssessmentDocumentListResponse:
+    documents = list_auth_documents(auth_id, assessment_id=assessment_id)
+
+    if documents is None:
+        _raise_document_error(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Clinical assessment not found.",
+        )
+
+    record_audit_event(
+        action="clinical_assessment_document.list",
+        resource_type="clinical_assessment_document",
+        user=current_user,
+        metadata={
+            "auth_id": auth_id,
+            "assessment_id": assessment_id,
+            "result_count": len(documents),
+        },
+        request=request,
+    )
+    response.headers.update(NO_STORE_HEADERS)
+    return AssessmentDocumentListResponse(
+        documents=[
+            AssessmentDocumentRecord.model_validate(document) for document in documents
+        ]
+    )
+
+
+@router.post(
+    "/{auth_id}/clinical-assessments/{assessment_id}/documents",
+    response_model=AssessmentDocumentRecord,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_assessment_document_record(
+    auth_id: int,
+    assessment_id: int,
+    request: Request,
+    response: Response,
+    filename: str = "",
+    current_user: dict = WriteAuthUser,
+) -> AssessmentDocumentRecord:
+    _validate_pdf_content_type(request)
+
+    def audit_create_document(conn: object, document: dict) -> None:
+        record_audit_event(
+            action="clinical_assessment_document.create",
+            resource_type="clinical_assessment_document",
+            resource_id=document["id"],
+            user=current_user,
+            metadata={
+                "auth_id": auth_id,
+                "assessment_id": assessment_id,
+                "file_size_bytes": document["file_size_bytes"],
+            },
+            request=request,
+            conn=conn,
+        )
+
+    try:
+        pdf_bytes = await read_pdf_request_body(request)
+        document = create_auth_document(
+            auth_id,
+            assessment_id=assessment_id,
+            document_type=ASSESSMENT_DOCUMENT_TYPE,
+            original_filename=filename,
+            pdf_bytes=pdf_bytes,
+            before_commit=audit_create_document,
+        )
+    except PdfRequestBodyTooLargeError:
+        _raise_document_error(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="The uploaded PDF exceeds the allowed file size.",
+        )
+    except AuthDocumentLimitError:
+        _raise_document_error(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Authorization document storage limit exceeded.",
+        )
+    except InvalidAuthDocumentError:
+        _raise_document_error(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The uploaded document must be a PDF.",
+        )
+    except VoidedAuthorizationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+            headers=NO_STORE_HEADERS,
+        ) from exc
+
+    if document is None:
+        _raise_document_error(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Clinical assessment not found.",
+        )
+
+    response.headers.update(NO_STORE_HEADERS)
+    return AssessmentDocumentRecord.model_validate(document)
+
+
+@router.get(
+    "/{auth_id}/clinical-assessments/{assessment_id}/documents/{document_id}/pdf"
+)
+def download_assessment_document_pdf(
+    auth_id: int,
+    assessment_id: int,
+    document_id: int,
+    request: Request,
+    current_user: dict = ReadAuthUser,
+) -> Response:
+    result = get_auth_document_pdf(auth_id, document_id, assessment_id=assessment_id)
+    if result is None:
+        _raise_document_error(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Clinical assessment document not found.",
+        )
+
+    document, pdf_bytes = result
+    record_audit_event(
+        action="clinical_assessment_document.download",
+        resource_type="clinical_assessment_document",
+        resource_id=document_id,
+        user=current_user,
+        metadata={"auth_id": auth_id, "assessment_id": assessment_id},
+        request=request,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers=_download_headers(document["original_filename"]),
+    )
+
+
+@router.delete(
+    "/{auth_id}/clinical-assessments/{assessment_id}/documents/{document_id}",
+    response_model=DeleteResponse,
+)
+def delete_assessment_document_record(
+    auth_id: int,
+    assessment_id: int,
+    document_id: int,
+    request: Request,
+    response: Response,
+    current_user: dict = WriteAuthUser,
+) -> DeleteResponse:
+    def audit_delete_document(conn: object) -> None:
+        record_audit_event(
+            action="clinical_assessment_document.delete",
+            resource_type="clinical_assessment_document",
+            resource_id=document_id,
+            user=current_user,
+            metadata={"auth_id": auth_id, "assessment_id": assessment_id},
+            request=request,
+            conn=conn,
+        )
+
+    try:
+        deleted = delete_auth_document(
+            auth_id,
+            document_id,
+            assessment_id=assessment_id,
+            before_commit=audit_delete_document,
+        )
+    except VoidedAuthorizationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+            headers=NO_STORE_HEADERS,
+        ) from exc
+
+    if not deleted:
+        _raise_document_error(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Clinical assessment document not found.",
+        )
+
+    response.headers.update(NO_STORE_HEADERS)
+    return DeleteResponse(deleted=True, id=document_id)
 
 
 @router.get(

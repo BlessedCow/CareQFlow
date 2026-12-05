@@ -45,6 +45,22 @@ export interface WorkflowStatusItem {
     | "overdue";
 }
 
+export interface WorkflowFocus {
+  tone: WorkflowStatusItem["tone"];
+  reviewDue: boolean;
+  lcd: boolean;
+}
+
+export const workflowFocusLabels: Record<WorkflowFocus["tone"], string> = {
+  overdue: "Overdue Items",
+  due: "Due Soon",
+  pending: "Pending Auths",
+  p2p: "P2P Needed",
+  appeal: "Appeals Pending",
+  denied: "Denied Auths",
+  complete: "Approved Auths",
+};
+
 function parseDateOnly(value?: string) {
   if (!value) {
     return null;
@@ -99,7 +115,7 @@ function isActiveWorkflowStatus(item: AuthRequest) {
 
 export function getDatedWorkflowItems(
   data: AuthRequest[],
-  workflowFilters: WorkflowFilterSettings
+  workflowFilters: Pick<WorkflowFilterSettings, "reviewDue" | "lcd">
 ): DatedWorkflowItem[] {
   const items: DatedWorkflowItem[] = [];
 
@@ -129,7 +145,7 @@ export function getDatedWorkflowItems(
       });
     }
 
-    if (shouldShowLcd && !lcdMatchesReviewDue) {
+    if (shouldShowLcd && !(shouldShowReviewDue && lcdMatchesReviewDue)) {
       items.push({
         filterKey: "lcd",
         auth,
@@ -141,9 +157,50 @@ export function getDatedWorkflowItems(
     }
   });
 
-  return items
-    .sort((firstItem, secondItem) => firstItem.daysUntil - secondItem.daysUntil)
-    .slice(0, 5);
+  return items.sort(
+    (firstItem, secondItem) => firstItem.daysUntil - secondItem.daysUntil
+  );
+}
+
+const statusByTone = {
+  pending: "Pending",
+  p2p: "P2P",
+  appeal: "Appealed",
+  denied: "Denied",
+  complete: "Approved",
+} as const;
+
+function getWorkflowMatches(
+  data: AuthRequest[],
+  datedItems: DatedWorkflowItem[],
+  tone: WorkflowFocus["tone"]
+) {
+  if (tone === "overdue" || tone === "due") {
+    const matchingEvents = datedItems.filter((item) =>
+      tone === "overdue" ? item.daysUntil < 0 : item.daysUntil >= 0
+    );
+    const ids = new Set(matchingEvents.map((item) => item.auth.id));
+
+    return {
+      records: data.filter((item) => ids.has(item.id)),
+      itemCount: matchingEvents.length,
+    };
+  }
+
+  const records = data.filter((item) => item.status === statusByTone[tone]);
+  return { records, itemCount: records.length };
+}
+
+export function getWorkflowFocusResult(
+  data: AuthRequest[],
+  focus: WorkflowFocus
+) {
+  const datedItems =
+    focus.tone === "overdue" || focus.tone === "due"
+      ? getDatedWorkflowItems(data, focus)
+      : [];
+
+  return getWorkflowMatches(data, datedItems, focus.tone);
 }
 
 export function getWorkflowItems(
@@ -151,18 +208,28 @@ export function getWorkflowItems(
   datedItems: DatedWorkflowItem[],
   workflowFilters: WorkflowFilterSettings
 ): WorkflowStatusItem[] {
-  const overdueCount = datedItems.filter((item) => item.daysUntil < 0).length;
-  const dueSoonCount = datedItems.filter((item) => item.daysUntil >= 0).length;
+  let overdueCount = 0;
+  let dueSoonCount = 0;
+  let pendingCount = 0;
+  let p2pCount = 0;
+  let appealedCount = 0;
+  let deniedCount = 0;
+  let approvedCount = 0;
 
-  const pendingCount = data.filter((item) => item.status === "Pending").length;
-  const p2pCount = data.filter((item) => item.status === "P2P").length;
-  const appealedCount = data.filter(
-    (item) => item.status === "Appealed"
-  ).length;
-  const deniedCount = data.filter((item) => item.status === "Denied").length;
-  const approvedCount = data.filter(
-    (item) => item.status === "Approved"
-  ).length;
+  for (const item of datedItems) {
+    if (item.daysUntil < 0) overdueCount += 1;
+    else if (item.daysUntil >= 0) dueSoonCount += 1;
+  }
+
+  for (const item of data) {
+    switch (item.status) {
+      case "Pending": pendingCount += 1; break;
+      case "P2P": p2pCount += 1; break;
+      case "Appealed": appealedCount += 1; break;
+      case "Denied": deniedCount += 1; break;
+      case "Approved": approvedCount += 1; break;
+    }
+  }
 
   const items: WorkflowStatusItem[] = [];
 

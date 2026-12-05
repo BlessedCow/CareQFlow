@@ -173,7 +173,7 @@ export async function authenticatedFetch(
     credentials: "include",
   });
 
-  notifySessionExpiration(response);
+  if (!init.signal?.aborted) notifySessionExpiration(response);
 
   return response;
 }

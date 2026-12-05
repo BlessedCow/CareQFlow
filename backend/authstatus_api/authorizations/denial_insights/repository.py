@@ -143,13 +143,23 @@ def _list_snapshot_population(
 
     normalized_start: str | None = None
     normalized_end: str | None = None
+    start_is_date = False
+    end_is_date = False
 
     if start_at is not None:
         normalized_start = _parse_timestamp(
             start_at,
             "start_at",
         )
-        clauses.append("decision_at >= ?")
+        start_is_date = (
+            datetime.fromisoformat(normalized_start).date().isoformat()
+            == normalized_start
+        )
+        clauses.append(
+            "substr(decision_at, 1, 10) >= ?"
+            if start_is_date
+            else "decision_at >= ?"
+        )
         params.append(normalized_start)
 
     if end_at is not None:
@@ -157,18 +167,34 @@ def _list_snapshot_population(
             end_at,
             "end_at",
         )
-        clauses.append("decision_at <= ?")
+        end_is_date = (
+            datetime.fromisoformat(normalized_end).date().isoformat()
+            == normalized_end
+        )
+        clauses.append(
+            "substr(decision_at, 1, 10) <= ?"
+            if end_is_date
+            else "decision_at <= ?"
+        )
         params.append(normalized_end)
 
-    if (
-        normalized_start is not None
-        and normalized_end is not None
-        and datetime.fromisoformat(normalized_end)
-        < datetime.fromisoformat(normalized_start)
-    ):
-        raise InvalidDenialInsightsFilterError(
-            "end_at cannot be earlier than start_at."
-        )
+    if normalized_start is not None and normalized_end is not None:
+        start = datetime.fromisoformat(normalized_start)
+        end = datetime.fromisoformat(normalized_end)
+        try:
+            reversed_range = (
+                end.date() < start.date()
+                if start_is_date or end_is_date
+                else end < start
+            )
+        except TypeError as exc:
+            raise InvalidDenialInsightsFilterError(
+                "Timestamp bounds must use compatible timezone information."
+            ) from exc
+        if reversed_range:
+            raise InvalidDenialInsightsFilterError(
+                "end_at cannot be earlier than start_at."
+            )
 
     for field_name, value in (filters or {}).items():
         if field_name not in SUPPORTED_FILTER_FIELDS:

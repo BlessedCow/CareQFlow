@@ -32,6 +32,8 @@ AuthDocumentType = Literal[
     "other",
 ]
 
+ASSESSMENT_DOCUMENT_TYPE = "clinical_assessment"
+
 PDF_CONTENT_TYPE = "application/pdf"
 ENCRYPTED_BYTES_PREFIX = b"enc:"
 DEFAULT_AUTH_DOCUMENT_FILENAME = "authorization-document.pdf"
@@ -156,7 +158,7 @@ def rotate_encrypted_pdf_bytes(
 
 
 def _document_row_to_dict(row: Any) -> dict[str, Any]:
-    return {
+    document = {
         "id": row["id"],
         "auth_id": row["auth_id"],
         "document_type": row["document_type"],
@@ -166,6 +168,9 @@ def _document_row_to_dict(row: Any) -> dict[str, Any]:
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
+    if row["assessment_id"] is not None:
+        document["assessment_id"] = row["assessment_id"]
+    return document
 
 
 def _get_auth_document_usage(conn: Any, auth_id: int) -> tuple[int, int]:
@@ -217,21 +222,39 @@ def validate_auth_document_storage_limits(
         )
 
 
-def list_auth_documents(auth_id: int) -> list[dict[str, Any]] | None:
+def _assessment_belongs_to_auth(conn: Any, auth_id: int, assessment_id: int) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM clinical_assessments WHERE auth_id = ? AND id = ?",
+            (auth_id, assessment_id),
+        ).fetchone()
+        is not None
+    )
+
+
+def list_auth_documents(
+    auth_id: int, *, assessment_id: int | None = None
+) -> list[dict[str, Any]] | None:
     init_db()
 
     if get_auth(auth_id) is None:
         return None
 
     with get_conn() as conn:
+        if assessment_id is not None and not _assessment_belongs_to_auth(
+            conn, auth_id, assessment_id
+        ):
+            return None
+
         rows = conn.execute(
             """
-            SELECT *
+            SELECT id, auth_id, assessment_id, document_type, original_filename,
+                   content_type, file_size_bytes, created_at, updated_at
             FROM auth_documents
-            WHERE auth_id = ?
+            WHERE auth_id = ? AND assessment_id IS ?
             ORDER BY id DESC
             """,
-            (auth_id,),
+            (auth_id, assessment_id),
         ).fetchall()
 
     return [_document_row_to_dict(row) for row in rows]
@@ -243,6 +266,7 @@ def create_auth_document(
     document_type: str,
     original_filename: str | None,
     pdf_bytes: bytes,
+    assessment_id: int | None = None,
     before_commit: Callable[[Any, dict[str, Any]], None] | None = None,
 ) -> dict[str, Any] | None:
     init_db()
@@ -250,13 +274,24 @@ def create_auth_document(
     if get_auth(auth_id) is None:
         return None
 
-    normalized_document_type = normalize_document_type(document_type)
+    normalized_document_type: str
+    if assessment_id is None:
+        normalized_document_type = normalize_document_type(document_type)
+    else:
+        if document_type != ASSESSMENT_DOCUMENT_TYPE:
+            raise InvalidAuthDocumentTypeError("Invalid assessment document type.")
+        normalized_document_type = ASSESSMENT_DOCUMENT_TYPE
     normalized_filename = normalize_filename(original_filename)
     validate_pdf_document(pdf_bytes)
     file_size_bytes = len(pdf_bytes)
 
     with get_conn() as conn:
         if not require_writable_auth(conn, auth_id):
+            return None
+
+        if assessment_id is not None and not _assessment_belongs_to_auth(
+            conn, auth_id, assessment_id
+        ):
             return None
 
         validate_auth_document_storage_limits(
@@ -272,6 +307,7 @@ def create_auth_document(
             """
             INSERT INTO auth_documents (
                 auth_id,
+                assessment_id,
                 document_type,
                 original_filename,
                 content_type,
@@ -280,10 +316,11 @@ def create_auth_document(
                 created_at,
                 updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 auth_id,
+                assessment_id,
                 normalized_document_type,
                 normalized_filename,
                 PDF_CONTENT_TYPE,
@@ -297,7 +334,8 @@ def create_auth_document(
         document_id = int(cursor.lastrowid)
         row = conn.execute(
             """
-            SELECT *
+            SELECT id, auth_id, assessment_id, document_type, original_filename,
+                   content_type, file_size_bytes, created_at, updated_at
             FROM auth_documents
             WHERE id = ?
             """,
@@ -318,18 +356,22 @@ def create_auth_document(
 def get_auth_document(
     auth_id: int,
     document_id: int,
+    *,
+    assessment_id: int | None = None,
 ) -> dict[str, Any] | None:
     init_db()
 
     with get_conn() as conn:
         row = conn.execute(
             """
-            SELECT *
+            SELECT id, auth_id, assessment_id, document_type, original_filename,
+                   content_type, file_size_bytes, created_at, updated_at
             FROM auth_documents
             WHERE id = ?
             AND auth_id = ?
+            AND assessment_id IS ?
             """,
-            (document_id, auth_id),
+            (document_id, auth_id, assessment_id),
         ).fetchone()
 
     if row is None:
@@ -341,6 +383,8 @@ def get_auth_document(
 def get_auth_document_pdf(
     auth_id: int,
     document_id: int,
+    *,
+    assessment_id: int | None = None,
 ) -> tuple[dict[str, Any], bytes] | None:
     init_db()
 
@@ -351,8 +395,9 @@ def get_auth_document_pdf(
             FROM auth_documents
             WHERE id = ?
             AND auth_id = ?
+            AND assessment_id IS ?
             """,
-            (document_id, auth_id),
+            (document_id, auth_id, assessment_id),
         ).fetchone()
 
     if row is None:
@@ -366,6 +411,7 @@ def delete_auth_document(
     auth_id: int,
     document_id: int,
     *,
+    assessment_id: int | None = None,
     before_commit: Callable[[Any], None] | None = None,
 ) -> bool:
     init_db()
@@ -379,8 +425,9 @@ def delete_auth_document(
             DELETE FROM auth_documents
             WHERE id = ?
             AND auth_id = ?
+            AND assessment_id IS ?
             """,
-            (document_id, auth_id),
+            (document_id, auth_id, assessment_id),
         )
 
         deleted = cursor.rowcount > 0

@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
 
 from authstatus_api.settings import Settings
+
+
+def make_settings(**values: object) -> Settings:
+    return cast(Callable[..., Settings], Settings)(**values)
 
 
 def encryption_key() -> str:
@@ -26,7 +32,7 @@ def valid_production_settings(**overrides):
     }
     values.update(overrides)
 
-    return Settings(
+    return make_settings(
         _env_file=None,
         **values,
     )
@@ -38,20 +44,20 @@ def test_default_environment_is_development(monkeypatch):
         raising=False,
     )
 
-    settings = Settings(_env_file=None)
+    settings = make_settings(_env_file=None)
 
     assert settings.app_environment == "development"
 
 
 def test_backup_retention_defaults_are_safe():
-    settings = Settings(_env_file=None)
+    settings = make_settings(_env_file=None)
 
     assert settings.backup_retention_days == 90
     assert settings.backup_minimum_count == 5
 
 
 def test_backup_retention_settings_accept_environment_values():
-    settings = Settings(
+    settings = make_settings(
         _env_file=None,
         AUTHSTATUS_BACKUP_RETENTION_DAYS="60",
         AUTHSTATUS_BACKUP_MINIMUM_COUNT="10",
@@ -78,7 +84,7 @@ def test_backup_retention_settings_reject_values_below_one(
         ValidationError,
         match="greater than or equal to 1",
     ):
-        Settings(
+        make_settings(
             _env_file=None,
             **{
                 setting_name: value,
@@ -97,7 +103,7 @@ def test_backup_retention_settings_reject_non_integer_values(
     setting_name,
 ):
     with pytest.raises(ValidationError):
-        Settings(
+        make_settings(
             _env_file=None,
             **{
                 setting_name: "invalid",
@@ -114,7 +120,7 @@ def test_backup_retention_settings_reject_non_integer_values(
     ],
 )
 def test_supported_environment_values_are_normalized(value):
-    settings = Settings(
+    settings = make_settings(
         _env_file=None,
         AUTHSTATUS_APP_ENVIRONMENT=value,
     )
@@ -135,7 +141,7 @@ def test_unsupported_environment_is_rejected():
         ValidationError,
         match="app_environment must be",
     ):
-        Settings(
+        make_settings(
             _env_file=None,
             AUTHSTATUS_APP_ENVIRONMENT="staging",
         )
@@ -154,14 +160,14 @@ def test_unsupported_environment_is_rejected():
 )
 def test_cors_origins_reject_non_origin_urls(origin):
     with pytest.raises(ValidationError):
-        Settings(
+        make_settings(
             _env_file=None,
             AUTHSTATUS_CORS_ORIGINS=origin,
         )
 
 
 def test_cors_origins_accept_json_environment_list():
-    settings = Settings(
+    settings = make_settings(
         _env_file=None,
         AUTHSTATUS_CORS_ORIGINS=(
             '["http://localhost:5173",' '"https://carequeue.example"]'
@@ -184,14 +190,14 @@ def test_cors_origins_accept_json_environment_list():
 )
 def test_cors_origins_reject_invalid_json_values(value):
     with pytest.raises(ValidationError):
-        Settings(
+        make_settings(
             _env_file=None,
             AUTHSTATUS_CORS_ORIGINS=value,
         )
 
 
 def test_cors_origins_are_normalized():
-    settings = Settings(
+    settings = make_settings(
         _env_file=None,
         AUTHSTATUS_CORS_ORIGINS=(
             "HTTP://LOCALHOST:5173/," "HTTPS://CAREQUEUE.EXAMPLE/"
@@ -209,7 +215,7 @@ def test_cors_origins_reject_normalized_duplicates():
         ValidationError,
         match="CORS origins cannot contain duplicates",
     ):
-        Settings(
+        make_settings(
             _env_file=None,
             AUTHSTATUS_CORS_ORIGINS=(
                 "https://carequeue.example," "HTTPS://CAREQUEUE.EXAMPLE/"
@@ -228,13 +234,13 @@ def test_production_allows_hostname_containing_localhost_text():
 
 
 # def test_session_inactivity_defaults_to_twenty_minutes():
-#    settings = Settings()
+#    settings = make_settings()
 #
 #    assert settings.session_inactivity_minutes == 20
 
 
 def test_session_inactivity_defaults_to_ten_minutes():
-    settings = Settings()
+    settings = make_settings()
 
     assert settings.session_inactivity_minutes == 10
 
@@ -251,7 +257,7 @@ def test_session_inactivity_rejects_out_of_range_values(
     minutes,
 ):
     with pytest.raises(ValidationError):
-        Settings(
+        make_settings(
             AUTHSTATUS_SESSION_INACTIVITY_MINUTES=minutes,
         )
 
@@ -268,7 +274,7 @@ def test_session_inactivity_rejects_out_of_range_values(
 def test_session_inactivity_accepts_supported_values(
     minutes,
 ):
-    settings = Settings(
+    settings = make_settings(
         AUTHSTATUS_SESSION_INACTIVITY_MINUTES=minutes,
     )
 
@@ -405,7 +411,7 @@ def test_production_rejects_invalid_csrf_header_name(
 )
 def test_production_rejects_unsafe_cors_origins(origin):
     with pytest.raises(ValidationError):
-        Settings(
+        make_settings(
             _env_file=None,
             AUTHSTATUS_APP_ENVIRONMENT="production",
             AUTHSTATUS_SESSION_COOKIE_SECURE=True,
@@ -705,7 +711,7 @@ def test_production_rejects_debug_mode():
 
 
 def test_development_allows_debug_mode():
-    settings = Settings(
+    settings = make_settings(
         _env_file=None,
         AUTHSTATUS_APP_ENVIRONMENT="development",
         AUTHSTATUS_APP_DEBUG=True,

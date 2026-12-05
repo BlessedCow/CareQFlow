@@ -733,6 +733,21 @@ def test_get_analytics_summary_counts_records():
     }
 
 
+def test_analytics_summary_does_not_decrypt_unused_identity_fields(monkeypatch):
+    create_auth(make_payload())
+
+    def unexpected_decryption(_value):
+        pytest.fail("Analytics summary must not decrypt identity fields.")
+
+    monkeypatch.setattr(crypto, "decrypt_text", unexpected_decryption)
+
+    summary = get_analytics_summary()
+
+    assert summary["total_auths"] == 1
+    assert summary["by_loc"] == {"RTC": 1}
+    assert summary["waiting_on_clinicals"] == 1
+
+
 @pytest.mark.parametrize(
     ("prefix", "flag", "event_type", "outcome"),
     [

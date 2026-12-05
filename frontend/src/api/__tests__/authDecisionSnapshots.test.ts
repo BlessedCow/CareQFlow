@@ -22,6 +22,7 @@ describe("authorization decision snapshots API", () => {
           snapshots: [
             {
               id: 10,
+              auth_id: 42,
               outcome: "Denied",
             },
           ],
@@ -35,17 +36,20 @@ describe("authorization decision snapshots API", () => {
       )
     );
 
-    const snapshots = await fetchAuthDecisionSnapshots("42");
+    const controller = new AbortController();
+    const snapshots = await fetchAuthDecisionSnapshots("42", controller.signal);
 
     expect(snapshots).toEqual([
       {
         id: 10,
+        auth_id: 42,
         outcome: "Denied",
       },
     ]);
 
     expect(mockedAuthenticatedFetch).toHaveBeenCalledWith(
-      "http://localhost:8000/api/auths/42/decision-snapshots"
+      "http://localhost:8000/api/auths/42/decision-snapshots",
+      { signal: controller.signal, cache: "no-store" }
     );
   });
 
@@ -67,5 +71,14 @@ describe("authorization decision snapshots API", () => {
     await expect(fetchAuthDecisionSnapshots("42")).rejects.toThrow(
       "Auth record not found."
     );
+  });
+  it.each([
+    ["missing list", {}],
+    ["different authorization", { snapshots: [{ id: 10, auth_id: 43 }] }],
+    ["invalid decision ID", { snapshots: [{ id: 0, auth_id: 42 }] }],
+    ["duplicate IDs", { snapshots: [{ id: 10, auth_id: 42 }, { id: 10, auth_id: 42 }] }],
+  ])("rejects an invalid response: %s", async (_label, payload) => {
+    mockedAuthenticatedFetch.mockResolvedValue(new Response(JSON.stringify(payload), { status: 200 }));
+    await expect(fetchAuthDecisionSnapshots("42")).rejects.toThrow("Invalid decision history response.");
   });
 });

@@ -86,6 +86,8 @@ describe("denial insights API", () => {
         headers: {
           "Content-Type": "application/json",
         },
+        cache: "no-store",
+        signal: undefined,
         body: JSON.stringify({
           dimensions: ["insurance"],
           filters: {
@@ -136,4 +138,14 @@ describe("denial insights API", () => {
       })
     ).rejects.toThrow("Unable to load denial insights.");
   });
+  it("forwards the abort signal and disables response caching", async () => {
+    const controller = new AbortController();
+    mockedAuthenticatedFetch.mockResolvedValue(new Response("{}", { status: 200 }));
+    await fetchDenialInsights({ dimensions: ["insurance"] }, controller.signal);
+    expect(mockedAuthenticatedFetch).toHaveBeenCalledWith(
+      "http://localhost:8000/api/denial-insights/query",
+      expect.objectContaining({ cache: "no-store", signal: controller.signal })
+    );
+  });
+
 });

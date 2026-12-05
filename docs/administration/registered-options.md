@@ -1,5 +1,34 @@
 # Registered Options
 
+<details>
+<summary>On this page</summary>
+
+- [Access](#access)
+- [Settings Page](#settings-page)
+- [Categories](#categories)
+- [Built-In `Other`](#built-in-other)
+- [Storage](#storage)
+- [Uniqueness and Normalization](#uniqueness-and-normalization)
+- [Validation](#validation)
+- [API](#api)
+- [Add an Option](#add-an-option)
+- [Remove an Option](#remove-an-option)
+- [Existing Records Are Not Rewritten](#existing-records-are-not-rewritten)
+- [Open Form Behavior](#open-form-behavior)
+- [Sorting](#sorting)
+- [PDF Intake Matching](#pdf-intake-matching)
+- [Matching Limitations](#matching-limitations)
+- [Filter Behavior](#filter-behavior)
+- [Audit Events](#audit-events)
+- [Session and Governance Behavior](#session-and-governance-behavior)
+- [Security Boundary](#security-boundary)
+- [Naming Guidance](#naming-guidance)
+- [Maintenance](#maintenance)
+- [Current Limitations](#current-limitations)
+- [Common Problems](#common-problems)
+
+</details>
+
 CareQFlow uses registered options to keep frequently reused workflow values consistent.
 
 Current categories:
@@ -390,19 +419,11 @@ Do not depend on insertion order.
 
 ## PDF Intake Matching
 
-PDF intake compares extracted facility and insurance values with registered options.
+PDF intake and manual authorization entry compare facility and insurance names against registered options and offer matching or similar-name suggestions. Select the correct registered name when appropriate. An unregistered value requires explicit review; saving the confirmed name can queue a deduplicated Admin review instead of silently adding a registered option.
 
-When a match exists, CareQFlow applies the registered value.
+Admins review pending names in **Alerts**, register an approved option or dismiss the review. Adding a matching registered option clears the corresponding pending review. Insurance matching includes abbreviation and regional-name checks; review warnings carefully before adding similar payer names. Existing historical authorizations are not automatically merged or rewritten.
 
-When no match exists, the review workflow warns that the value is not registered.
-
-The PDF workflow does not automatically create new registered options.
-
-The user must:
-
-- Select an existing option
-- Correct the extracted value
-- Ask an Admin to add an approved option
+See [notes and alerts](../workflows/notes-and-alerts.md).
 
 ## Matching Limitations
 

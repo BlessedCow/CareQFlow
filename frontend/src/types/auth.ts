@@ -53,6 +53,12 @@ export interface AuthRequest {
   daysToDecision?: number;
   authType?: string;
   submissionMethods?: string;
+  portalName?: string;
+  insurancePhone?: string;
+  insuranceFax?: string;
+  faxNumbers?: string;
+  careManagerEnabled?: boolean;
+  careManagerDetails?: string;
   reviewDueDate?: string;
   authEndDate?: string;
   programmingDays?: string;
@@ -69,15 +75,22 @@ export interface AuthRequest {
   p2pRequested?: boolean;
   p2pScheduledAt?: string;
   p2pDeadline?: string;
+  p2pDecidedAt?: string;
   p2pOutcome?: string;
   p2pReviewer?: string;
   p2pNotes?: string;
   appealSubmitted?: boolean;
   appealDeadline?: string;
+  appealDecidedAt?: string;
   appealOutcome?: string;
   appealNotes?: string;
   retroRequested?: boolean;
   retroDeadline?: string;
+  retroDecidedAt?: string;
   retroOutcome?: string;
   retroNotes?: string;
+  retroReviewedFrom?: string;
+  retroReviewedTo?: string;
+  retroReviewedLoc?: string;
+  retroReason?: string;
 }

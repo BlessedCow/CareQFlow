@@ -63,7 +63,7 @@ export function WorkflowFilterControls({
               type="checkbox"
               checked={workflowFilters[filterKey]}
               onChange={() => onToggleFilter(filterKey)}
-              className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              className="h-4 w-4 rounded border-gray-300 text-[color:var(--cqf-accent)] focus:ring-[color:var(--cqf-focus)]"
             />
           </label>
         ))}

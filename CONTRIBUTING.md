@@ -1,5 +1,35 @@
 # Contributing to CareQFlow
 
+<details>
+<summary>On this page</summary>
+
+- [Project Status](#project-status)
+- [Ways to Contribute](#ways-to-contribute)
+- [Before Contributing](#before-contributing)
+- [Privacy and Data Safety](#privacy-and-data-safety)
+- [Screenshots](#screenshots)
+- [Local Files and Generated Artifacts](#local-files-and-generated-artifacts)
+- [Repository Organization](#repository-organization)
+- [Development Setup](#development-setup)
+- [Code Style](#code-style)
+- [Backend Guidelines](#backend-guidelines)
+- [Frontend Guidelines](#frontend-guidelines)
+- [Authentication, MFA, Session, and Governance Changes](#authentication-mfa-session-and-governance-changes)
+- [PDF Intake Changes](#pdf-intake-changes)
+- [Database and Encryption Changes](#database-and-encryption-changes)
+- [Audit and Logging Changes](#audit-and-logging-changes)
+- [Deployment Changes](#deployment-changes)
+- [Testing](#testing)
+- [Manual Testing](#manual-testing)
+- [Documentation Changes](#documentation-changes)
+- [Pull Request Guidelines](#pull-request-guidelines)
+- [Commit Messages](#commit-messages)
+- [Issues](#issues)
+- [Security Concerns](#security-concerns)
+- [Licensing and Contributions](#licensing-and-contributions)
+
+</details>
+
 Thank you for your interest in contributing to CareQFlow.
 
 CareQFlow is a local-first utilization review workflow and authorization management application focused on authorization tracking, payer and facility workflows, timeline events, documentation intake, encrypted storage, audit logging, MFA, session security, governance controls, and operational backup support.
@@ -313,7 +343,7 @@ Install dependencies:
 
 ```bash
 cd frontend
-npm install
+npm ci
 ```
 
 Start the development server:
@@ -581,59 +611,34 @@ systemd files should:
 
 Run the relevant checks before opening a pull request.
 
-### Backend
+From the repository root, with the backend virtual environment active:
 
-From the `backend` directory:
-
-```bash
-pytest tests -n auto -q
+```powershell
+pytest backend/tests -n auto -q; if ($LASTEXITCODE -eq 0) { ruff check backend/authstatus_api backend/scripts backend/tests --fix } else { throw "Backend tests failed." }
 ```
 
-Run Ruff:
+Frontend (after installing locked dependencies):
 
-```bash
-ruff check . --fix
+```powershell
+Push-Location frontend; try { & .\node_modules\.bin\tsc.cmd --noEmit; if ($LASTEXITCODE -ne 0) { throw "TypeScript validation failed." }; & .\node_modules\.bin\vitest.cmd run; if ($LASTEXITCODE -ne 0) { throw "Frontend tests failed." }; & .\node_modules\.bin\vite.cmd build; if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." } } finally { Pop-Location }
 ```
 
-Run Bandit when security-sensitive backend code changes:
+For Linux, use the equivalent commands from the repository root:
 
 ```bash
-bandit -r authstatus_api scripts -c pyproject.toml
+pytest backend/tests -n auto -q && ruff check backend/authstatus_api backend/scripts backend/tests --fix
+(cd frontend && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/vitest run && ./node_modules/.bin/vite build)
 ```
 
-Run the backend dependency audit when dependency or release security is in scope:
+Run focused tests during development and full validation before release. Review the working tree after automated fixes.
 
-```bash
-python -m pip_audit -r requirements.txt
+Run Bandit and dependency audits for security-sensitive changes or releases:
+
+```powershell
+bandit -r backend/authstatus_api backend/scripts -c backend/pyproject.toml
+python -m pip_audit -r backend/requirements.txt
+Push-Location frontend; try { npm.cmd audit --registry=https://registry.npmjs.org/ } finally { Pop-Location }
 ```
-
-### Frontend
-
-From the `frontend` directory:
-
-```bash
-npm test
-npm run build
-npm audit
-```
-
-Run focused Vitest files while developing when a change is limited to a specific page, component, hook, or API client.
-
-### Focused Tests
-
-Run focused tests while developing.
-
-Examples:
-
-```bash
-pytest tests/security -n auto -q
-pytest tests/governance -n auto -q
-pytest tests/authorizations -n auto -q
-pytest tests/pdf_intake -n auto -q
-pytest tests/database_encryption -n auto -q
-```
-
-Then run the complete suite before opening the pull request.
 
 ### Packaged Deployment Validation
 

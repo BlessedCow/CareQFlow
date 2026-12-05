@@ -333,6 +333,26 @@ class AuthDocumentListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class AssessmentDocumentRecord(BaseModel):
+    id: int
+    auth_id: int
+    assessment_id: int
+    document_type: Literal["clinical_assessment"]
+    original_filename: str
+    content_type: str
+    file_size_bytes: int
+    created_at: str
+    updated_at: str
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class AssessmentDocumentListResponse(BaseModel):
+    documents: list[AssessmentDocumentRecord]
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class AuthEventBase(BaseModel):
     event_type: str
     event_date: str
@@ -424,6 +444,7 @@ class AuthEventUpdate(BaseModel):
 class AuthEventRecord(AuthEventBase):
     id: int
     auth_id: int
+    recorded_decision_loc: str | None = None
     created_at: str
     updated_at: str
 

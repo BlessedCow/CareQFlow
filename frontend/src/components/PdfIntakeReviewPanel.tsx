@@ -1,8 +1,15 @@
-import { useEffect, useState } from "react";
+import { useId, useState } from "react";
 
 import type { PdfIntakeCandidate, PdfIntakePreview } from "../api/pdfIntake";
 import type { NewAuthFormState } from "../hooks/useAuthorizationForm";
+import { parseDateOnly } from "../utils/authSchedule";
+import { validateAuthorizationForm } from "../utils/authorizationFormValidation";
 import { cn } from "../utils/cn";
+import { findRegisteredName } from "../utils/registeredNames";
+import { RegisteredNameReview } from "./authorizations/RegisteredNameReview";
+import { Button } from "./ui/Button";
+import { Notice } from "./ui/Notice";
+import { SectionPanel } from "./ui/SectionPanel";
 
 type MemberIdentifierSource = "behavioral_health" | "medical" | "none";
 
@@ -22,132 +29,190 @@ export type PdfIntakeFormValues = Partial<
 
 interface PdfIntakeReviewPanelProps {
   preview: PdfIntakePreview;
-  darkMode: boolean;
+  form: NewAuthFormState;
+  registeredFacilities: readonly string[];
+  registeredInsurances: readonly string[];
+  disabled?: boolean;
   onApply: (values: PdfIntakeFormValues) => void;
   onCancel: () => void;
 }
 
-interface ReviewValues {
-  clientName: string;
-  dateOfBirth: string;
-  facility: string;
-  startDate: string;
-  insurance: string;
-  authorizationPhone: string;
-  medicalMemberId: string;
-  medicalGroupNumber: string;
-  behavioralHealthMemberId: string;
-  behavioralHealthGroupNumber: string;
+type ReviewKey =
+  | "clientName"
+  | "dateOfBirth"
+  | "facility"
+  | "startDate"
+  | "insurance"
+  | "authorizationPhone"
+  | "medicalMemberId"
+  | "medicalGroupNumber"
+  | "behavioralHealthMemberId"
+  | "behavioralHealthGroupNumber";
+
+type ReviewValues = Record<ReviewKey, string>;
+
+interface ReviewField {
+  key: ReviewKey;
+  target: keyof PdfIntakeFormValues;
+  label: string;
+  candidate: PdfIntakeCandidate | null;
+  kind?: "date" | "admit_date" | "facility" | "insurance" | "tel";
+  source?: Exclude<MemberIdentifierSource, "none">;
 }
 
-function candidateValue(candidate: PdfIntakeCandidate | null): string {
-  return candidate?.value ?? "";
+const controlClass =
+  "w-full min-w-0 min-h-[var(--cqf-control-height)] rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border-strong)] bg-[var(--cqf-surface)] px-2 py-1.5 text-[13px] text-[color:var(--cqf-text)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[color:var(--cqf-focus)] disabled:opacity-60";
+
+function getFields(preview: PdfIntakePreview): ReviewField[] {
+  return [
+    {
+      key: "clientName",
+      target: "clientName",
+      label: "Client Name",
+      candidate: preview.client_name,
+    },
+    {
+      key: "dateOfBirth",
+      target: "dateOfBirth",
+      label: "Date of Birth",
+      candidate: preview.date_of_birth,
+      kind: "date",
+    },
+    {
+      key: "facility",
+      target: "facility",
+      label: "Facility",
+      candidate: preview.facility,
+      kind: "facility",
+    },
+    {
+      key: "startDate",
+      target: "startDate",
+      label: "Authorization Start Date",
+      candidate: preview.admit_date_range,
+      kind: "admit_date",
+    },
+    {
+      key: "insurance",
+      target: "insurance",
+      label: "Insurance",
+      candidate: preview.insurance,
+      kind: "insurance",
+    },
+    {
+      key: "authorizationPhone",
+      target: "phoneNumber",
+      label: "Authorization Phone",
+      candidate: preview.authorization_phone,
+      kind: "tel",
+    },
+    {
+      key: "behavioralHealthMemberId",
+      target: "memberId",
+      label: "Behavioral Health Member ID",
+      candidate: preview.behavioral_health_member_id,
+      source: "behavioral_health",
+    },
+    {
+      key: "behavioralHealthGroupNumber",
+      target: "groupNumber",
+      label: "Behavioral Health Group Number",
+      candidate: preview.behavioral_health_group_number,
+      source: "behavioral_health",
+    },
+    {
+      key: "medicalMemberId",
+      target: "memberId",
+      label: "Medical Member ID",
+      candidate: preview.medical_member_id,
+      source: "medical",
+    },
+    {
+      key: "medicalGroupNumber",
+      target: "groupNumber",
+      label: "Medical Group Number",
+      candidate: preview.medical_group_number,
+      source: "medical",
+    },
+  ];
 }
 
 function normalizeDate(value: string): string {
-  const trimmedValue = value.trim();
-
-  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmedValue);
-
-  if (isoMatch) {
-    return trimmedValue;
-  }
-
-  const slashMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmedValue);
-
-  if (!slashMatch) {
-    return "";
-  }
-
-  const [, month, day, year] = slashMatch;
-
-  return [year, month.padStart(2, "0"), day.padStart(2, "0")].join("-");
+  const trimmed = value.trim();
+  const slashMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmed);
+  const normalized = slashMatch
+    ? `${slashMatch[3]}-${slashMatch[1].padStart(
+        2,
+        "0"
+      )}-${slashMatch[2].padStart(2, "0")}`
+    : trimmed;
+  return parseDateOnly(normalized) ? normalized : "";
 }
 
-function firstDateFromRange(value: string): string {
-  const firstDate =
-    value.match(/\b(?:\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2})\b/)?.[0] ?? "";
-
-  return normalizeDate(firstDate);
-}
-
-function getInitialIdentifierSource(
-  preview: PdfIntakePreview
-): MemberIdentifierSource {
-  if (
-    preview.behavioral_health_member_id ||
-    preview.behavioral_health_group_number
-  ) {
-    return "behavioral_health";
+function initialValue(field: ReviewField): string {
+  const raw = field.candidate?.value ?? "";
+  if (field.kind === "date") return normalizeDate(raw);
+  if (field.kind === "admit_date") {
+    const first =
+      raw.match(/\b(?:\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2})\b/)?.[0] ?? "";
+    return normalizeDate(first);
   }
-
-  if (preview.medical_member_id || preview.medical_group_number) {
-    return "medical";
-  }
-
-  return "none";
+  return raw;
 }
 
 function getInitialValues(preview: PdfIntakePreview): ReviewValues {
-  return {
-    clientName: candidateValue(preview.client_name),
-    dateOfBirth: normalizeDate(candidateValue(preview.date_of_birth)),
-    facility: candidateValue(preview.facility),
-    startDate: firstDateFromRange(candidateValue(preview.admit_date_range)),
-    insurance: candidateValue(preview.insurance),
-    authorizationPhone: candidateValue(preview.authorization_phone),
-    medicalMemberId: candidateValue(preview.medical_member_id),
-    medicalGroupNumber: candidateValue(preview.medical_group_number),
-    behavioralHealthMemberId: candidateValue(
-      preview.behavioral_health_member_id
-    ),
-    behavioralHealthGroupNumber: candidateValue(
-      preview.behavioral_health_group_number
-    ),
-  };
+  return Object.fromEntries(
+    getFields(preview).map((field) => [
+      field.key,
+      preview.template_matched &&
+      (field.kind !== "admit_date" ||
+        (field.candidate?.confidence === "high" && !field.candidate.needs_review))
+        ? initialValue(field)
+        : "",
+    ])
+  ) as ReviewValues;
+}
+
+function initialIdentifierSource(
+  preview: PdfIntakePreview
+): MemberIdentifierSource {
+  if (!preview.template_matched) return "none";
+  const hasValue = (candidate: PdfIntakeCandidate | null) =>
+    !!candidate?.value.trim();
+  const bh = [
+    preview.behavioral_health_member_id,
+    preview.behavioral_health_group_number,
+  ];
+  const medical = [preview.medical_member_id, preview.medical_group_number];
+  if (bh.every(hasValue) && !medical.some(hasValue)) return "behavioral_health";
+  if (medical.every(hasValue) && !bh.some(hasValue)) return "medical";
+  return "none";
 }
 
 function CandidateSourceLabel({
   candidate,
-  darkMode,
 }: {
   candidate: PdfIntakeCandidate | null;
-  darkMode: boolean;
 }) {
   if (!candidate) {
     return (
-      <span
-        className={cn(
-          "text-xs",
-          darkMode ? "text-amber-300" : "text-amber-700"
-        )}
-      >
-        Not extracted. Review required.
+      <span className="text-xs text-[color:var(--cqf-text-muted)]">
+        Not extracted
       </span>
     );
   }
-
-  const sourceLabel =
-    candidate.source === "form_field" ? "fillable field" : "embedded text";
-
-  const confidenceLabel =
-    candidate.confidence.charAt(0).toUpperCase() +
-    candidate.confidence.slice(1);
-
   return (
     <span
       className={cn(
         "text-xs",
-        candidate.needs_review
-          ? darkMode
-            ? "text-amber-300"
-            : "text-amber-700"
-          : darkMode
-          ? "text-gray-400"
-          : "text-gray-500"
+        candidate.needs_review || candidate.confidence !== "high"
+          ? "text-[color:var(--cqf-warning)]"
+          : "text-[color:var(--cqf-text-secondary)]"
       )}
     >
-      {confidenceLabel} confidence from {sourceLabel}
+      {candidate.confidence[0].toUpperCase() + candidate.confidence.slice(1)}{" "}
+      confidence from{" "}
+      {candidate.source === "form_field" ? "fillable field" : "embedded text"}
       {candidate.needs_review ? ". Review required." : ""}
     </span>
   );
@@ -155,448 +220,381 @@ function CandidateSourceLabel({
 
 export function PdfIntakeReviewPanel({
   preview,
-  darkMode,
+  form,
+  registeredFacilities,
+  registeredInsurances,
+  disabled = false,
   onApply,
   onCancel,
 }: PdfIntakeReviewPanelProps) {
-  const [values, setValues] = useState<ReviewValues>(() =>
-    getInitialValues(preview)
-  );
+  const id = useId();
+  const [values, setValues] = useState(() => getInitialValues(preview));
   const [identifierSource, setIdentifierSource] =
-    useState<MemberIdentifierSource>(() => getInitialIdentifierSource(preview));
+    useState<MemberIdentifierSource>(() => initialIdentifierSource(preview));
 
-  useEffect(() => {
+  const [previousPreview, setPreviousPreview] = useState(preview);
+  const [acceptedNames, setAcceptedNames] = useState<
+    Partial<Record<ReviewKey, string>>
+  >({});
+
+  if (previousPreview !== preview) {
+    setPreviousPreview(preview);
     setValues(getInitialValues(preview));
-    setIdentifierSource(getInitialIdentifierSource(preview));
-    setReviewConfirmed(false);
-  }, [preview]);
+    setIdentifierSource(initialIdentifierSource(preview));
+    setAcceptedNames({});
+  }
 
-  const reviewCandidates = [
-    preview.client_name,
-    preview.date_of_birth,
-    preview.facility,
-    preview.admit_date_range,
-    preview.insurance,
-    preview.authorization_phone,
-    preview.medical_member_id,
-    preview.medical_group_number,
-    preview.behavioral_health_member_id,
-    preview.behavioral_health_group_number,
-  ];
-
-  const hasReviewRequiredCandidates = reviewCandidates.some(
-    (candidate) => candidate?.needs_review
-  );
-
-  const [reviewConfirmed, setReviewConfirmed] = useState(false);
-
-  const updateValue = (field: keyof ReviewValues, value: string) => {
-    setValues((currentValues) => ({
-      ...currentValues,
-      [field]: value,
-    }));
+  const fields = getFields(preview);
+  const optionsFor = (field: ReviewField) =>
+    field.kind === "facility"
+      ? registeredFacilities
+      : field.kind === "insurance"
+      ? registeredInsurances
+      : null;
+  const proposedValue = (field: ReviewField): string => {
+    const options = optionsFor(field);
+    return options
+      ? findRegisteredName(values[field.key], options) ??
+        (acceptedNames[field.key] === values[field.key].trim() ? values[field.key].trim() : "")
+      : values[field.key].trim();
   };
-
-  const handleApply = () => {
-    let memberId = "";
-    let groupNumber = "";
-
-    if (identifierSource === "behavioral_health") {
-      memberId = values.behavioralHealthMemberId;
-      groupNumber = values.behavioralHealthGroupNumber;
-    } else if (identifierSource === "medical") {
-      memberId = values.medicalMemberId;
-      groupNumber = values.medicalGroupNumber;
+  const currentValue = (field: ReviewField) =>
+    field.target === "phoneNumber" && form.phoneExtension
+      ? `${form.phoneNumber} ext. ${form.phoneExtension}`
+      : form[field.target];
+  const errorFor = (field: ReviewField): string | undefined => {
+    if (!values[field.key].trim()) return undefined;
+    const value = proposedValue(field);
+    if (!value && optionsFor(field))
+      return "Choose a registered value, confirm the unregistered name, or keep the current draft value.";
+    if (field.target === "dateOfBirth") {
+      return validateAuthorizationForm({ ...form, dateOfBirth: value })
+        .dateOfBirth;
     }
-
-    onApply({
-      clientName: values.clientName,
-      memberId,
-      groupNumber,
-      dateOfBirth: values.dateOfBirth,
-      facility: values.facility,
-      startDate: values.startDate,
-      insurance: values.insurance,
-      phoneNumber: values.authorizationPhone,
-    });
+    if (field.target === "startDate" && !parseDateOnly(value))
+      return "Enter a valid calendar date.";
+    return undefined;
+  };
+  const activeFields = fields.filter(
+    (field) => !field.source || field.source === identifierSource
+  );
+  const importFields = activeFields.filter((field) => values[field.key].trim());
+  const hasErrors = importFields.some((field) => !!errorFor(field));
+  const canApply = !disabled && importFields.length > 0 && !hasErrors;
+  const skippedFields = activeFields.filter(
+    (field) => !values[field.key].trim()
+  );
+  const changeIdentifierSource = (source: MemberIdentifierSource) => {
+    setIdentifierSource(source);
   };
 
-  const getInputClassName = (candidate: PdfIntakeCandidate | null): string =>
-    cn(
-      "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-      candidate?.needs_review
-        ? darkMode
-          ? "border-amber-600 bg-amber-950/20 text-gray-100"
-          : "border-amber-400 bg-amber-50 text-gray-900"
-        : darkMode
-        ? "border-gray-700 bg-gray-950 text-gray-100"
-        : "border-gray-300 bg-white text-gray-900"
-    );
-
-  const labelClassName = cn(
-    "text-sm font-medium",
-    darkMode ? "text-gray-200" : "text-gray-800"
-  );
-
-  return (
-    <section
-      className={cn(
-        "md:col-span-2 rounded-xl border p-4",
-        darkMode
-          ? "border-blue-900/70 bg-blue-950/20"
-          : "border-blue-200 bg-blue-50/70"
-      )}
-    >
-      <div className="mb-4">
-        <h3 className="text-base font-semibold">Review PDF intake</h3>
-        <p
-          className={cn(
-            "mt-1 text-sm",
-            darkMode ? "text-gray-400" : "text-gray-600"
-          )}
-        >
-          Verify and edit every value before applying it to the authorization
-          form.
-        </p>
-
-        {!preview.template_matched && (
-          <p
-            className={cn(
-              "mt-2 rounded-lg border px-3 py-2 text-sm",
-              darkMode
-                ? "border-amber-900 bg-amber-950/40 text-amber-200"
-                : "border-amber-300 bg-amber-50 text-amber-800"
-            )}
-          >
-            This PDF did not match a supported template. No values may be
-            available.
-          </p>
-        )}
-
-        {!preview.has_usable_text && (
-          <p
-            className={cn(
-              "mt-2 rounded-lg border px-3 py-2 text-sm",
-              darkMode
-                ? "border-amber-900 bg-amber-950/40 text-amber-200"
-                : "border-amber-300 bg-amber-50 text-amber-800"
-            )}
-          >
-            The PDF did not contain enough embedded text for text-based
-            extraction.
-          </p>
-        )}
-        {hasReviewRequiredCandidates && (
-          <p
-            className={cn(
-              "mt-2 rounded-lg border px-3 py-2 text-sm",
-              darkMode
-                ? "border-amber-900 bg-amber-950/40 text-amber-200"
-                : "border-amber-300 bg-amber-50 text-amber-800"
-            )}
-          >
-            One or more values were extracted with reduced confidence. Review
-            the amber-highlighted fields before applying them.
-          </p>
-        )}
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <label className="space-y-1">
-          <span className={labelClassName}>Client Name</span>
-          <input
-            type="text"
-            value={values.clientName}
-            onChange={(event) => updateValue("clientName", event.target.value)}
-            className={getInputClassName(preview.client_name)}
-          />
-          <CandidateSourceLabel
-            candidate={preview.client_name}
-            darkMode={darkMode}
-          />
-        </label>
-
-        <label className="space-y-1">
-          <span className={labelClassName}>Date of Birth</span>
-          <input
-            type="date"
-            value={values.dateOfBirth}
-            onChange={(event) => updateValue("dateOfBirth", event.target.value)}
-            className={getInputClassName(preview.date_of_birth)}
-          />
-          <CandidateSourceLabel
-            candidate={preview.date_of_birth}
-            darkMode={darkMode}
-          />
-        </label>
-
-        <label className="space-y-1">
-          <span className={labelClassName}>Facility</span>
-          <input
-            type="text"
-            value={values.facility}
-            onChange={(event) => updateValue("facility", event.target.value)}
-            className={getInputClassName(preview.facility)}
-          />
-          <CandidateSourceLabel
-            candidate={preview.facility}
-            darkMode={darkMode}
-          />
-        </label>
-
-        <label className="space-y-1">
-          <span className={labelClassName}>Initial Admit Date</span>
-          <input
-            type="date"
-            value={values.startDate}
-            onChange={(event) => updateValue("startDate", event.target.value)}
-            className={getInputClassName(preview.admit_date_range)}
-          />
-          <CandidateSourceLabel
-            candidate={preview.admit_date_range}
-            darkMode={darkMode}
-          />
-        </label>
-
-        <label className="space-y-1">
-          <span className={labelClassName}>Insurance</span>
-          <input
-            type="text"
-            value={values.insurance}
-            onChange={(event) => updateValue("insurance", event.target.value)}
-            className={getInputClassName(preview.insurance)}
-          />
-          <CandidateSourceLabel
-            candidate={preview.insurance}
-            darkMode={darkMode}
-          />
-        </label>
-
-        <label className="space-y-1">
-          <span className={labelClassName}>Authorization Phone</span>
-          <input
-            type="tel"
-            value={values.authorizationPhone}
-            onChange={(event) =>
-              updateValue("authorizationPhone", event.target.value)
-            }
-            className={getInputClassName(preview.authorization_phone)}
-          />
-          <CandidateSourceLabel
-            candidate={preview.authorization_phone}
-            darkMode={darkMode}
-          />
-        </label>
-      </div>
-
-      <fieldset
+  const renderField = (field: ReviewField) => {
+    const active = !field.source || field.source === identifierSource;
+    const value = values[field.key];
+    const options = optionsFor(field);
+    const matched = options ? findRegisteredName(value, options) : undefined;
+    const accepted =
+      !!options && !matched && !!value.trim() && acceptedNames[field.key] === value.trim();
+    const error = active ? errorFor(field) : undefined;
+    const current = currentValue(field);
+    const proposed = proposedValue(field);
+    const replaces = !!(current && proposed && current !== proposed);
+    const needsReview =
+      !proposed ||
+      accepted ||
+      !!error ||
+      replaces ||
+      !preview.template_matched ||
+      !field.candidate ||
+      field.candidate.needs_review ||
+      field.candidate.confidence !== "high";
+    const fieldId = `${id}-${field.key}`;
+    const update = (next: string) => {
+      setValues((previous) => ({ ...previous, [field.key]: next }));
+      setAcceptedNames((previous) => ({ ...previous, [field.key]: undefined }));
+    };
+    return (
+      <div
+        key={field.key}
         className={cn(
-          "mt-5 rounded-xl border p-4",
-          darkMode
-            ? "border-gray-800 bg-gray-950/40"
-            : "border-gray-200 bg-white"
+          "min-w-0 space-y-2 rounded-[var(--cqf-radius-sm)] border p-3",
+          needsReview
+            ? "border-[var(--cqf-warning)] bg-[var(--cqf-warning-surface)]"
+            : "border-[var(--cqf-border)] bg-[var(--cqf-surface-subtle)]"
         )}
       >
-        <legend className="px-1 text-sm font-semibold">
-          Member and group identifiers
-        </legend>
-
-        <p
-          className={cn(
-            "mb-3 text-xs",
-            darkMode ? "text-gray-400" : "text-gray-600"
-          )}
-        >
-          Select which identifier pair should be applied to CareQFlow.
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor={fieldId} className="text-[13px] font-semibold">
+            {field.label}
+          </label>
+          <span
+            className={cn(
+              "text-xs font-medium",
+              needsReview
+                ? "text-[color:var(--cqf-warning)]"
+                : "text-[color:var(--cqf-success)]"
+            )}
+          >
+            {needsReview ? "Needs review" : "High confidence"}
+          </span>
+        </div>
+        {current && (
+          <p className="break-words text-xs text-[color:var(--cqf-text-secondary)]">
+            Current: {current}
+          </p>
+        )}
+        <p className="break-words text-xs text-[color:var(--cqf-text-secondary)]">
+          Extracted: {field.candidate?.value || "Not extracted"}
         </p>
-
-        <div className="grid gap-4 md:grid-cols-2">
-          <div
-            className={cn(
-              "rounded-lg border p-3",
-              identifierSource === "behavioral_health"
-                ? darkMode
-                  ? "border-blue-500 bg-blue-950/30"
-                  : "border-blue-500 bg-blue-50"
-                : darkMode
-                ? "border-gray-800"
-                : "border-gray-200"
-            )}
+        <CandidateSourceLabel candidate={field.candidate} />
+        {options ? (
+          <select
+            id={fieldId}
+            value={matched ?? (accepted ? value.trim() : "")}
+            disabled={disabled || !active}
+            aria-invalid={!!error}
+            aria-describedby={`${fieldId}-hint${
+              error ? ` ${fieldId}-error` : ""
+            }`}
+            onChange={(event) => update(event.target.value)}
+            className={controlClass}
           >
-            <label className="mb-3 flex items-center gap-2 text-sm font-medium">
-              <input
-                type="radio"
-                name="pdf-identifier-source"
-                value="behavioral_health"
-                checked={identifierSource === "behavioral_health"}
-                onChange={() => setIdentifierSource("behavioral_health")}
-              />
-              Behavioral health identifiers
-            </label>
-
-            <div className="space-y-3">
-              <label className="block space-y-1">
-                <span className={labelClassName}>Member ID</span>
-                <input
-                  type="text"
-                  value={values.behavioralHealthMemberId}
-                  onChange={(event) =>
-                    updateValue("behavioralHealthMemberId", event.target.value)
-                  }
-                  className={getInputClassName(
-                    preview.behavioral_health_member_id
-                  )}
-                />
-                <CandidateSourceLabel
-                  candidate={preview.behavioral_health_member_id}
-                  darkMode={darkMode}
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className={labelClassName}>Group Number</span>
-                <input
-                  type="text"
-                  value={values.behavioralHealthGroupNumber}
-                  onChange={(event) =>
-                    updateValue(
-                      "behavioralHealthGroupNumber",
-                      event.target.value
-                    )
-                  }
-                  className={getInputClassName(
-                    preview.behavioral_health_group_number
-                  )}
-                />
-                <CandidateSourceLabel
-                  candidate={preview.behavioral_health_group_number}
-                  darkMode={darkMode}
-                />
-              </label>
-            </div>
+            {!matched && !accepted && (
+              <option value="" disabled hidden>
+                {field.kind === "facility"
+                  ? "Choose facility"
+                  : "Choose insurance"}
+              </option>
+            )}
+            {accepted && <option value={value.trim()}>{value.trim()} (unregistered)</option>}
+            {[...new Set(options)]
+              .filter((option) => option.trim())
+              .map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+          </select>
+        ) : (
+          <input
+            id={fieldId}
+            type={
+              field.kind === "date" || field.kind === "admit_date"
+                ? "date"
+                : field.kind === "tel"
+                ? "tel"
+                : "text"
+            }
+            value={value}
+            disabled={disabled || !active}
+            onChange={(event) => update(event.target.value)}
+            aria-invalid={!!error}
+            aria-describedby={`${fieldId}-hint${
+              error ? ` ${fieldId}-error` : ""
+            }`}
+            className={controlClass}
+          />
+        )}
+        <p
+          id={`${fieldId}-hint`}
+          className="text-xs text-[color:var(--cqf-text-secondary)]"
+        >
+          {!active
+            ? "Choose this identifier source to import its values."
+            : !value.trim()
+            ? "Blank: keep the current draft value."
+            : replaces
+            ? "Will replace the current value."
+            : proposed
+            ? "Will be copied to the draft."
+            : "Resolve the registered option before importing."}
+        </p>
+        {active && value.trim() && (
+          <div className="flex flex-wrap gap-2">
+            {value.trim() && (
+              <Button
+                disabled={disabled}
+                onClick={() => update("")}
+                aria-label={`Keep current ${field.label}`}
+              >
+                {current ? "Keep current" : "Leave blank"}
+              </Button>
+            )}
           </div>
-
-          <div
-            className={cn(
-              "rounded-lg border p-3",
-              identifierSource === "medical"
-                ? darkMode
-                  ? "border-blue-500 bg-blue-950/30"
-                  : "border-blue-500 bg-blue-50"
-                : darkMode
-                ? "border-gray-800"
-                : "border-gray-200"
-            )}
+        )}
+        {field.kind === "tel" && (
+          <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+            Applying a phone number replaces the existing number and extension.
+          </p>
+        )}
+        {options && value.trim() && !matched && !accepted && (
+          <RegisteredNameReview
+            label={field.kind === "facility" ? "Facility" : "Insurance"}
+            value={value}
+            options={options}
+            disabled={disabled || !active}
+            onChoose={(name) => {
+              update(name);
+              if (!findRegisteredName(name, options)) {
+                setAcceptedNames((previous) => ({ ...previous, [field.key]: name }));
+              }
+            }}
+          />
+        )}
+        {accepted && (
+          <p className="text-xs text-[color:var(--cqf-warning)]">
+            Unregistered name confirmed for this draft only. Admin review is requested when the authorization is saved.
+          </p>
+        )}
+        {error && (
+          <p
+            id={`${fieldId}-error`}
+            role="alert"
+            className="text-xs text-[color:var(--cqf-danger)]"
           >
-            <label className="mb-3 flex items-center gap-2 text-sm font-medium">
-              <input
-                type="radio"
-                name="pdf-identifier-source"
-                value="medical"
-                checked={identifierSource === "medical"}
-                onChange={() => setIdentifierSource("medical")}
-              />
-              Medical identifiers
-            </label>
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  };
 
-            <div className="space-y-3">
-              <label className="block space-y-1">
-                <span className={labelClassName}>Member ID</span>
-                <input
-                  type="text"
-                  value={values.medicalMemberId}
-                  onChange={(event) =>
-                    updateValue("medicalMemberId", event.target.value)
+  return (
+    <SectionPanel
+      title="Review PDF intake"
+      description="Extracted values are prefilled for supported templates. Review and edit the values before applying them to the authorization draft."
+    >
+      <div className="space-y-4">
+        <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+          Template:{" "}
+          {preview.template_matched
+            ? preview.template_id ?? "Supported template"
+            : "Not matched"}
+        </p>
+        {!preview.template_matched && (
+          <Notice tone="warning">
+            This PDF did not match a supported template. Enter verified values
+            manually if needed.
+          </Notice>
+        )}
+        {!preview.has_usable_text && (
+          <Notice tone="warning">
+            The PDF did not contain enough embedded text for text-based
+            extraction.
+          </Notice>
+        )}
+        <Notice tone="info">
+          Yellow fields need attention. Review all prefilled values as well.
+          Blank proposals keep existing draft values; use Keep current or Leave
+          blank to skip a prefilled field.
+        </Notice>
+        <div className="grid gap-3 md:grid-cols-2">
+          {fields.filter((field) => !field.source).map(renderField)}
+        </div>
+        {preview.insurance_phone && (
+          <div className="break-words text-xs text-[color:var(--cqf-text-secondary)]">
+            General insurance phone (reference only):{" "}
+            {preview.insurance_phone.value}.{" "}
+            <CandidateSourceLabel candidate={preview.insurance_phone} />
+          </div>
+        )}
+        <fieldset className="min-w-0 space-y-3 rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border)] p-3">
+          <legend className="px-1 text-sm font-semibold">
+            Member and group identifiers
+          </legend>
+          <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+            Choose one coverage source to import its filled identifiers. If an
+            identifier is blank, verify any retained identifier belongs to the
+            same coverage.
+          </p>
+          <div className="grid gap-3 md:grid-cols-2">
+            {(
+              [
+                ["behavioral_health", "Behavioral health"],
+                ["medical", "Medical"],
+              ] as const
+            ).map(([source, label]) => (
+              <div
+                key={source}
+                role="group"
+                aria-label={`${label} identifiers`}
+                className={cn(
+                  "min-w-0 space-y-3 rounded-[var(--cqf-radius-sm)] border p-3",
+                  identifierSource === source
+                    ? "border-[var(--cqf-accent)] bg-[var(--cqf-accent-subtle)]"
+                    : "border-[var(--cqf-border)]"
+                )}
+              >
+                <h3 className="text-sm font-semibold">{label} identifiers</h3>
+                <Button
+                  variant={
+                    identifierSource === source ? "primary" : "secondary"
                   }
-                  className={getInputClassName(preview.medical_member_id)}
-                />
-                <CandidateSourceLabel
-                  candidate={preview.medical_member_id}
-                  darkMode={darkMode}
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className={labelClassName}>Group Number</span>
-                <input
-                  type="text"
-                  value={values.medicalGroupNumber}
-                  onChange={(event) =>
-                    updateValue("medicalGroupNumber", event.target.value)
-                  }
-                  className={getInputClassName(preview.medical_group_number)}
-                />
-                <CandidateSourceLabel
-                  candidate={preview.medical_group_number}
-                  darkMode={darkMode}
-                />
-              </label>
-            </div>
+                  aria-pressed={identifierSource === source}
+                  disabled={disabled}
+                  onClick={() => changeIdentifierSource(source)}
+                >
+                  Use {label.toLowerCase()} identifiers
+                </Button>
+                {fields
+                  .filter((field) => field.source === source)
+                  .map(renderField)}
+              </div>
+            ))}
+          </div>
+          <Button
+            aria-pressed={identifierSource === "none"}
+            disabled={disabled}
+            onClick={() => changeIdentifierSource("none")}
+          >
+            Keep current identifiers
+          </Button>
+          {identifierSource === "none" &&
+            fields.some((field) => field.source && field.candidate) && (
+              <Notice tone="warning">
+                Choose behavioral health or medical identifiers to import them.
+                Otherwise the current identifiers will be kept.
+              </Notice>
+            )}
+        </fieldset>
+        <div className="space-y-2 border-t border-[var(--cqf-border)] pt-3">
+          <p
+            role="status"
+            className="text-[13px] text-[color:var(--cqf-text-secondary)]"
+          >
+            {importFields.length} proposed fields to import.{" "}
+            {identifierSource === "none"
+              ? "Current member and group identifiers will be kept."
+              : "Only the chosen identifier source will be imported."}
+          </p>
+          {skippedFields.length > 0 && (
+            <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+              Unchanged: {skippedFields.map((field) => field.label).join(", ")}.
+            </p>
+          )}
+          <Notice tone="warning">
+            Review the proposed values and any replacements above. Applying
+            copies these values into the draft; it does not save an
+            authorization.
+          </Notice>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button onClick={onCancel}>Cancel PDF intake</Button>
+            <Button
+              variant="primary"
+              disabled={!canApply}
+              onClick={() => {
+                if (!canApply) return;
+                const payload: PdfIntakeFormValues = {};
+                for (const field of importFields)
+                  payload[field.target] = proposedValue(field);
+                onApply(payload);
+              }}
+            >
+              Apply to authorization
+            </Button>
           </div>
         </div>
-
-        <label className="mt-3 flex items-center gap-2 text-sm">
-          <input
-            type="radio"
-            name="pdf-identifier-source"
-            value="none"
-            checked={identifierSource === "none"}
-            onChange={() => setIdentifierSource("none")}
-          />
-          Do not apply a member ID or group number
-        </label>
-      </fieldset>
-
-      {hasReviewRequiredCandidates && (
-        <label
-          className={cn(
-            "mt-5 flex items-start gap-2 rounded-lg border px-3 py-3 text-sm",
-            darkMode
-              ? "border-amber-900 bg-amber-950/30 text-amber-200"
-              : "border-amber-300 bg-amber-50 text-amber-900"
-          )}
-        >
-          <input
-            type="checkbox"
-            checked={reviewConfirmed}
-            onChange={(event) => setReviewConfirmed(event.target.checked)}
-            className="mt-0.5"
-          />
-          <span>
-            I reviewed the fields marked as needing review and confirmed or
-            corrected their values.
-          </span>
-        </label>
-      )}
-
-      <div className="mt-5 flex flex-wrap justify-end gap-2">
-        <button
-          type="button"
-          onClick={onCancel}
-          className={cn(
-            "rounded-lg border px-4 py-2 text-sm font-medium",
-            darkMode
-              ? "border-gray-700 text-gray-200 hover:bg-gray-900"
-              : "border-gray-300 text-gray-700 hover:bg-gray-100"
-          )}
-        >
-          Cancel PDF intake
-        </button>
-
-        <button
-          type="button"
-          onClick={handleApply}
-          disabled={hasReviewRequiredCandidates && !reviewConfirmed}
-          className={cn(
-            "rounded-lg px-4 py-2 text-sm font-medium text-white",
-            hasReviewRequiredCandidates && !reviewConfirmed
-              ? "cursor-not-allowed bg-gray-400"
-              : "bg-blue-600 hover:bg-blue-700"
-          )}
-        >
-          Apply to authorization
-        </button>
       </div>
-    </section>
+    </SectionPanel>
   );
 }

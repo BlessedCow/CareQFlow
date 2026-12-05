@@ -13,6 +13,7 @@ import {
   getWorkflowItems,
   type DatedWorkflowItem,
   type WorkflowFilterKey,
+  type WorkflowFocus,
   type WorkflowFilterSettings,
   type WorkflowStatusItem,
 } from "./upcomingWorkflow/workflowModels";
@@ -20,6 +21,7 @@ import {
 interface UpcomingWorkflowCardProps {
   data: AuthRequest[];
   darkMode: boolean;
+  onOpenWorkflowFocus: (focus: WorkflowFocus) => void;
 }
 
 const DEFAULT_WORKFLOW_FILTER_SETTINGS: WorkflowFilterSettings = {
@@ -58,53 +60,27 @@ function loadWorkflowFilterSettings(): WorkflowFilterSettings {
 }
 
 function getToneClasses(
-  tone: WorkflowStatusItem["tone"] | DatedWorkflowItem["tone"],
-  darkMode: boolean
+  tone: WorkflowStatusItem["tone"] | DatedWorkflowItem["tone"]
 ) {
-  if (tone === "overdue") {
-    return darkMode
-      ? "border-red-900/70 bg-red-950/40 text-red-200"
-      : "border-red-200 bg-red-50 text-red-700";
+  switch (tone) {
+    case "overdue":
+    case "denied":
+      return "cqf-tone-panel cqf-tone-danger";
+    case "due":
+    case "pending":
+      return "cqf-tone-panel cqf-tone-warning";
+    case "p2p":
+    case "appeal":
+      return "cqf-tone-panel cqf-tone-info";
+    default:
+      return "cqf-tone-panel cqf-tone-success";
   }
-
-  if (tone === "due") {
-    return darkMode
-      ? "border-orange-900/70 bg-orange-950/40 text-orange-200"
-      : "border-orange-200 bg-orange-50 text-orange-700";
-  }
-
-  if (tone === "pending") {
-    return darkMode
-      ? "border-amber-900/60 bg-amber-950/30 text-amber-200"
-      : "border-amber-200 bg-amber-50 text-amber-700";
-  }
-
-  if (tone === "p2p") {
-    return darkMode
-      ? "border-blue-900/60 bg-blue-950/30 text-blue-200"
-      : "border-blue-200 bg-blue-50 text-blue-700";
-  }
-
-  if (tone === "appeal") {
-    return darkMode
-      ? "border-purple-900/60 bg-purple-950/30 text-purple-200"
-      : "border-purple-200 bg-purple-50 text-purple-700";
-  }
-
-  if (tone === "denied") {
-    return darkMode
-      ? "border-red-900/60 bg-red-950/30 text-red-200"
-      : "border-red-200 bg-red-50 text-red-700";
-  }
-
-  return darkMode
-    ? "border-emerald-900/60 bg-emerald-950/30 text-emerald-200"
-    : "border-emerald-200 bg-emerald-50 text-emerald-700";
 }
 
 export function UpcomingWorkflowCard({
   data,
   darkMode,
+  onOpenWorkflowFocus,
 }: UpcomingWorkflowCardProps) {
   const [workflowFilters, setWorkflowFilters] =
     useState<WorkflowFilterSettings>(loadWorkflowFilterSettings);
@@ -158,17 +134,36 @@ export function UpcomingWorkflowCard({
         onResetFilters={handleResetWorkflowFilters}
       />
 
-      <DatedWorkflowItems
-        items={datedWorkflowItems}
-        darkMode={darkMode}
-        getToneClasses={getToneClasses}
-      />
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+        {datedWorkflowItems.length > 0 && (
+          <DatedWorkflowItems
+            items={datedWorkflowItems}
+            darkMode={darkMode}
+            getToneClasses={getToneClasses}
+          />
+        )}
 
-      <WorkflowStatusItems
-        items={workflowItems}
-        darkMode={darkMode}
-        getToneClasses={getToneClasses}
-      />
+        <div
+          className={
+            datedWorkflowItems.length === 0
+              ? "xl:col-span-2"
+              : undefined
+          }
+        >
+          <WorkflowStatusItems
+            items={workflowItems}
+            darkMode={darkMode}
+            getToneClasses={getToneClasses}
+            onSelect={(item) =>
+              onOpenWorkflowFocus({
+                tone: item.tone,
+                reviewDue: workflowFilters.reviewDue,
+                lcd: workflowFilters.lcd,
+              })
+            }
+          />
+        </div>
+      </div>
     </div>
   );
 }

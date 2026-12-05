@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   createRegisteredOption,
@@ -41,6 +41,9 @@ export function useRegisteredOptions(
   const [deletingOptionId, setDeletingOptionId] = useState<number | null>(
     null
   );
+
+  const [optionsRevision, setOptionsRevision] = useState(0);
+  const reloadRegisteredOptions = useCallback(() => setOptionsRevision((value) => value + 1), []);
 
   useEffect(() => {
     let isMounted = true;
@@ -85,7 +88,7 @@ export function useRegisteredOptions(
     return () => {
       isMounted = false;
     };
-  }, [isEnabled]);
+  }, [isEnabled, optionsRevision]);
 
   const registeredFacilities = useMemo(
     () => optionNames(registeredOptions, "facility"),
@@ -260,6 +263,7 @@ export function useRegisteredOptions(
     );
 
   return {
+    reloadRegisteredOptions,
     registeredFacilities,
     registeredInsurances,
     registeredWebPortals,

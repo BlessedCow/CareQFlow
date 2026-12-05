@@ -1,13 +1,10 @@
-import { useMemo } from 'react';
-import { CheckCircle2, Clock, TrendingDown, TrendingUp, XCircle } from 'lucide-react';
-
-import { AuthRequest } from '../types/auth';
-import { cn } from '../utils/cn';
+import { useMemo } from "react";
+import type { AuthRequest } from "../types/auth";
 
 interface KPICardsProps {
   data: AuthRequest[];
   comparisonData: AuthRequest[];
-  darkMode: boolean;
+  showComparison: boolean;
 }
 
 interface KPIStats {
@@ -20,9 +17,15 @@ interface KPIStats {
 
 function calculateStats(data: AuthRequest[]): KPIStats {
   const total = data.length;
-  const approved = data.filter((item) => item.status === 'Approved').length;
-  const denied = data.filter((item) => item.status === 'Denied').length;
-  const pending = data.filter((item) => item.status === 'Pending').length;
+  let approved = 0;
+  let denied = 0;
+  let pending = 0;
+
+  for (const item of data) {
+    if (item.status === "Approved") approved += 1;
+    else if (item.status === "Denied") denied += 1;
+    else if (item.status === "Pending") pending += 1;
+  }
 
   return {
     total,
@@ -34,138 +37,91 @@ function calculateStats(data: AuthRequest[]): KPIStats {
 }
 
 function formatCountChange(currentValue: number, previousValue: number) {
-  if (previousValue === 0 && currentValue === 0) {
-    return '0%';
-  }
-
   if (previousValue === 0) {
-    return '+100%';
+    return currentValue === 0 ? "No change" : "No prior count";
   }
 
-  const change = ((currentValue - previousValue) / previousValue) * 100;
-  const roundedChange = Math.round(change);
+  const change = Math.round(
+    ((currentValue - previousValue) / previousValue) * 100
+  );
 
-  if (roundedChange > 0) {
-    return `+${roundedChange}%`;
+  return `${change > 0 ? "+" : ""}${change}%`;
+}
+
+function formatRateChange(current: KPIStats, previous: KPIStats) {
+  if (current.total === 0 || previous.total === 0) {
+    return "No comparable rate";
   }
 
-  return `${roundedChange}%`;
+  const change = current.approvalRate - previous.approvalRate;
+  return `${change > 0 ? "+" : ""}${change} pts`;
 }
 
-function formatRateChange(currentRate: number, previousRate: number) {
-  const change = currentRate - previousRate;
+export default function KPICards({
+  data,
+  comparisonData,
+  showComparison,
+}: KPICardsProps) {
+  const current = useMemo(() => calculateStats(data), [data]);
+  const previous = useMemo(
+    () => (showComparison ? calculateStats(comparisonData) : null),
+    [comparisonData, showComparison]
+  );
 
-  if (change > 0) {
-    return `+${change} pts`;
-  }
-
-  return `${change} pts`;
-}
-
-function isPositiveTrend(value: string) {
-  return value.startsWith('+');
-}
-
-export default function KPICards({ data, comparisonData, darkMode }: KPICardsProps) {
-  const stats = useMemo(() => {
-    const currentStats = calculateStats(data);
-    const previousStats = calculateStats(comparisonData);
-
-    return {
-      ...currentStats,
-      trends: {
-        total: formatCountChange(currentStats.total, previousStats.total),
-        rate: formatRateChange(currentStats.approvalRate, previousStats.approvalRate),
-        denied: formatCountChange(currentStats.denied, previousStats.denied),
-        pending: formatCountChange(currentStats.pending, previousStats.pending),
-      },
-    };
-  }, [data, comparisonData]);
-
-  const cards = [
+  const metrics = [
     {
-      title: 'Total Requests',
-      value: stats.total,
-      icon: <Clock className="h-6 w-6 text-blue-500" />,
-      trend: stats.trends.total,
-      trendIcon: isPositiveTrend(stats.trends.total) ? 'up' : 'down',
-      trendColor: isPositiveTrend(stats.trends.total) ? 'green' : 'red',
-      color: 'blue',
+      label: "Total Requests",
+      value: current.total,
+      color: "text-[color:var(--cqf-text)]",
+      change: previous ? formatCountChange(current.total, previous.total) : null,
     },
     {
-      title: 'Approval Rate',
-      value: `${stats.approvalRate}%`,
-      icon: <CheckCircle2 className="h-6 w-6 text-emerald-500" />,
-      trend: stats.trends.rate,
-      trendIcon: isPositiveTrend(stats.trends.rate) ? 'up' : 'down',
-      trendColor: isPositiveTrend(stats.trends.rate) ? 'green' : 'red',
-      color: 'emerald',
+      label: "Approval Rate",
+      value: `${current.approvalRate}%`,
+      color: "text-[color:var(--cqf-success)]",
+      change: previous ? formatRateChange(current, previous) : null,
     },
     {
-      title: 'Denied',
-      value: stats.denied,
-      icon: <XCircle className="h-6 w-6 text-rose-500" />,
-      trend: stats.trends.denied,
-      trendIcon: isPositiveTrend(stats.trends.denied) ? 'up' : 'down',
-      trendColor: isPositiveTrend(stats.trends.denied) ? 'red' : 'green',
-      color: 'rose',
+      label: "Denied",
+      value: current.denied,
+      color: "text-[color:var(--cqf-danger)]",
+      change: previous ? formatCountChange(current.denied, previous.denied) : null,
     },
     {
-      title: 'Pending',
-      value: stats.pending,
-      icon: <Clock className="h-6 w-6 text-amber-500" />,
-      trend: stats.trends.pending,
-      trendIcon: isPositiveTrend(stats.trends.pending) ? 'up' : 'down',
-      trendColor: isPositiveTrend(stats.trends.pending) ? 'red' : 'green',
-      color: 'amber',
+      label: "Pending",
+      value: current.pending,
+      color: "text-[color:var(--cqf-warning)]",
+      change: previous ? formatCountChange(current.pending, previous.pending) : null,
     },
   ];
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {cards.map((card) => (
-        <div
-          key={card.title}
-          className={cn(
-            'rounded-xl border p-5 shadow-sm transition-all duration-200 hover:shadow-md',
-            darkMode ? 'bg-gray-900 border-gray-800' : 'bg-white border-gray-200',
-          )}
-        >
-          <div className="mb-4 flex items-center justify-between">
-            <h4 className={cn('text-sm font-medium', darkMode ? 'text-gray-400' : 'text-gray-500')}>
-              {card.title}
-            </h4>
-            <div
-              className={cn(
-                'rounded-lg p-2',
-                card.color === 'blue' && (darkMode ? 'bg-blue-500/10' : 'bg-blue-50'),
-                card.color === 'emerald' && (darkMode ? 'bg-emerald-500/10' : 'bg-emerald-50'),
-                card.color === 'rose' && (darkMode ? 'bg-rose-500/10' : 'bg-rose-50'),
-                card.color === 'amber' && (darkMode ? 'bg-amber-500/10' : 'bg-amber-50'),
-              )}
+    <section
+      aria-label="Authorization metrics"
+      className="overflow-hidden rounded-[var(--cqf-radius-md)] border border-[var(--cqf-border)] bg-[var(--cqf-border)]"
+    >
+      <dl className="grid grid-cols-1 gap-px sm:grid-cols-2 lg:grid-cols-4">
+        {metrics.map((metric) => (
+          <div
+            key={metric.label}
+            className="min-w-0 bg-[var(--cqf-surface)] px-4 py-3"
+          >
+            <dt className="text-xs font-medium text-[color:var(--cqf-text-secondary)]">
+              {metric.label}
+            </dt>
+            <dd
+              className={`mt-1 text-[26px] font-semibold leading-tight tabular-nums ${metric.color}`}
             >
-              {card.icon}
-            </div>
+              {metric.value}
+            </dd>
+            {metric.change !== null && (
+              <dd className="mt-1 text-xs tabular-nums text-[color:var(--cqf-text-secondary)]">
+                {metric.change}
+              </dd>
+            )}
           </div>
-
-          <div className="flex items-end justify-between">
-            <h2 className="text-3xl font-bold">{card.value}</h2>
-            <div
-              className={cn(
-                'flex items-center text-sm font-medium',
-                card.trendColor === 'green' ? 'text-emerald-500' : 'text-rose-500',
-              )}
-            >
-              {card.trendIcon === 'up' ? (
-                <TrendingUp className="mr-1 h-4 w-4" />
-              ) : (
-                <TrendingDown className="mr-1 h-4 w-4" />
-              )}
-              {card.trend}
-            </div>
-          </div>
-        </div>
-      ))}
-    </div>
+        ))}
+      </dl>
+    </section>
   );
 }

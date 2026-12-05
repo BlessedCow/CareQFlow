@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 import type { AuthEvent, UpdateAuthEventPayload } from "../api/authEvents";
 import { AddAuthorizationForm } from "../components/AddAuthorizationForm";
 import {
@@ -6,7 +6,20 @@ import {
   type TimelineEventFormState,
 } from "../components/AuthTimelineSection";
 import { AuthorizationReadOnlyView } from "../components/AuthorizationReadOnlyView";
+import { AuthorizationTimelineHistory } from "../components/authorizations/AuthorizationTimelineHistory";
 import { DataTable } from "../components/DataTable";
+import { Button } from "../components/ui/Button";
+import { Notice } from "../components/ui/Notice";
+import { AuthorizationReturnActions } from "../components/authorizations/AuthorizationReturnActions";
+import {
+  getWorkflowFocusResult,
+  type WorkflowFocus,
+} from "../components/upcomingWorkflow/workflowModels";
+import { WorkflowFocusNotice } from "../components/authorizations/WorkflowFocusNotice";
+import {
+  authorizationWorkspaceLabels,
+  type AuthorizationOrigin,
+} from "../hooks/useAuthorizationNavigation";
 import Filters, {
   type LocFilter,
   type WorkQueueFilter,
@@ -16,10 +29,11 @@ import type { WorkflowViewMode } from "../hooks/useWorkflowViewMode";
 import type { AuthRequest } from "../types/auth";
 import { cn } from "../utils/cn";
 
-type DateRange = "7d" | "30d" | "90d" | "all";
+import type { DateRange } from "../utils/dateRanges";
 
 interface AuthorizationsPageProps {
   darkMode: boolean;
+  pdfViewingAllowed?: boolean;
   isLoadingAuths: boolean;
   authsError: string | null;
   dateRange: DateRange;
@@ -36,6 +50,8 @@ interface AuthorizationsPageProps {
   workflowViewMode: WorkflowViewMode;
   canManageAuthorizations: boolean;
   filteredData: AuthRequest[];
+  workflowFocus: WorkflowFocus | null;
+  onClearWorkflowFocus: () => void;
   showAddAuthForm: boolean;
   viewingAuth: AuthRequest | null;
   editingAuthId: string | null;
@@ -57,12 +73,14 @@ interface AuthorizationsPageProps {
   onShowAddAuthForm: () => void;
   onCancelAuthForm: () => void;
   onCloseViewAuth: () => void;
+  detailsReturnPage: AuthorizationOrigin;
+  onOpenAuthorizationList: () => void;
   onStartLocChangeAuthorization: () => void;
   onFieldChange: (
     field: keyof NewAuthFormState,
     value: string | boolean
   ) => void;
-  onSubmitAuth: (event: FormEvent<HTMLFormElement>) => void;
+  onSubmitAuth: (event: SubmitEvent<HTMLFormElement>) => void;
   onViewAuth: (auth: AuthRequest) => void;
   onEditAuth: (auth: AuthRequest) => void;
   onManageDenialFollowUp: (auth: AuthRequest) => void;
@@ -93,6 +111,7 @@ interface AuthorizationsPageProps {
 
 export function AuthorizationsPage({
   darkMode,
+  pdfViewingAllowed = true,
   isLoadingAuths,
   authsError,
   dateRange,
@@ -110,6 +129,8 @@ export function AuthorizationsPage({
   onClearFilters,
   canManageAuthorizations,
   filteredData,
+  workflowFocus,
+  onClearWorkflowFocus,
   showAddAuthForm,
   viewingAuth,
   editingAuthId,
@@ -130,6 +151,8 @@ export function AuthorizationsPage({
   onShowAddAuthForm,
   onCancelAuthForm,
   onCloseViewAuth,
+  detailsReturnPage,
+  onOpenAuthorizationList,
   onStartLocChangeAuthorization,
   onFieldChange,
   onSubmitAuth,
@@ -151,37 +174,19 @@ export function AuthorizationsPage({
   onConfirmDeleteTimelineEvent,
   onStartContinuedStay,
 }: AuthorizationsPageProps) {
+  const focusResult = workflowFocus
+    ? getWorkflowFocusResult(filteredData, workflowFocus)
+    : null;
+
   const editingAuth = editingAuthId
     ? filteredData.find((auth) => auth.id === editingAuthId) ?? null
     : null;
 
   return (
     <>
-      {isLoadingAuths && (
-        <div
-          className={cn(
-            "rounded-lg border px-4 py-3 text-sm",
-            darkMode
-              ? "border-blue-900/60 bg-blue-950/30 text-blue-200"
-              : "border-blue-200 bg-blue-50 text-blue-700"
-          )}
-        >
-          Loading authorization records...
-        </div>
-      )}
+      {isLoadingAuths && <Notice>Loading authorization records...</Notice>}
 
-      {authsError && (
-        <div
-          className={cn(
-            "rounded-lg border px-4 py-3 text-sm",
-            darkMode
-              ? "border-red-900/60 bg-red-950/30 text-red-200"
-              : "border-red-200 bg-red-50 text-red-700"
-          )}
-        >
-          {authsError}
-        </div>
-      )}
+      {authsError && <Notice tone="danger">{authsError}</Notice>}
 
       {!showAddAuthForm && !viewingAuth && (
         <Filters
@@ -199,18 +204,27 @@ export function AuthorizationsPage({
           setSelectedWorkQueue={setSelectedWorkQueue}
           darkMode={darkMode}
           onClearFilters={onClearFilters}
+          hasExtraFilters={workflowFocus !== null}
         />
       )}
 
-      <div
-        className={cn(
-          "flex flex-col overflow-hidden rounded-xl border p-5 shadow-sm",
-          darkMode ? "border-gray-800 bg-gray-900" : "border-gray-200 bg-white"
-        )}
-      >
-        <div className="mb-4 flex shrink-0 items-center justify-between gap-4">
+      {viewingAuth && (
+        <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+          {authorizationWorkspaceLabels[detailsReturnPage]}{" "}
+          <span aria-hidden="true">/</span>{" "}
+          <span className="text-[color:var(--cqf-text)]">
+            Authorization Details
+          </span>
+        </p>
+      )}
+
+      <div className="flex min-w-0 flex-col rounded-[var(--cqf-radius-md)] border border-[var(--cqf-border)] bg-[var(--cqf-surface)] p-4">
+        <div
+          data-walkthrough={!showAddAuthForm && !viewingAuth ? "authorization-work-queue" : undefined}
+          className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--cqf-border)] pb-3"
+        >
           <div>
-            <h3 className="text-lg font-semibold">
+            <h3 className="text-base font-semibold">
               {showAddAuthForm
                 ? editingAuthId
                   ? "Edit Authorization"
@@ -221,12 +235,7 @@ export function AuthorizationsPage({
                 ? "Authorization Details"
                 : "Authorization Work Queue"}
             </h3>
-            <p
-              className={cn(
-                "mt-1 text-sm",
-                darkMode ? "text-gray-400" : "text-gray-600"
-              )}
-            >
+            <p className="mt-1 text-[13px] text-[color:var(--cqf-text-secondary)]">
               {showAddAuthForm
                 ? editingAuthId
                   ? "Update authorization details and timeline events."
@@ -241,54 +250,33 @@ export function AuthorizationsPage({
 
           <div className="flex flex-wrap justify-end gap-2">
             {canManageAuthorizations && showAddAuthForm && editingAuthId && (
-              <button
-                type="button"
-                onClick={onStartLocChangeAuthorization}
-                className={cn(
-                  "rounded-lg border px-4 py-2 text-sm font-medium transition-colors",
-                  darkMode
-                    ? "border-emerald-800 bg-emerald-950/40 text-emerald-200 hover:bg-emerald-900/50"
-                    : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                )}
-              >
+              <Button disabled={isSavingAuthEvent} onClick={onStartLocChangeAuthorization}>
                 Start LOC Change
-              </button>
+              </Button>
             )}
 
-            {(canManageAuthorizations || showAddAuthForm || viewingAuth) && (
-              <button
-                type="button"
-                data-walkthrough="add-authorization"
-                onClick={() => {
-                  if (viewingAuth) {
-                    onCloseViewAuth();
-                    return;
+            {viewingAuth ? (
+              <AuthorizationReturnActions
+                origin={detailsReturnPage}
+                onBack={onCloseViewAuth}
+                onOpenAuthorizationList={onOpenAuthorizationList}
+              />
+            ) : (
+              (canManageAuthorizations || showAddAuthForm) && (
+                <Button
+                  variant={showAddAuthForm ? "secondary" : "primary"}
+                  data-walkthrough={showAddAuthForm ? "close-authorization-form" : "add-authorization"}
+                  onClick={
+                    showAddAuthForm ? onCancelAuthForm : onShowAddAuthForm
                   }
-
-                  if (showAddAuthForm) {
-                    onCancelAuthForm();
-                    return;
-                  }
-
-                  if (canManageAuthorizations) {
-                    onShowAddAuthForm();
-                  }
-                }}
-                className={cn(
-                  "rounded-lg px-4 py-2 text-sm font-medium transition-colors",
-                  darkMode
-                    ? "bg-blue-600 text-white hover:bg-blue-500"
-                    : "bg-blue-600 text-white hover:bg-blue-700"
-                )}
-              >
-                {showAddAuthForm
-                  ? editingAuthId
-                    ? "Close Edit"
-                    : "Close Form"
-                  : viewingAuth
-                  ? "Back to List"
-                  : "Add Authorization"}
-              </button>
+                >
+                  {showAddAuthForm
+                    ? editingAuthId
+                      ? "Close Edit"
+                      : "Close Form"
+                    : "Add Authorization"}
+                </Button>
+              )
             )}
           </div>
         </div>
@@ -298,7 +286,7 @@ export function AuthorizationsPage({
             <AddAuthorizationForm
               form={newAuthForm}
               darkMode={darkMode}
-              isCreatingAuth={isCreatingAuth}
+              isCreatingAuth={isCreatingAuth || isSavingAuthEvent}
               submitLabel={
                 editingAuthId
                   ? "Save Changes"
@@ -307,7 +295,7 @@ export function AuthorizationsPage({
                   : "Add Authorization"
               }
               allowPdfIntake={
-                !editingAuthId && newAuthForm.authType !== "Concurrent"
+                pdfViewingAllowed && !editingAuthId && newAuthForm.authType !== "Concurrent"
               }
               registeredFacilities={registeredFacilities}
               registeredInsurances={registeredInsurances}
@@ -320,69 +308,18 @@ export function AuthorizationsPage({
             {!editingAuthId &&
               newAuthForm.authType === "Concurrent" &&
               authEvents.length > 0 && (
-                <div
-                  className={cn(
-                    "mt-4 rounded-2xl border p-4",
-                    darkMode
-                      ? "border-gray-800 bg-gray-950/60"
-                      : "border-gray-200 bg-white"
-                  )}
-                >
+                <div className="mt-4 rounded-[var(--cqf-radius-md)] border border-[var(--cqf-border)] bg-[var(--cqf-surface)] p-4">
                   <div className="mb-3">
                     <h4 className="text-sm font-semibold">
                       Previous LOC Timeline
                     </h4>
-                    <p
-                      className={cn(
-                        "mt-1 text-xs",
-                        darkMode ? "text-gray-400" : "text-gray-600"
-                      )}
-                    >
+                    <p className="mt-1 text-xs text-[color:var(--cqf-text-secondary)]">
                       Reference the prior authorization dates while creating
                       this LOC change.
                     </p>
                   </div>
 
-                  <div className="space-y-3">
-                    {authEvents.map((event) => (
-                      <div
-                        key={event.id}
-                        className={cn(
-                          "rounded-xl border px-4 py-3 text-sm",
-                          darkMode
-                            ? "border-gray-800 bg-gray-900"
-                            : "border-gray-200 bg-gray-50"
-                        )}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="font-medium">
-                            {event.eventType}
-                            {event.outcome ? ` - ${event.outcome}` : ""}
-                          </div>
-                          <div
-                            className={cn(
-                              "text-xs",
-                              darkMode ? "text-gray-400" : "text-gray-600"
-                            )}
-                          >
-                            {event.eventDate}
-                            {event.eventTime ? ` at ${event.eventTime}` : ""}
-                          </div>
-                        </div>
-
-                        {event.notes && (
-                          <p
-                            className={cn(
-                              "mt-2 whitespace-pre-wrap text-xs",
-                              darkMode ? "text-gray-400" : "text-gray-600"
-                            )}
-                          >
-                            {event.notes}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                  <AuthorizationTimelineHistory events={authEvents} />
                 </div>
               )}
 
@@ -416,8 +353,9 @@ export function AuthorizationsPage({
                   <AuthTimelineSection
                     darkMode={darkMode}
                     events={authEvents}
+                    authorizationLoc={editingAuth?.loc}
                     eventForm={timelineEventForm}
-                    isSavingEvent={isSavingAuthEvent}
+                    isSavingEvent={isSavingAuthEvent || isCreatingAuth}
                     editingEventId={editingAuthEventId}
                     confirmingDeleteEventId={confirmingDeleteAuthEventId}
                     onEventFieldChange={onTimelineEventFieldChange}
@@ -448,20 +386,37 @@ export function AuthorizationsPage({
             <AuthorizationReadOnlyView
               auth={viewingAuth}
               darkMode={darkMode}
+              workflowViewMode={workflowViewMode}
+              pdfViewingAllowed={pdfViewingAllowed}
               events={authEvents}
               isLoadingEvents={isLoadingAuthEvents}
               eventsError={authEventsError}
               canEdit={canManageAuthorizations && !viewingAuth.isVoided}
-              onClose={onCloseViewAuth}
               onEdit={onEditAuth}
               onManageDenialFollowUp={onManageDenialFollowUp}
             />
           </div>
         )}
 
-        {!showAddAuthForm && !viewingAuth && (
+        <div
+          hidden={showAddAuthForm || viewingAuth !== null}
+          data-walkthrough="authorization-record-list"
+        >
+          {workflowFocus && focusResult && (
+            <WorkflowFocusNotice
+              focus={workflowFocus}
+              recordCount={focusResult.records.length}
+              itemCount={focusResult.itemCount}
+              onClear={onClearWorkflowFocus}
+            />
+          )}
           <DataTable
-            data={filteredData}
+            key={
+              workflowFocus
+                ? `${workflowFocus.tone}:${workflowFocus.reviewDue}:${workflowFocus.lcd}`
+                : "all"
+            }
+            data={focusResult?.records ?? filteredData}
             darkMode={darkMode}
             onView={onViewAuth}
             onEdit={canManageAuthorizations ? onEditAuth : undefined}
@@ -470,7 +425,7 @@ export function AuthorizationsPage({
             deletingId={deletingAuthId}
             workflowViewMode={workflowViewMode}
           />
-        )}
+        </div>
       </div>
     </>
   );

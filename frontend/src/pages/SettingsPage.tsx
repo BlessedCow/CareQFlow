@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { Notice } from "../components/ui/Notice";
+import { findInsuranceNameVariants } from "../utils/registeredNames";
 import { cn } from "../utils/cn";
 import type { WorkflowViewMode } from "../hooks/useWorkflowViewMode";
 import { ChangePasswordCard } from "../components/security/ChangePasswordCard";
@@ -29,6 +31,7 @@ function WorkflowViewSettingsCard({
 }: WorkflowViewSettingsCardProps) {
   return (
     <div
+      data-walkthrough="display-preferences"
       className={cn(
         "rounded-xl border p-5 shadow-sm",
         darkMode ? "border-gray-800 bg-gray-900" : "border-gray-200 bg-white"
@@ -66,9 +69,7 @@ function WorkflowViewSettingsCard({
             className={cn(
               "flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 text-sm",
               workflowViewMode === item.value
-                ? darkMode
-                  ? "border-blue-700 bg-blue-950/30"
-                  : "border-blue-300 bg-blue-50"
+                ? "cqf-selected-option"
                 : darkMode
                 ? "border-gray-800 bg-gray-950 text-gray-200"
                 : "border-gray-200 bg-gray-50 text-gray-700"
@@ -82,7 +83,7 @@ function WorkflowViewSettingsCard({
               onChange={() =>
                 onWorkflowViewModeChange(item.value as WorkflowViewMode)
               }
-              className="mt-1 h-4 w-4 border-gray-300 text-blue-600 focus:ring-blue-500"
+              className="mt-1 h-4 w-4 border-gray-300 text-[color:var(--cqf-accent)] focus:ring-[color:var(--cqf-focus)]"
             />
             <span>
               <span className="block font-medium">{item.label}</span>
@@ -154,6 +155,13 @@ function RegisteredListCard({
 
   const isSaving = savingCategory === category;
   const isDeleting = deletingOptionId !== null;
+  const duplicateInsuranceNames = useMemo(() => {
+    if (category !== "insurance" || !canManage) return [];
+    return items.filter((item) => findInsuranceNameVariants(item, items).length > 0);
+  }, [category, canManage, items]);
+  const possibleDuplicateNames = category === "insurance" && canManage
+    ? findInsuranceNameVariants(value, items)
+    : [];
 
   return (
     <div
@@ -165,6 +173,7 @@ function RegisteredListCard({
           : "registered-web-portals"
       }
       data-walkthrough-count={items.length}
+      aria-busy={isLoading}
       className={cn(
         "rounded-xl border p-6",
         darkMode ? "border-gray-800 bg-gray-900/50" : "border-gray-200 bg-white"
@@ -200,7 +209,7 @@ function RegisteredListCard({
             placeholder={placeholder}
             disabled={isSaving || isDeleting}
             className={cn(
-              "min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60",
+              "min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[color:var(--cqf-focus)] disabled:cursor-not-allowed disabled:opacity-60",
               darkMode
                 ? "border-gray-700 bg-gray-900 text-gray-100 placeholder-gray-500"
                 : "border-gray-300 bg-white text-gray-900 placeholder-gray-400"
@@ -211,6 +220,9 @@ function RegisteredListCard({
             type="button"
             disabled={isSaving || isDeleting || !value.trim()}
             onClick={() => {
+              if (possibleDuplicateNames.length > 0 && !window.confirm(
+                `Possible duplicate insurance: ${possibleDuplicateNames.join("; ")}. Add a separate option anyway?`
+              )) return;
               void onAdd();
               setConfirmingRemoveItem(null);
             }}
@@ -219,6 +231,16 @@ function RegisteredListCard({
             {isSaving ? "Adding..." : "Add"}
           </button>
         </div>
+      )}
+
+      {possibleDuplicateNames.length > 0 && (
+        <Notice tone="warning">Possible duplicate insurance: {possibleDuplicateNames.join("; ")}.</Notice>
+      )}
+      {duplicateInsuranceNames.length > 0 && (
+        <Notice tone="warning">
+          Possible duplicate registered insurance names: {duplicateInsuranceNames.join("; ")}.
+          Review these names and remove an unwanted option if appropriate. Removing an option does not change existing authorizations.
+        </Notice>
       )}
 
       {isLoading && (
@@ -340,6 +362,7 @@ function DashboardCardsSettingsCard({
 }: DashboardCardsSettingsCardProps) {
   return (
     <div
+      data-walkthrough="dashboard-cards"
       className={cn(
         "rounded-xl border p-5 shadow-sm",
         darkMode ? "border-gray-800 bg-gray-900" : "border-gray-200 bg-white"
@@ -390,7 +413,7 @@ function DashboardCardsSettingsCard({
               type="checkbox"
               checked={dashboardCardSettings[cardKey]}
               onChange={() => onToggleDashboardCard(cardKey)}
-              className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              className="h-4 w-4 rounded border-gray-300 text-[color:var(--cqf-accent)] focus:ring-[color:var(--cqf-focus)]"
             />
           </label>
         ))}
@@ -412,6 +435,7 @@ function SessionDisplaySettingsCard({
 }: SessionDisplaySettingsCardProps) {
   return (
     <div
+      data-walkthrough="session-display"
       className={cn(
         "rounded-xl border p-5 shadow-sm",
         darkMode ? "border-gray-800 bg-gray-900" : "border-gray-200 bg-white"
@@ -425,7 +449,7 @@ function SessionDisplaySettingsCard({
           darkMode ? "text-gray-400" : "text-gray-600"
         )}
       >
-        Optionally show the remaining session time in the bottom right corner.
+        Optionally show the remaining session time in the application header.
         Security warnings will still appear when this is hidden.
       </p>
 
@@ -441,7 +465,7 @@ function SessionDisplaySettingsCard({
           type="checkbox"
           checked={showSessionTimer}
           onChange={(event) => onShowSessionTimerChange(event.target.checked)}
-          className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+          className="mt-1 h-4 w-4 rounded border-gray-300 text-[color:var(--cqf-accent)] focus:ring-[color:var(--cqf-focus)]"
         />
 
         <span>
@@ -637,10 +661,8 @@ export function SettingsPage({
       </div>
 
       <section
-        className={cn(
-          "rounded-xl border shadow-sm",
-          darkMode ? "border-gray-800 bg-gray-900" : "border-gray-200 bg-white"
-        )}
+        data-walkthrough="account-security"
+        className="rounded-[var(--cqf-radius-md)] border border-[var(--cqf-border)] bg-[var(--cqf-surface)]"
       >
         <button
           type="button"
@@ -649,17 +671,14 @@ export function SettingsPage({
           }
           aria-expanded={isPasswordChangeOpen}
           className={cn(
-            "flex w-full items-center justify-between gap-4 rounded-xl px-5 py-4 text-left transition-colors",
-            darkMode ? "hover:bg-gray-800/70" : "hover:bg-gray-50"
+            "flex w-full items-center justify-between gap-4 rounded-[var(--cqf-radius-md)] px-4 py-3 text-left",
+            "hover:bg-[var(--cqf-surface-hover)] focus-visible:outline-2 focus-visible:outline-[color:var(--cqf-focus)]"
           )}
         >
           <div>
-            <h2 className="font-semibold">Account Security</h2>
+            <h2 className="text-base font-semibold">Account Security</h2>
             <p
-              className={cn(
-                "mt-1 text-sm",
-                darkMode ? "text-gray-400" : "text-gray-600"
-              )}
+              className="mt-1 text-[13px] text-[color:var(--cqf-text-secondary)]"
             >
               Manage MFA, change your CareQFlow password, and sign out of active
               sessions.
@@ -669,7 +688,7 @@ export function SettingsPage({
           <span
             className={cn(
               "shrink-0 text-sm font-medium",
-              darkMode ? "text-blue-400" : "text-blue-600"
+              "text-[color:var(--cqf-accent)]"
             )}
           >
             {isPasswordChangeOpen ? "Hide" : "Change password"}
@@ -678,10 +697,7 @@ export function SettingsPage({
 
         {isPasswordChangeOpen && (
           <div
-            className={cn(
-              "space-y-5 border-t p-5",
-              darkMode ? "border-gray-800" : "border-gray-200"
-            )}
+            className="space-y-4 border-t border-[var(--cqf-border)] p-4"
           >
             <MfaEnrollmentCard
               darkMode={darkMode}

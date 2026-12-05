@@ -1,5 +1,27 @@
 # Disclaimer
 
+<details>
+<summary>On this page</summary>
+
+- [Healthcare and Compliance Status](#healthcare-and-compliance-status)
+- [Governance Attestation](#governance-attestation)
+- [Administrative Workflow Only](#administrative-workflow-only)
+- [PDF Intake Limitations](#pdf-intake-limitations)
+- [PHI and PII Warning](#phi-and-pii-warning)
+- [Authentication and Access-Control Limitations](#authentication-and-access-control-limitations)
+- [Encryption and Key-Management Limitations](#encryption-and-key-management-limitations)
+- [Backup and Recovery Limitations](#backup-and-recovery-limitations)
+- [Audit Log Limitations](#audit-log-limitations)
+- [Private Deployment Model](#private-deployment-model)
+- [Platform and Deployment Validation](#platform-and-deployment-validation)
+- [Licensing and Distribution](#licensing-and-distribution)
+- [Release Status](#release-status)
+- [No Guarantee of Availability](#no-guarantee-of-availability)
+- [No Warranty](#no-warranty)
+- [Limitation of Liability](#limitation-of-liability)
+
+</details>
+
 CareQFlow is a local-first workflow application for utilization review and authorization management. It supports authorization tracking, review dates, payer and facility workflows, timeline events, PDF-assisted intake, dashboards, user access controls, audit records, encrypted storage, backups, and private packaged deployment.
 
 This project is provided as software for administrative workflow support. It is not medical advice, legal advice, billing advice, clinical guidance, compliance guidance, or a substitute for verification with an authorized payer, provider, legal professional, compliance professional, or other responsible organization.
@@ -405,4 +427,3 @@ To the extent permitted by applicable law, use, modification, deployment, and di
 The project maintainers and contributors are not responsible for claims, damages, losses, privacy incidents, compliance failures, payer disputes, operational errors, data loss, service interruption, or other liabilities arising from use of the software except where liability cannot legally be excluded or limited.
 
 Nothing in this disclaimer overrides rights or obligations that cannot be waived under applicable law.
-

@@ -1,8 +1,16 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type SubmitEvent,
+} from "react";
 import {
   PdfIntakeReviewPanel,
   type PdfIntakeFormValues,
 } from "./PdfIntakeReviewPanel";
+import { parseInsurancePhone } from "../utils/authorizationContacts";
 import { usePdfIntakePreview } from "../hooks/usePdfIntakePreview";
 import type { NewAuthFormState } from "../hooks/useAuthorizationForm";
 import {
@@ -10,10 +18,50 @@ import {
   validateAuthorizationForm,
   type AuthorizationFormErrors,
 } from "../utils/authorizationFormValidation";
-import { cn } from "../utils/cn";
+import { Button } from "./ui/Button";
+import { ProgrammingDaysControl } from "./authorizations/ProgrammingDaysControl";
+import { Notice } from "./ui/Notice";
+import { RegisteredNameReview } from "./authorizations/RegisteredNameReview";
+import { findRegisteredName } from "../utils/registeredNames";
+import { SectionPanel } from "./ui/SectionPanel";
+
+const formControlClass =
+  "w-full min-w-0 min-h-[var(--cqf-control-height)] rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border-strong)] bg-[var(--cqf-surface)] px-2 py-1.5 text-[13px] text-[color:var(--cqf-text)] placeholder:text-[color:var(--cqf-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[color:var(--cqf-focus)] aria-invalid:border-[var(--cqf-danger)]";
+
+const MAX_PDF_INTAKE_BYTES = 10 * 1024 * 1024;
+
+function validatePdfSelection(file: File): string | null {
+  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
+    return "Select a PDF file.";
+  }
+
+  if (file.size === 0) {
+    return "The selected PDF is empty.";
+  }
+
+  if (file.size > MAX_PDF_INTAKE_BYTES) {
+    return "The selected PDF exceeds the 10 MiB file size limit.";
+  }
+
+  return null;
+}
+
+function formatPdfSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
 
 function formatPhoneNumber(value: string) {
-  const digitsOnly = value.replace(/\D/g, "").slice(0, 10);
+  if (!/^[0-9-]*$/.test(value)) {
+    return value;
+  }
+
+  const digitsOnly = value.replace(/-/g, "");
+
+  if (digitsOnly.length > 10) {
+    return value;
+  }
 
   if (digitsOnly.length <= 3) {
     return digitsOnly;
@@ -29,17 +77,29 @@ function formatPhoneNumber(value: string) {
   )}-${digitsOnly.slice(6)}`;
 }
 
-function findRegisteredOption(value: string, options: string[]): string | null {
-  const normalizedValue = value.trim().toLocaleLowerCase();
-
-  if (!normalizedValue) {
-    return null;
-  }
+function renderSelectOptions(
+  currentValue: string,
+  options: readonly string[],
+  emptyLabel?: string
+) {
+  const available = [...new Set(options)];
 
   return (
-    options.find(
-      (option) => option.trim().toLocaleLowerCase() === normalizedValue
-    ) ?? null
+    <>
+      {(emptyLabel !== undefined || !currentValue) && (
+        <option value="">{emptyLabel ?? "Not specified"}</option>
+      )}
+
+      {currentValue && !available.includes(currentValue) && (
+        <option value={currentValue}>{currentValue} (current value)</option>
+      )}
+
+      {available.map((option) => (
+        <option key={option} value={option}>
+          {option}
+        </option>
+      ))}
+    </>
   );
 }
 
@@ -56,13 +116,12 @@ interface AddAuthorizationFormProps {
     field: keyof NewAuthFormState,
     value: string | boolean
   ) => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onSubmit: (event: SubmitEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }
 
 export function AddAuthorizationForm({
   form,
-  darkMode,
   isCreatingAuth,
   submitLabel,
   allowPdfIntake,
@@ -73,10 +132,22 @@ export function AddAuthorizationForm({
   onSubmit,
   onCancel,
 }: AddAuthorizationFormProps) {
+  const formId = useId();
   const [showAuthNotes, setShowAuthNotes] = useState(true);
   const pdfFileInputRef = useRef<HTMLInputElement>(null);
-  const [pdfApplyWarning, setPdfApplyWarning] = useState<string | null>(null);
+  const [pdfSelectionError, setPdfSelectionError] = useState<string | null>(
+    null
+  );
+  const [pdfReviewFinished, setPdfReviewFinished] = useState(false);
   const [formErrors, setFormErrors] = useState<AuthorizationFormErrors>({});
+  const [showAllContacts, setShowAllContacts] = useState(false);
+  const [customNames, setCustomNames] = useState<
+    Partial<Record<"facility" | "insurance", string>>
+  >({});
+  const hasPendingName =
+    customNames.facility !== undefined || customNames.insurance !== undefined;
+
+  const allContactsVisible = showAllContacts || form.payerReviewRequired;
 
   const {
     selectedPdfFile,
@@ -86,8 +157,27 @@ export function AddAuthorizationForm({
     selectPdf,
     requestPreview,
     clearPdfIntake,
-  } = usePdfIntakePreview();
+  } = usePdfIntakePreview(allowPdfIntake && !isCreatingAuth);
+
+  useLayoutEffect(() => {
+    if (!allowPdfIntake || isCreatingAuth) {
+      setPdfSelectionError(null);
+      setPdfReviewFinished(false);
+      if (pdfFileInputRef.current) pdfFileInputRef.current.value = "";
+    }
+  }, [allowPdfIntake, isCreatingAuth]);
+
+  const pdfReviewActive =
+    allowPdfIntake &&
+    (selectedPdfFile !== null ||
+      isLoadingPdfPreview ||
+      pdfIntakePreview !== null);
+
+  const pdfSelectionDisabled =
+    isCreatingAuth || isLoadingPdfPreview || pdfIntakePreview !== null;
+
   const hasAuthNotes = form.careManagerNotes.trim().length > 0;
+
   const resetPdfFileInput = () => {
     if (pdfFileInputRef.current) {
       pdfFileInputRef.current.value = "";
@@ -98,7 +188,30 @@ export function AddAuthorizationForm({
     field: keyof NewAuthFormState,
     value: string | boolean
   ) => {
+    if (
+      field === "insurance" &&
+      value !== form.insurance &&
+      [
+        form.insurancePlan,
+        form.memberId,
+        form.groupNumber,
+        form.authNumber,
+        form.phoneNumber,
+        form.phoneExtension,
+        form.faxNumber,
+        form.faxNumbers,
+        form.webPortal,
+      ].some((detail) => detail.trim() !== "")
+    ) {
+      onFieldChange("payerReviewRequired", true);
+    }
+
     onFieldChange(field, value);
+    if (field === "facility" || field === "insurance") {
+      setCustomNames((current) =>
+        current[field] === undefined ? current : { ...current, [field]: undefined }
+      );
+    }
 
     if (formErrors[field]) {
       setFormErrors((currentErrors) => {
@@ -109,7 +222,14 @@ export function AddAuthorizationForm({
     }
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
+    if (
+      isCreatingAuth || form.payerReviewRequired || pdfReviewActive || hasPendingName
+    ) {
+      event.preventDefault();
+      return;
+    }
+
     const errors = validateAuthorizationForm(form);
 
     if (hasAuthorizationFormErrors(errors)) {
@@ -122,25 +242,27 @@ export function AddAuthorizationForm({
     onSubmit(event);
   };
   const handlePdfSelection = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0] ?? null;
-
-    setPdfApplyWarning(null);
-    selectPdf(file);
-  };
-
-  const handleRequestPdfPreview = async () => {
-    await requestPreview();
+    const file = event.currentTarget.files?.[0] ?? null;
     resetPdfFileInput();
+
+    if (!allowPdfIntake || pdfSelectionDisabled || !file) return;
+
+    setPdfReviewFinished(false);
+
+    const error = validatePdfSelection(file);
+    setPdfSelectionError(error);
+    selectPdf(error ? null : file);
   };
 
   const handleCancelPdfIntake = () => {
     clearPdfIntake();
-    setPdfApplyWarning(null);
+    setPdfSelectionError(null);
+    setPdfReviewFinished(false);
     resetPdfFileInput();
   };
 
   const handleApplyPdfValues = (values: PdfIntakeFormValues) => {
-    const warnings: string[] = [];
+    if (!allowPdfIntake || isCreatingAuth || !pdfIntakePreview) return;
 
     if (values.clientName?.trim()) {
       handleFieldChange("clientName", values.clientName.trim());
@@ -163,912 +285,1050 @@ export function AddAuthorizationForm({
     }
 
     if (values.phoneNumber?.trim()) {
-      handleFieldChange("phoneNumber", formatPhoneNumber(values.phoneNumber));
-    }
-
-    if (values.facility?.trim()) {
-      const matchingFacility = findRegisteredOption(
-        values.facility,
-        registeredFacilities
+      const { phoneNumber, phoneExtension } = parseInsurancePhone(
+        values.phoneNumber.trim()
       );
 
-      if (matchingFacility) {
-        handleFieldChange("facility", matchingFacility);
-      } else {
-        warnings.push(
-          `"${values.facility.trim()}" is not a registered facility.`
-        );
+      handleFieldChange("phoneNumber", formatPhoneNumber(phoneNumber));
+      handleFieldChange("phoneExtension", phoneExtension);
+    }
+
+    for (const field of ["facility", "insurance"] as const) {
+      const value = values[field]?.trim();
+      if (!value) continue;
+      const options = field === "facility" ? registeredFacilities : registeredInsurances;
+      const name = findRegisteredName(value, options) ?? value;
+      handleFieldChange(field, name);
+      if (
+        field === "insurance" && name !== form.insurance &&
+        (values.memberId?.trim() || values.groupNumber?.trim() || values.phoneNumber?.trim())
+      ) {
+        onFieldChange("payerReviewRequired", true);
       }
     }
 
-    if (values.insurance?.trim()) {
-      const matchingInsurance = findRegisteredOption(
-        values.insurance,
-        registeredInsurances
-      );
-
-      if (matchingInsurance) {
-        handleFieldChange("insurance", matchingInsurance);
-      } else {
-        warnings.push(
-          `"${values.insurance.trim()}" is not a registered insurance.`
-        );
-      }
-    }
-
-    setPdfApplyWarning(
-      warnings.length > 0
-        ? `${warnings.join(
-            " "
-          )} Select an existing option manually or add it in Settings.`
-        : null
-    );
-
+    setPdfReviewFinished(true);
     clearPdfIntake();
     resetPdfFileInput();
+  };
+  const renderCustomName = (field: "facility" | "insurance") => {
+    const label = field === "facility" ? "Facility" : "Insurance";
+    const options = field === "facility" ? registeredFacilities : registeredInsurances;
+    const draft = customNames[field];
+    const disabled = isCreatingAuth || pdfReviewActive;
+    const close = () => setCustomNames((current) => ({ ...current, [field]: undefined }));
+    return (
+      <div className="space-y-2">
+        {form[field].trim() && !findRegisteredName(form[field], options) && (
+          <p className="break-words text-xs text-[color:var(--cqf-warning)]">
+            Current {field} is not registered in Settings.
+          </p>
+        )}
+        {draft === undefined ? (
+          <Button disabled={disabled} onClick={() => setCustomNames((current) => ({ ...current, [field]: "" }))}>
+            Enter another {field}
+          </Button>
+        ) : (
+          <>
+            <label className="block space-y-1 text-xs">
+              Custom {field} name
+              <input
+                type="text"
+                value={draft}
+                disabled={disabled}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setCustomNames((current) => ({ ...current, [field]: value }));
+                }}
+                className={formControlClass}
+              />
+            </label>
+            <RegisteredNameReview
+              label={label}
+              value={draft}
+              options={options}
+              disabled={disabled}
+              onChoose={(value) => handleFieldChange(field, value)}
+            />
+            <Button disabled={disabled} onClick={close}>Cancel {field} entry</Button>
+          </>
+        )}
+      </div>
+    );
   };
   return (
     <form
       data-walkthrough="authorization-form"
+      aria-label="Authorization form"
       onSubmit={handleSubmit}
       noValidate
-      className={cn(
-        "mb-5 grid gap-4 rounded-lg border p-4 md:grid-cols-2",
-        darkMode
-          ? "border-gray-800 bg-gray-950/60"
-          : "border-gray-200 bg-gray-50"
-      )}
+      className="mb-5 space-y-3 text-[color:var(--cqf-text)]"
     >
       {allowPdfIntake && (
-        <section
-          data-walkthrough="pdf-intake"
-          className={cn(
-            "rounded-xl border p-4 md:col-span-2",
-            darkMode
-              ? "border-gray-800 bg-gray-950/40"
-              : "border-gray-200 bg-white"
-          )}
-        >
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h3 className="text-sm font-semibold">Import from PDF</h3>
-              <p
-                className={cn(
-                  "mt-1 text-xs",
-                  darkMode ? "text-gray-400" : "text-gray-600"
-                )}
-              >
-                The PDF is processed in memory and is not stored by CareQFlow.
-                Review all extracted values before applying them.
+        <div data-walkthrough="pdf-intake">
+          <SectionPanel
+            title="Import from PDF"
+            description="Extract values from a supported verification of benefits (VOB) PDF. High-confidence values are prefilled for review before copying them into the authorization draft."
+          >
+            <div className="space-y-3">
+              <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+                PDF files up to 10 MiB. Encrypted PDFs are not supported. The
+                original PDF is not attached to the authorization.
               </p>
-            </div>
 
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="space-y-1 text-sm">
-                <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-                  PDF file
-                </span>
-                <input
-                  ref={pdfFileInputRef}
-                  type="file"
-                  accept=".pdf,application/pdf"
-                  disabled={isLoadingPdfPreview}
-                  onChange={handlePdfSelection}
-                  className={cn(
-                    "block max-w-full text-sm",
-                    darkMode
-                      ? "text-gray-300 file:bg-gray-800 file:text-gray-100"
-                      : "text-gray-700 file:bg-gray-100 file:text-gray-800",
-                    "file:mr-3 file:rounded-lg file:border-0 file:px-3 file:py-2 file:text-sm file:font-medium"
-                  )}
-                />
-              </label>
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="block min-w-0 space-y-1 text-[13px]">
+                  <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                    PDF file
+                  </span>
+                  <input
+                    ref={pdfFileInputRef}
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    disabled={pdfSelectionDisabled}
+                    onChange={handlePdfSelection}
+                    aria-invalid={!!pdfSelectionError}
+                    aria-describedby={
+                      pdfSelectionError ? `${formId}-pdf-error` : undefined
+                    }
+                    className={`${formControlClass} block file:mr-3 file:border-0 file:bg-transparent file:font-medium`}
+                  />
+                </label>
 
-              <button
-                type="button"
-                disabled={!selectedPdfFile || isLoadingPdfPreview}
-                onClick={() => void handleRequestPdfPreview()}
-                className={cn(
-                  "rounded-lg px-4 py-2 text-sm font-medium",
-                  selectedPdfFile && !isLoadingPdfPreview
-                    ? "bg-blue-600 text-white hover:bg-blue-700"
-                    : darkMode
-                    ? "cursor-not-allowed bg-gray-800 text-gray-500"
-                    : "cursor-not-allowed bg-gray-200 text-gray-500"
-                )}
-              >
-                {isLoadingPdfPreview ? "Processing..." : "Review PDF"}
-              </button>
-
-              {(selectedPdfFile || pdfIntakeError) && (
-                <button
-                  type="button"
-                  disabled={isLoadingPdfPreview}
-                  onClick={handleCancelPdfIntake}
-                  className={cn(
-                    "rounded-lg border px-3 py-2 text-sm font-medium",
-                    darkMode
-                      ? "border-gray-700 text-gray-200 hover:bg-gray-900"
-                      : "border-gray-300 text-gray-700 hover:bg-gray-100"
-                  )}
+                <Button
+                  variant="primary"
+                  disabled={!selectedPdfFile || pdfSelectionDisabled}
+                  onClick={() => void requestPreview()}
                 >
-                  Clear
-                </button>
+                  {isLoadingPdfPreview
+                    ? "Processing..."
+                    : pdfIntakeError && selectedPdfFile
+                    ? "Retry PDF"
+                    : "Review PDF"}
+                </Button>
+
+                {(selectedPdfFile || pdfIntakeError || pdfSelectionError) && (
+                  <Button
+                    disabled={isCreatingAuth}
+                    onClick={handleCancelPdfIntake}
+                  >
+                    {isLoadingPdfPreview ? "Cancel extraction" : "Clear"}
+                  </Button>
+                )}
+              </div>
+
+              {selectedPdfFile && (
+                <div className="min-w-0 rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border)] bg-[var(--cqf-surface-subtle)] p-3 text-[13px]">
+                  <p className="break-all font-medium">
+                    {selectedPdfFile.name}
+                  </p>
+                  <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+                    {formatPdfSize(selectedPdfFile.size)}
+                  </p>
+                </div>
               )}
+
+              {pdfSelectionError && (
+                <div id={`${formId}-pdf-error`}>
+                  <Notice tone="danger">{pdfSelectionError}</Notice>
+                </div>
+              )}
+
+              {isLoadingPdfPreview ? (
+                <Notice tone="info">
+                  Processing PDF. Extracted values have not been applied.
+                </Notice>
+              ) : pdfIntakeError ? (
+                <Notice tone="danger">
+                  {pdfIntakeError}{" "}
+                  {selectedPdfFile
+                    ? "Retry the PDF or clear it to continue manually."
+                    : "Clear this message to continue manually."}
+                </Notice>
+              ) : pdfIntakePreview ? (
+                <Notice tone="info">
+                  Extraction finished. Review the proposed values below.
+                </Notice>
+              ) : selectedPdfFile ? (
+                <Notice tone="info">
+                  PDF selected. Choose Review PDF to request extraction.
+                </Notice>
+              ) : pdfReviewFinished ? (
+                <Notice tone="success">
+                  PDF review finished. Review the authorization draft before
+                  saving. No authorization has been saved by PDF intake.
+                </Notice>
+              ) : null}
+
             </div>
-          </div>
-
-          {pdfIntakeError && (
-            <p
-              role="alert"
-              className={cn(
-                "mt-3 rounded-lg border px-3 py-2 text-sm",
-                darkMode
-                  ? "border-red-900 bg-red-950/40 text-red-200"
-                  : "border-red-200 bg-red-50 text-red-700"
-              )}
-            >
-              {pdfIntakeError}
-            </p>
-          )}
-
-          {pdfApplyWarning && (
-            <p
-              role="status"
-              className={cn(
-                "mt-3 rounded-lg border px-3 py-2 text-sm",
-                darkMode
-                  ? "border-amber-900 bg-amber-950/40 text-amber-200"
-                  : "border-amber-300 bg-amber-50 text-amber-800"
-              )}
-            >
-              {pdfApplyWarning}
-            </p>
-          )}
-        </section>
+          </SectionPanel>
+        </div>
       )}
-
       {allowPdfIntake && pdfIntakePreview && (
         <PdfIntakeReviewPanel
           preview={pdfIntakePreview}
-          darkMode={darkMode}
+          form={form}
+          registeredFacilities={registeredFacilities}
+          registeredInsurances={registeredInsurances}
+          disabled={isCreatingAuth}
           onApply={handleApplyPdfValues}
           onCancel={handleCancelPdfIntake}
         />
       )}
-      <label data-walkthrough="auth-client-name" className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Client Name
-        </span>
-
-        <input
-          type="text"
-          value={form.clientName}
-          onChange={(event) =>
-            handleFieldChange("clientName", event.target.value)
-          }
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        />
-
-        {formErrors.clientName && (
-          <p role="alert" className="text-xs text-red-600">
-            {formErrors.clientName}
-          </p>
-        )}
-      </label>
-
-      <label className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Member ID
-        </span>
-        <input
-          type="text"
-          value={form.memberId}
-          onChange={(event) => onFieldChange("memberId", event.target.value)}
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        />
-      </label>
-
-      <label className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Payer Auth / Reference Number
-        </span>
-        <input
-          type="text"
-          value={form.authNumber}
-          onChange={(event) => onFieldChange("authNumber", event.target.value)}
-          placeholder="Any payer auth, case, or reference number"
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100 placeholder-gray-500"
-              : "border-gray-300 bg-white text-gray-900 placeholder-gray-400"
-          )}
-        />
-      </label>
-
-      <label className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Group Number
-        </span>
-        <input
-          type="text"
-          value={form.groupNumber}
-          onChange={(event) => onFieldChange("groupNumber", event.target.value)}
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        />
-      </label>
-
-      <label className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Date of Birth
-        </span>
-        <input
-          type="date"
-          value={form.dateOfBirth}
-          onChange={(event) =>
-            handleFieldChange("dateOfBirth", event.target.value)
-          }
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        />
-        {formErrors.dateOfBirth && (
-          <p role="alert" className="text-xs text-red-600">
-            {formErrors.dateOfBirth}
-          </p>
-        )}
-      </label>
-
-      <label className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Programming Days
-        </span>
-        <select
-          value={form.programmingDays}
-          onChange={(event) =>
-            onFieldChange("programmingDays", event.target.value)
-          }
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        >
-          <option value="7 days/week">7 days/week</option>
-          <option value="M-F">M-F</option>
-          <option value="M-Sa">M-Sa</option>
-          <option value="MWF">MWF</option>
-        </select>
-      </label>
-
-      <label data-walkthrough="auth-facility" className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Facility
-        </span>
-        <select
-          value={form.facility}
-          onChange={(event) =>
-            handleFieldChange("facility", event.target.value)
-          }
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        >
-          {registeredFacilities.map((facility) => (
-            <option key={facility} value={facility}>
-              {facility}
-            </option>
-          ))}
-        </select>
-        {formErrors.facility && (
-          <p role="alert" className="text-xs text-red-600">
-            {formErrors.facility}
-          </p>
-        )}
-      </label>
-
-      <label data-walkthrough="auth-loc" className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          LOC
-        </span>
-        <select
-          value={form.loc}
-          onChange={(event) => handleFieldChange("loc", event.target.value)}
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        >
-          <option value="DTX">DTX</option>
-          <option value="RTC">RTC</option>
-          <option value="PHP">PHP</option>
-          <option value="IOP">IOP</option>
-        </select>
-        {formErrors.loc && (
-          <p role="alert" className="text-xs text-red-600">
-            {formErrors.loc}
-          </p>
-        )}
-      </label>
-
-      <label className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Status
-        </span>
-        <select
-          value={form.status}
-          onChange={(event) => handleFieldChange("status", event.target.value)}
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        >
-          <option value="Pending">Pending</option>
-          <option value="Approved">Approved</option>
-          <option value="Denied">Denied</option>
-          <option value="Needs Review">Needs Review</option>
-          <option value="Completed">Completed</option>
-          <option value="Discharged">Discharged</option>
-        </select>
-        {formErrors.status && (
-          <p role="alert" className="text-xs text-red-600">
-            {formErrors.status}
-          </p>
-        )}
-      </label>
-
-      <label className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Auth Start Date
-        </span>
-        <input
-          type="date"
-          value={form.startDate}
-          onChange={(event) =>
-            handleFieldChange("startDate", event.target.value)
-          }
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        />
-        {formErrors.startDate && (
-          <p role="alert" className="text-xs text-red-600">
-            {formErrors.startDate}
-          </p>
-        )}
-      </label>
-
-      <label className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Auth End Date
-        </span>
-        <input
-          type="date"
-          value={form.endDate}
-          onChange={(event) => handleFieldChange("endDate", event.target.value)}
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        />
-        {formErrors.endDate && (
-          <p role="alert" className="text-xs text-red-600">
-            {formErrors.endDate}
-          </p>
-        )}
-      </label>
-
-      <label className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Review Due Date
-        </span>
-        <input
-          type="date"
-          value={form.reviewDueDate}
-          onChange={(event) =>
-            handleFieldChange("reviewDueDate", event.target.value)
-          }
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        />
-        {formErrors.reviewDueDate && (
-          <p role="alert" className="text-xs text-red-600">
-            {formErrors.reviewDueDate}
-          </p>
-        )}
-      </label>
-
-      <label className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Days Requested
-        </span>
-        <input
-          type="number"
-          min="0"
-          value={form.requestedDays}
-          onChange={(event) =>
-            onFieldChange("requestedDays", event.target.value)
-          }
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        />
-      </label>
-
-      <label className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Days Approved
-        </span>
-        <input
-          type="number"
-          min="0"
-          value={form.approvedDays}
-          onChange={(event) =>
-            onFieldChange("approvedDays", event.target.value)
-          }
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        />
-      </label>
-
-      <label data-walkthrough="auth-insurance" className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Insurance
-        </span>
-        <select
-          value={form.insurance}
-          onChange={(event) => onFieldChange("insurance", event.target.value)}
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        >
-          {registeredInsurances.map((insurance) => (
-            <option key={insurance} value={insurance}>
-              {insurance}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      <label className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Insurance Plan
-        </span>
-        <input
-          type="text"
-          value={form.insurancePlan}
-          onChange={(event) =>
-            onFieldChange("insurancePlan", event.target.value)
-          }
-          placeholder="PPO, HMO, plan name, or product"
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100 placeholder-gray-500"
-              : "border-gray-300 bg-white text-gray-900 placeholder-gray-400"
-          )}
-        />
-      </label>
-
-      <label data-walkthrough="auth-type" className="space-y-1 text-sm">
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Auth Type
-        </span>
-        <select
-          value={form.authType}
-          onChange={(event) =>
-            handleFieldChange("authType", event.target.value)
-          }
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        >
-          <option value="Initial">Initial</option>
-          <option value="LOC Change">LOC Change</option>
-          <option value="Retro">Retro</option>
-        </select>
-        {formErrors.authType && (
-          <p role="alert" className="text-xs text-red-600">
-            {formErrors.authType}
-          </p>
-        )}
-      </label>
-
-      <label
-        data-walkthrough="auth-submission-method"
-        className="space-y-1 text-sm"
-      >
-        <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-          Submission Method
-        </span>
-        <select
-          value={form.submissionMethod}
-          onChange={(event) =>
-            onFieldChange("submissionMethod", event.target.value)
-          }
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-            darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-100"
-              : "border-gray-300 bg-white text-gray-900"
-          )}
-        >
-          <option value="Web Portal">Web Portal</option>
-          <option value="Live Call">Live Call</option>
-          <option value="Voicemail">Voicemail</option>
-          <option value="Fax">Fax</option>
-        </select>
-      </label>
-
-      {(form.submissionMethod === "Live Call" ||
-        form.submissionMethod === "Voicemail") && (
-        <>
-          <label className="space-y-1 text-sm">
-            <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-              Phone Number
+      <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+        Client name, facility, level of care, status and authorization type are
+        required.
+      </p>
+      <SectionPanel title="Patient information">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label
+            data-walkthrough="auth-client-name"
+            className="block min-w-0 space-y-1 text-[13px] lg:col-span-2"
+          >
+            <span
+              id={`${formId}-clientName-label`}
+              className="font-medium text-[color:var(--cqf-text-secondary)]"
+            >
+              Client Name
             </span>
+
             <input
-              type="tel"
-              inputMode="numeric"
-              maxLength={12}
-              value={form.phoneNumber}
-              onChange={(event) =>
-                onFieldChange(
-                  "phoneNumber",
-                  formatPhoneNumber(event.target.value)
-                )
+              required
+              aria-labelledby={`${formId}-clientName-label`}
+              aria-invalid={!!formErrors.clientName}
+              aria-describedby={
+                formErrors.clientName ? `${formId}-clientName-error` : undefined
               }
-              placeholder="123-456-7890"
-              className={cn(
-                "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-                darkMode
-                  ? "border-gray-700 bg-gray-900 text-gray-100"
-                  : "border-gray-300 bg-white text-gray-900"
-              )}
+              type="text"
+              value={form.clientName}
+              onChange={(event) =>
+                handleFieldChange("clientName", event.target.value)
+              }
+              className={formControlClass}
             />
+
+            {formErrors.clientName && (
+              <p
+                id={`${formId}-clientName-error`}
+                role="alert"
+                className="text-xs text-[color:var(--cqf-danger)]"
+              >
+                {formErrors.clientName}
+              </p>
+            )}
           </label>
 
-          <label className="space-y-1 text-sm">
-            <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-              Extension
+          <label className="block min-w-0 space-y-1 text-[13px]">
+            <span
+              id={`${formId}-dateOfBirth-label`}
+              className="font-medium text-[color:var(--cqf-text-secondary)]"
+            >
+              Date of Birth
+            </span>
+            <input
+              aria-labelledby={`${formId}-dateOfBirth-label`}
+              aria-invalid={!!formErrors.dateOfBirth}
+              aria-describedby={
+                formErrors.dateOfBirth
+                  ? `${formId}-dateOfBirth-error`
+                  : undefined
+              }
+              type="date"
+              value={form.dateOfBirth}
+              onChange={(event) =>
+                handleFieldChange("dateOfBirth", event.target.value)
+              }
+              className={formControlClass}
+            />
+            {formErrors.dateOfBirth && (
+              <p
+                id={`${formId}-dateOfBirth-error`}
+                role="alert"
+                className="text-xs text-[color:var(--cqf-danger)]"
+              >
+                {formErrors.dateOfBirth}
+              </p>
+            )}
+          </label>
+        </div>
+      </SectionPanel>
+      <SectionPanel title="Insurance information">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div data-walkthrough="auth-insurance" className="min-w-0 space-y-2">
+            <label className="block min-w-0 space-y-1 text-[13px]">
+              <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                Insurance
+              </span>
+              <select
+                value={form.insurance}
+                onChange={(event) =>
+                  handleFieldChange("insurance", event.target.value)
+                }
+                className={formControlClass}
+              >
+                {renderSelectOptions(
+                  form.insurance,
+                  registeredInsurances,
+                  "Select insurance"
+                )}
+              </select>
+            </label>
+            {renderCustomName("insurance")}
+          </div>
+
+          <label className="block min-w-0 space-y-1 text-[13px]">
+            <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+              Insurance Plan
             </span>
             <input
               type="text"
-              value={form.phoneExtension}
+              value={form.insurancePlan}
               onChange={(event) =>
-                onFieldChange("phoneExtension", event.target.value)
+                onFieldChange("insurancePlan", event.target.value)
               }
-              className={cn(
-                "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-                darkMode
-                  ? "border-gray-700 bg-gray-900 text-gray-100"
-                  : "border-gray-300 bg-white text-gray-900"
-              )}
+              placeholder="PPO, HMO, plan name, or product"
+              className={formControlClass}
             />
           </label>
-        </>
-      )}
 
-      {form.submissionMethod === "Fax" && (
-        <label className="space-y-1 text-sm md:col-span-2">
-          <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-            Fax Number
-          </span>
-          <input
-            type="tel"
-            inputMode="numeric"
-            maxLength={12}
-            value={form.faxNumber}
-            onChange={(event) =>
-              onFieldChange("faxNumber", formatPhoneNumber(event.target.value))
-            }
-            placeholder="123-456-7890"
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-              darkMode
-                ? "border-gray-700 bg-gray-900 text-gray-100"
-                : "border-gray-300 bg-white text-gray-900"
-            )}
-          />
-        </label>
-      )}
+          <label className="block min-w-0 space-y-1 text-[13px]">
+            <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+              Member ID
+            </span>
+            <input
+              type="text"
+              value={form.memberId}
+              onChange={(event) =>
+                onFieldChange("memberId", event.target.value)
+              }
+              className={formControlClass}
+            />
+          </label>
 
-      {form.submissionMethod === "Web Portal" && (
-        <>
-          <label className="space-y-1 text-sm">
-            <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-              Portal
+          <label className="block min-w-0 space-y-1 text-[13px]">
+            <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+              Group Number
+            </span>
+            <input
+              type="text"
+              value={form.groupNumber}
+              onChange={(event) =>
+                onFieldChange("groupNumber", event.target.value)
+              }
+              className={formControlClass}
+            />
+          </label>
+
+          <label className="block min-w-0 space-y-1 text-[13px]">
+            <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+              Payer Auth / Reference Number
+            </span>
+            <input
+              type="text"
+              value={form.authNumber}
+              onChange={(event) =>
+                onFieldChange("authNumber", event.target.value)
+              }
+              placeholder="Any payer auth, case, or reference number"
+              className={formControlClass}
+            />
+          </label>
+        </div>
+      </SectionPanel>
+      <SectionPanel title="Treatment and authorization">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div data-walkthrough="auth-facility" className="min-w-0 space-y-2">
+            <label className="block min-w-0 space-y-1 text-[13px]">
+              <span
+                id={`${formId}-facility-label`}
+                className="font-medium text-[color:var(--cqf-text-secondary)]"
+              >
+                Facility
+              </span>
+              <select
+                required
+                aria-labelledby={`${formId}-facility-label`}
+                aria-invalid={!!formErrors.facility}
+                aria-describedby={
+                  formErrors.facility ? `${formId}-facility-error` : undefined
+                }
+                value={form.facility}
+                onChange={(event) =>
+                  handleFieldChange("facility", event.target.value)
+                }
+                className={formControlClass}
+              >
+                {renderSelectOptions(
+                  form.facility,
+                  registeredFacilities,
+                  "Select facility"
+                )}
+              </select>
+              {formErrors.facility && (
+                <p
+                  id={`${formId}-facility-error`}
+                  role="alert"
+                  className="text-xs text-[color:var(--cqf-danger)]"
+                >
+                  {formErrors.facility}
+                </p>
+              )}
+            </label>
+            {renderCustomName("facility")}
+          </div>
+
+          <div
+            data-walkthrough="auth-loc"
+            className="block min-w-0 space-y-1 text-[13px]"
+          >
+            <span
+              id={`${formId}-loc-label`}
+              className="font-medium text-[color:var(--cqf-text-secondary)]"
+            >
+              LOC
             </span>
             <select
-              value={form.webPortal}
-              onChange={(event) =>
-                onFieldChange("webPortal", event.target.value)
+              required
+              aria-labelledby={`${formId}-loc-label`}
+              aria-invalid={!!formErrors.loc}
+              aria-describedby={
+                formErrors.loc ? `${formId}-loc-error` : undefined
               }
-              className={cn(
-                "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-                darkMode
-                  ? "border-gray-700 bg-gray-900 text-gray-100"
-                  : "border-gray-300 bg-white text-gray-900"
-              )}
+              value={form.loc}
+              onChange={(event) => handleFieldChange("loc", event.target.value)}
+              className={formControlClass}
             >
-              {registeredWebPortals.map((portal) => (
-                <option key={portal} value={portal}>
-                  {portal}
-                </option>
-              ))}
-              <option value="Other">Other</option>
+              {renderSelectOptions(form.loc, ["DTX", "RTC", "PHP", "IOP"])}
+            </select>
+            {formErrors.loc && (
+              <p
+                id={`${formId}-loc-error`}
+                role="alert"
+                className="text-xs text-[color:var(--cqf-danger)]"
+              >
+                {formErrors.loc}
+              </p>
+            )}
+          </div>
+
+          <div
+            data-walkthrough="auth-type"
+            className="block min-w-0 space-y-1 text-[13px]"
+          >
+            <span
+              id={`${formId}-authType-label`}
+              className="font-medium text-[color:var(--cqf-text-secondary)]"
+            >
+              Auth Type
+            </span>
+            <select
+              required
+              aria-labelledby={`${formId}-authType-label`}
+              aria-invalid={!!formErrors.authType}
+              aria-describedby={
+                formErrors.authType ? `${formId}-authType-error` : undefined
+              }
+              value={form.authType}
+              onChange={(event) =>
+                handleFieldChange("authType", event.target.value)
+              }
+              className={formControlClass}
+            >
+              {renderSelectOptions(form.authType, [
+                "Initial",
+                "LOC Change",
+                "Retro",
+              ])}
+            </select>
+            {formErrors.authType && (
+              <p
+                id={`${formId}-authType-error`}
+                role="alert"
+                className="text-xs text-[color:var(--cqf-danger)]"
+              >
+                {formErrors.authType}
+              </p>
+            )}
+          </div>
+
+          <label className="block min-w-0 space-y-1 text-[13px]">
+            <span
+              id={`${formId}-status-label`}
+              className="font-medium text-[color:var(--cqf-text-secondary)]"
+            >
+              Status
+            </span>
+            <select
+              required
+              aria-labelledby={`${formId}-status-label`}
+              aria-invalid={!!formErrors.status}
+              aria-describedby={
+                formErrors.status ? `${formId}-status-error` : undefined
+              }
+              value={form.status}
+              onChange={(event) =>
+                handleFieldChange("status", event.target.value)
+              }
+              className={formControlClass}
+            >
+              {renderSelectOptions(form.status, [
+                "Pending",
+                "Approved",
+                "Denied",
+                "Needs Review",
+                "Completed",
+                "Discharged",
+              ])}
+            </select>
+            {formErrors.status && (
+              <p
+                id={`${formId}-status-error`}
+                role="alert"
+                className="text-xs text-[color:var(--cqf-danger)]"
+              >
+                {formErrors.status}
+              </p>
+            )}
+          </label>
+
+          <ProgrammingDaysControl
+            value={form.programmingDays}
+            disabled={isCreatingAuth}
+            onChange={(value) => handleFieldChange("programmingDays", value)}
+          />
+
+          <label className="block min-w-0 space-y-1 text-[13px]">
+            <span
+              id={`${formId}-requestedDays-label`}
+              className="font-medium text-[color:var(--cqf-text-secondary)]"
+            >
+              Days Requested
+            </span>
+            <input
+              aria-labelledby={`${formId}-requestedDays-label`}
+              aria-invalid={!!formErrors.requestedDays}
+              aria-describedby={
+                formErrors.requestedDays
+                  ? `${formId}-requestedDays-error`
+                  : undefined
+              }
+              type="number"
+              min="0"
+              step="1"
+              value={form.requestedDays}
+              onChange={(event) =>
+                handleFieldChange("requestedDays", event.target.value)
+              }
+              className={formControlClass}
+            />
+            {formErrors.requestedDays && (
+              <p
+                id={`${formId}-requestedDays-error`}
+                role="alert"
+                className="text-xs text-[color:var(--cqf-danger)]"
+              >
+                {formErrors.requestedDays}
+              </p>
+            )}
+          </label>
+
+          <label className="block min-w-0 space-y-1 text-[13px]">
+            <span
+              id={`${formId}-approvedDays-label`}
+              className="font-medium text-[color:var(--cqf-text-secondary)]"
+            >
+              Days Approved
+            </span>
+            <input
+              aria-labelledby={`${formId}-approvedDays-label`}
+              aria-invalid={!!formErrors.approvedDays}
+              aria-describedby={
+                formErrors.approvedDays
+                  ? `${formId}-approvedDays-error`
+                  : undefined
+              }
+              type="number"
+              min="0"
+              step="1"
+              value={form.approvedDays}
+              onChange={(event) =>
+                handleFieldChange("approvedDays", event.target.value)
+              }
+              className={formControlClass}
+            />
+            {formErrors.approvedDays && (
+              <p
+                id={`${formId}-approvedDays-error`}
+                role="alert"
+                className="text-xs text-[color:var(--cqf-danger)]"
+              >
+                {formErrors.approvedDays}
+              </p>
+            )}
+          </label>
+
+          <label className="block min-w-0 space-y-1 text-[13px]">
+            <span
+              id={`${formId}-startDate-label`}
+              className="font-medium text-[color:var(--cqf-text-secondary)]"
+            >
+              Auth Start Date
+            </span>
+            <input
+              aria-labelledby={`${formId}-startDate-label`}
+              aria-invalid={!!formErrors.startDate}
+              aria-describedby={
+                formErrors.startDate ? `${formId}-startDate-error` : undefined
+              }
+              type="date"
+              value={form.startDate}
+              onChange={(event) =>
+                handleFieldChange("startDate", event.target.value)
+              }
+              className={formControlClass}
+            />
+            {formErrors.startDate && (
+              <p
+                id={`${formId}-startDate-error`}
+                role="alert"
+                className="text-xs text-[color:var(--cqf-danger)]"
+              >
+                {formErrors.startDate}
+              </p>
+            )}
+          </label>
+
+          <label className="block min-w-0 space-y-1 text-[13px]">
+            <span
+              id={`${formId}-endDate-label`}
+              className="font-medium text-[color:var(--cqf-text-secondary)]"
+            >
+              Auth End Date
+            </span>
+            <input
+              aria-labelledby={`${formId}-endDate-label`}
+              aria-invalid={!!formErrors.endDate}
+              aria-describedby={
+                formErrors.endDate ? `${formId}-endDate-error` : undefined
+              }
+              type="date"
+              value={form.endDate}
+              onChange={(event) =>
+                handleFieldChange("endDate", event.target.value)
+              }
+              className={formControlClass}
+            />
+            {formErrors.endDate && (
+              <p
+                id={`${formId}-endDate-error`}
+                role="alert"
+                className="text-xs text-[color:var(--cqf-danger)]"
+              >
+                {formErrors.endDate}
+              </p>
+            )}
+          </label>
+
+          <label className="block min-w-0 space-y-1 text-[13px]">
+            <span
+              id={`${formId}-reviewDueDate-label`}
+              className="font-medium text-[color:var(--cqf-text-secondary)]"
+            >
+              Review Due Date
+            </span>
+            <input
+              aria-labelledby={`${formId}-reviewDueDate-label`}
+              aria-invalid={!!formErrors.reviewDueDate}
+              aria-describedby={
+                formErrors.reviewDueDate
+                  ? `${formId}-reviewDueDate-error`
+                  : undefined
+              }
+              type="date"
+              value={form.reviewDueDate}
+              onChange={(event) =>
+                handleFieldChange("reviewDueDate", event.target.value)
+              }
+              className={formControlClass}
+            />
+            {formErrors.reviewDueDate && (
+              <p
+                id={`${formId}-reviewDueDate-error`}
+                role="alert"
+                className="text-xs text-[color:var(--cqf-danger)]"
+              >
+                {formErrors.reviewDueDate}
+              </p>
+            )}
+          </label>
+        </div>
+      </SectionPanel>
+      <SectionPanel title="Submission details">
+        <div className="mb-3 space-y-2">
+          {form.payerReviewRequired && (
+            <Notice tone="warning">
+              Insurance changed. Review the plan, member ID, group number, payer
+              reference and contact details before saving. Existing values have
+              been retained for you to correct or confirm.
+            </Notice>
+          )}
+
+          <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+            Contact details are retained when the submission method changes.
+            Show all fields to review or clear unused details.
+          </p>
+
+          {!form.payerReviewRequired && (
+            <Button
+              aria-expanded={allContactsVisible}
+              onClick={() => setShowAllContacts((current) => !current)}
+            >
+              {allContactsVisible
+                ? "Show submission method fields"
+                : "Show all contact fields"}
+            </Button>
+          )}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label
+            data-walkthrough="auth-submission-method"
+            className="block min-w-0 space-y-1 text-[13px]"
+          >
+            <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+              Submission Method
+            </span>
+            <select
+              value={form.submissionMethod}
+              onChange={(event) =>
+                onFieldChange("submissionMethod", event.target.value)
+              }
+              className={formControlClass}
+            >
+              {renderSelectOptions(form.submissionMethod, [
+                "Web Portal",
+                "Live Call",
+                "Voicemail",
+                "Fax",
+              ])}
             </select>
           </label>
 
-          <label className="space-y-1 text-sm">
-            <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-              Portal Link
-            </span>
-            <input
-              type="url"
-              value={form.webPortalUrl}
-              onChange={(event) =>
-                onFieldChange("webPortalUrl", event.target.value)
-              }
-              placeholder={
-                form.webPortal === "Other"
-                  ? "Enter new portal link"
-                  : "Optional portal link"
-              }
-              className={cn(
-                "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-                darkMode
-                  ? "border-gray-700 bg-gray-900 text-gray-100"
-                  : "border-gray-300 bg-white text-gray-900"
-              )}
-            />
-          </label>
-        </>
-      )}
+          {(allContactsVisible ||
+            form.submissionMethod === "Live Call" ||
+            form.submissionMethod === "Voicemail") && (
+            <>
+              <label className="block min-w-0 space-y-1 text-[13px]">
+                <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                  Phone Number
+                </span>
+                <input
+                  type="tel"
+                  value={form.phoneNumber}
+                  onChange={(event) =>
+                    onFieldChange(
+                      "phoneNumber",
+                      formatPhoneNumber(event.target.value)
+                    )
+                  }
+                  placeholder="123-456-7890"
+                  className={formControlClass}
+                />
+              </label>
 
-      <div
-        className={cn(
-          "space-y-4 rounded-lg border p-4 md:col-span-2",
-          darkMode
-            ? "border-gray-800 bg-gray-950/40"
-            : "border-gray-200 bg-white"
-        )}
-      >
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={form.hasCareManager}
-            onChange={(event) =>
-              onFieldChange("hasCareManager", event.target.checked)
-            }
-            className="h-4 w-4 rounded border-gray-300"
-          />
-          <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-            Add Care Team / Care Manager details
-          </span>
-        </label>
+              <label className="block min-w-0 space-y-1 text-[13px]">
+                <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                  Extension
+                </span>
+                <input
+                  type="text"
+                  value={form.phoneExtension}
+                  onChange={(event) =>
+                    onFieldChange("phoneExtension", event.target.value)
+                  }
+                  className={formControlClass}
+                />
+              </label>
+            </>
+          )}
 
-        {form.hasCareManager && (
-          <div className="grid gap-4 md:grid-cols-2">
-            <label className="space-y-1 text-sm">
-              <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-                Care Manager Name
+          {(allContactsVisible || form.submissionMethod === "Fax") && (
+            <label className="block min-w-0 space-y-1 text-[13px]">
+              <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                Fax Number
+              </span>
+              <input
+                type="tel"
+                value={form.faxNumber}
+                onChange={(event) =>
+                  onFieldChange(
+                    "faxNumber",
+                    formatPhoneNumber(event.target.value)
+                  )
+                }
+                placeholder="123-456-7890"
+                className={formControlClass}
+              />
+            </label>
+          )}
+
+          {(allContactsVisible || form.submissionMethod === "Fax") && (
+            <label className="block min-w-0 space-y-1 text-[13px]">
+              <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                Additional Fax Numbers
               </span>
               <input
                 type="text"
-                value={form.careManagerName}
+                value={form.faxNumbers}
                 onChange={(event) =>
-                  onFieldChange("careManagerName", event.target.value)
+                  onFieldChange("faxNumbers", event.target.value)
                 }
-                className={cn(
-                  "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-                  darkMode
-                    ? "border-gray-700 bg-gray-900 text-gray-100"
-                    : "border-gray-300 bg-white text-gray-900"
-                )}
+                className={formControlClass}
               />
             </label>
+          )}
 
-            <label className="space-y-1 text-sm">
-              <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-                Preferred Contact Method
-              </span>
-              <select
-                value={form.careManagerContactType}
-                onChange={(event) =>
-                  onFieldChange("careManagerContactType", event.target.value)
-                }
-                className={cn(
-                  "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-                  darkMode
-                    ? "border-gray-700 bg-gray-900 text-gray-100"
-                    : "border-gray-300 bg-white text-gray-900"
-                )}
-              >
-                <option value="Phone">Phone</option>
-                <option value="Fax">Fax</option>
-              </select>
-            </label>
-
-            {form.careManagerContactType === "Phone" && (
-              <label className="space-y-1 text-sm">
-                <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-                  Care Manager Phone
+          {(allContactsVisible || form.submissionMethod === "Web Portal") && (
+            <>
+              <label className="block min-w-0 space-y-1 text-[13px]">
+                <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                  Portal
                 </span>
-                <input
-                  type="tel"
-                  inputMode="numeric"
-                  maxLength={12}
-                  value={form.careManagerPhone}
+                <select
+                  value={form.webPortal}
                   onChange={(event) =>
-                    onFieldChange(
-                      "careManagerPhone",
-                      formatPhoneNumber(event.target.value)
-                    )
+                    onFieldChange("webPortal", event.target.value)
                   }
-                  placeholder="123-456-7890"
-                  className={cn(
-                    "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-                    darkMode
-                      ? "border-gray-700 bg-gray-900 text-gray-100"
-                      : "border-gray-300 bg-white text-gray-900"
-                  )}
-                />
-              </label>
-            )}
-
-            {form.careManagerContactType === "Fax" && (
-              <label className="space-y-1 text-sm">
-                <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-                  Care Manager Fax
-                </span>
-                <input
-                  type="tel"
-                  inputMode="numeric"
-                  maxLength={12}
-                  value={form.careManagerFax}
-                  onChange={(event) =>
-                    onFieldChange(
-                      "careManagerFax",
-                      formatPhoneNumber(event.target.value)
-                    )
-                  }
-                  placeholder="123-456-7890"
-                  className={cn(
-                    "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-                    darkMode
-                      ? "border-gray-700 bg-gray-900 text-gray-100"
-                      : "border-gray-300 bg-white text-gray-900"
-                  )}
-                />
-              </label>
-            )}
-
-            <div className="space-y-2 text-sm md:col-span-2">
-              <div className="flex items-center justify-between gap-3">
-                <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-                  Care Manager Notes
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setShowAuthNotes((currentValue) => !currentValue)
-                  }
-                  className={cn(
-                    "rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
-                    darkMode
-                      ? "border-gray-700 bg-gray-900 text-gray-200 hover:bg-gray-800"
-                      : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
-                  )}
+                  className={formControlClass}
                 >
-                  {showAuthNotes
-                    ? "Hide Notes"
-                    : hasAuthNotes
-                    ? "Show Notes"
-                    : "Add Notes"}
-                </button>
-              </div>
-
-              {showAuthNotes && (
-                <textarea
-                  value={form.careManagerNotes}
-                  onChange={(event) =>
-                    onFieldChange("careManagerNotes", event.target.value)
-                  }
-                  placeholder="Example: Leave clinicals as voicemail, fax continued stay review, ask for reviewer extension..."
-                  rows={3}
-                  className={cn(
-                    "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-                    darkMode
-                      ? "border-gray-700 bg-gray-900 text-gray-100 placeholder-gray-500"
-                      : "border-gray-300 bg-white text-gray-900 placeholder-gray-400"
+                  {renderSelectOptions(
+                    form.webPortal,
+                    [...registeredWebPortals, "Other"],
+                    "Select portal"
                   )}
-                />
-              )}
-            </div>
+                </select>
+              </label>
+            </>
+          )}
+        </div>
+
+        {form.payerReviewRequired && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              disabled={isCreatingAuth}
+              onClick={() => {
+                for (const field of [
+                  "phoneNumber",
+                  "phoneExtension",
+                  "faxNumber",
+                  "faxNumbers",
+                  "webPortal",
+                ] as const) {
+                  onFieldChange(field, "");
+                }
+              }}
+            >
+              Clear payer contact fields
+            </Button>
+
+            <Button
+              variant="primary"
+              disabled={isCreatingAuth}
+              onClick={() => onFieldChange("payerReviewRequired", false)}
+            >
+              Confirm payer details reviewed
+            </Button>
           </div>
         )}
-      </div>
+      </SectionPanel>
+      <SectionPanel title="Care team">
+        <div className="space-y-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={form.hasCareManager}
+              onChange={(event) =>
+                onFieldChange("hasCareManager", event.target.checked)
+              }
+              className="h-4 w-4"
+            />
+            <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+              Add Care Team / Care Manager details
+            </span>
+          </label>
 
+          <p className="text-xs text-[color:var(--cqf-text-muted)]">
+            Turning off care manager details hides the fields but retains saved
+            contact information.
+          </p>
+
+          {form.hasCareManager && form.legacyCareManagerDetails !== null && (
+            <div className="space-y-2">
+              <Notice tone="info">
+                These saved care manager details use an older text format. Edit
+                them here to preserve the original information.
+              </Notice>
+
+              <label className="block space-y-1 text-[13px]">
+                <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                  Saved Care Manager Details
+                </span>
+
+                <textarea
+                  value={form.legacyCareManagerDetails}
+                  onChange={(event) =>
+                    onFieldChange(
+                      "legacyCareManagerDetails",
+                      event.target.value
+                    )
+                  }
+                  rows={5}
+                  className={formControlClass}
+                />
+              </label>
+            </div>
+          )}
+
+          {form.hasCareManager && form.legacyCareManagerDetails === null && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <label className="block min-w-0 space-y-1 text-[13px]">
+                <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                  Care Manager Name
+                </span>
+                <input
+                  type="text"
+                  value={form.careManagerName}
+                  onChange={(event) =>
+                    onFieldChange("careManagerName", event.target.value)
+                  }
+                  className={formControlClass}
+                />
+              </label>
+
+              <label className="block min-w-0 space-y-1 text-[13px]">
+                <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                  Preferred Contact Method
+                </span>
+                <select
+                  value={form.careManagerContactType}
+                  onChange={(event) =>
+                    onFieldChange("careManagerContactType", event.target.value)
+                  }
+                  className={formControlClass}
+                >
+                  {renderSelectOptions(
+                    form.careManagerContactType,
+                    ["Phone", "Fax"],
+                    "Select contact method"
+                  )}
+                </select>
+              </label>
+
+              {(form.careManagerContactType === "Phone" ||
+                !!form.careManagerPhone) && (
+                <label className="block min-w-0 space-y-1 text-[13px]">
+                  <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                    Care Manager Phone
+                  </span>
+                  <input
+                    type="tel"
+                    value={form.careManagerPhone}
+                    onChange={(event) =>
+                      onFieldChange(
+                        "careManagerPhone",
+                        formatPhoneNumber(event.target.value)
+                      )
+                    }
+                    placeholder="123-456-7890"
+                    className={formControlClass}
+                  />
+                </label>
+              )}
+
+              {(form.careManagerContactType === "Fax" ||
+                !!form.careManagerFax) && (
+                <label className="block min-w-0 space-y-1 text-[13px]">
+                  <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                    Care Manager Fax
+                  </span>
+                  <input
+                    type="tel"
+                    value={form.careManagerFax}
+                    onChange={(event) =>
+                      onFieldChange(
+                        "careManagerFax",
+                        formatPhoneNumber(event.target.value)
+                      )
+                    }
+                    placeholder="123-456-7890"
+                    className={formControlClass}
+                  />
+                </label>
+              )}
+
+              <div className="space-y-2 text-[13px] sm:col-span-2 lg:col-span-3">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-medium text-[color:var(--cqf-text-secondary)]">
+                    Care Manager Notes
+                  </span>
+
+                  <Button
+                    aria-expanded={showAuthNotes}
+                    onClick={() =>
+                      setShowAuthNotes((currentValue) => !currentValue)
+                    }
+                  >
+                    {showAuthNotes
+                      ? "Hide Notes"
+                      : hasAuthNotes
+                      ? "Show Notes"
+                      : "Add Notes"}
+                  </Button>
+                </div>
+
+                {showAuthNotes && (
+                  <textarea
+                    aria-label="Care Manager Notes"
+                    value={form.careManagerNotes}
+                    onChange={(event) =>
+                      onFieldChange("careManagerNotes", event.target.value)
+                    }
+                    placeholder="Example: Leave clinicals as voicemail, fax continued stay review, ask for reviewer extension..."
+                    rows={3}
+                    className={formControlClass}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </SectionPanel>
       <div
-        data-walkthrough="auth-form-actions"
-        className="flex items-end justify-end gap-2 md:col-span-2"
+        className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--cqf-border)] py-3"
       >
-        <button
-          type="button"
-          onClick={onCancel}
-          className={cn(
-            "rounded-lg px-4 py-2 text-sm font-medium transition-colors",
-            darkMode
-              ? "bg-gray-800 text-gray-200 hover:bg-gray-700"
-              : "bg-gray-200 text-gray-800 hover:bg-gray-300"
-          )}
-        >
-          Cancel
-        </button>
+        {pdfReviewActive && (
+          <p className="mr-auto text-xs text-[color:var(--cqf-text-secondary)]">
+            Finish or cancel PDF intake before saving.
+          </p>
+        )}
 
-        <button
+        {hasPendingName && !pdfReviewActive && (
+          <p className="mr-auto text-xs text-[color:var(--cqf-text-secondary)]">
+            Finish or cancel custom name entry before saving.
+          </p>
+        )}
+        <Button onClick={onCancel}>Cancel</Button>
+
+        <Button
           type="submit"
-          disabled={isCreatingAuth}
-          className={cn(
-            "rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70",
-            darkMode
-              ? "bg-blue-600 text-white hover:bg-blue-500"
-              : "bg-blue-600 text-white hover:bg-blue-700"
-          )}
+          data-walkthrough="auth-submit"
+          variant="primary"
+          disabled={
+            isCreatingAuth || form.payerReviewRequired || pdfReviewActive || hasPendingName
+          }
         >
           {isCreatingAuth ? "Saving..." : submitLabel}
-        </button>
+        </Button>
       </div>
     </form>
   );

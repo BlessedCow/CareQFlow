@@ -1,5 +1,22 @@
 # Threat Model and Risk Register
 
+<details>
+<summary>On this page</summary>
+
+- [Scope](#scope)
+- [Security Objectives](#security-objectives)
+- [Assets](#assets)
+- [Threat Actors](#threat-actors)
+- [Trust Boundaries](#trust-boundaries)
+- [Representative Abuse Cases](#representative-abuse-cases)
+- [Risk Rating Method](#risk-rating-method)
+- [Risk Register](#risk-register)
+- [Residual Risk Themes](#residual-risk-themes)
+- [Security Review Triggers](#security-review-triggers)
+- [Relationship to Planned Hardening Work](#relationship-to-planned-hardening-work)
+
+</details>
+
 This document describes the current CareQFlow security threat model and records known residual risks that should be considered during development, deployment, review, and release planning.
 
 It is a technical risk-management document. It does not establish HIPAA compliance, replace an organizational HIPAA Security Rule risk analysis, provide legal advice, or replace deployment-specific security assessment.

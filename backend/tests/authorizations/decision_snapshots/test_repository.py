@@ -13,7 +13,9 @@ from authstatus_api.authorizations.decision_snapshots import (
 )
 from authstatus_api.authorizations.events import (
     create_auth_event,
+    get_auth_event,
     list_auth_events,
+    update_auth_event,
 )
 from authstatus_api.authorizations.loc_episodes import create_auth_loc_episode
 from authstatus_api.authorizations.records import (
@@ -284,6 +286,37 @@ def test_snapshot_can_link_auth_event():
     assert snapshot is not None
     assert snapshot["auth_event_id"] == event["id"]
 
+    events = list_auth_events(auth["id"])
+    assert events is not None
+    linked = next(item for item in events if item["id"] == event["id"])
+    assert linked["recorded_decision_loc"] == snapshot["loc"]
+    stored_event = get_auth_event(auth["id"], event["id"])
+    assert stored_event is not None
+    assert stored_event["recorded_decision_loc"] == snapshot["loc"]
+    updated_event = update_auth_event(auth["id"], event["id"], {"notes": "Updated notes"})
+    assert updated_event is not None
+    assert updated_event["recorded_decision_loc"] == snapshot["loc"]
+    assert all(
+        item["recorded_decision_loc"] is None
+        for item in events if item["id"] != event["id"]
+    )
+
+    conflicting = create_auth_decision_snapshot(
+        auth["id"],
+        {
+            "auth_event_id": event["id"],
+            "loc": "RTC",
+            "outcome": "Approved",
+            "decision_at": "2026-09-10T13:00:00+00:00",
+        },
+    )
+    assert conflicting is not None
+    assert conflicting["loc"] != snapshot["loc"]
+    events = list_auth_events(auth["id"])
+    assert events is not None
+    linked = next(item for item in events if item["id"] == event["id"])
+    assert linked["recorded_decision_loc"] is None
+
 
 def test_snapshot_rejects_event_from_another_auth():
     first_auth = _create_auth()
@@ -550,6 +583,7 @@ def test_p2p_outcome_creates_linked_automatic_snapshot():
 
     assert p2p_snapshot["auth_event_id"] == p2p_event["id"]
     assert p2p_event["event_date"] == "2026-09-15"
+    assert p2p_event["recorded_decision_loc"] is None
 
 
 def test_appeal_outcome_links_to_upheld_p2p_snapshot():

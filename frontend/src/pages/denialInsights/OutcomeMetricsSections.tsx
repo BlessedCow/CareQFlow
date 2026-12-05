@@ -20,12 +20,10 @@ function formatRate(value: number | null) {
 }
 
 function FollowUpMetricCard({
-  darkMode,
   title,
   metrics,
   showOverturnRate,
 }: {
-  darkMode: boolean;
   title: string;
   metrics: FollowUpMetricSummary;
   showOverturnRate: boolean;
@@ -33,18 +31,18 @@ function FollowUpMetricCard({
   return (
     <div
       className={cn(
-        "rounded-xl border p-5",
-        darkMode ? "border-gray-800 bg-gray-950" : "border-gray-200 bg-gray-50"
+        "rounded-[var(--cqf-radius-md)] border p-3",
+        "border-[var(--cqf-border)] bg-[var(--cqf-surface)]"
       )}
     >
       <h3 className="font-semibold">{title}</h3>
 
-      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
         <div>
           <dt
             className={cn(
               "text-xs uppercase tracking-wide",
-              darkMode ? "text-gray-500" : "text-gray-500"
+              "text-[color:var(--cqf-text-secondary)]"
             )}
           >
             Eligible
@@ -56,7 +54,7 @@ function FollowUpMetricCard({
           <dt
             className={cn(
               "text-xs uppercase tracking-wide",
-              darkMode ? "text-gray-500" : "text-gray-500"
+              "text-[color:var(--cqf-text-secondary)]"
             )}
           >
             Initiated
@@ -68,7 +66,7 @@ function FollowUpMetricCard({
           <dt
             className={cn(
               "text-xs uppercase tracking-wide",
-              darkMode ? "text-gray-500" : "text-gray-500"
+              "text-[color:var(--cqf-text-secondary)]"
             )}
           >
             Pending
@@ -80,7 +78,7 @@ function FollowUpMetricCard({
           <dt
             className={cn(
               "text-xs uppercase tracking-wide",
-              darkMode ? "text-gray-500" : "text-gray-500"
+              "text-[color:var(--cqf-text-secondary)]"
             )}
           >
             Resolved
@@ -92,7 +90,7 @@ function FollowUpMetricCard({
           <dt
             className={cn(
               "text-xs uppercase tracking-wide",
-              darkMode ? "text-gray-500" : "text-gray-500"
+              "text-[color:var(--cqf-text-secondary)]"
             )}
           >
             Upheld / Denied
@@ -106,7 +104,7 @@ function FollowUpMetricCard({
           <dt
             className={cn(
               "text-xs uppercase tracking-wide",
-              darkMode ? "text-gray-500" : "text-gray-500"
+              "text-[color:var(--cqf-text-secondary)]"
             )}
           >
             Favorable
@@ -123,7 +121,7 @@ function FollowUpMetricCard({
             <dt
               className={cn(
                 "text-xs uppercase tracking-wide",
-                darkMode ? "text-gray-500" : "text-gray-500"
+                "text-[color:var(--cqf-text-secondary)]"
               )}
             >
               Overturn rate among resolved
@@ -139,7 +137,6 @@ function FollowUpMetricCard({
 }
 
 export function OutcomeMetricsSections({
-  darkMode,
   followUpMetrics,
   retroRootMetrics,
 }: OutcomeMetricsSectionsProps) {
@@ -147,8 +144,8 @@ export function OutcomeMetricsSections({
     <>
       <section
         className={cn(
-          "rounded-xl border p-6 shadow-sm",
-          darkMode ? "border-gray-800 bg-gray-900" : "border-gray-200 bg-white"
+          "rounded-[var(--cqf-radius-md)] border p-4 ",
+          "border-[var(--cqf-border)] bg-[var(--cqf-surface)]"
         )}
       >
         <div>
@@ -156,7 +153,7 @@ export function OutcomeMetricsSections({
           <p
             className={cn(
               "mt-1 text-sm",
-              darkMode ? "text-gray-400" : "text-gray-600"
+              "text-[color:var(--cqf-text-secondary)]"
             )}
           >
             Tracks what happened after adverse clinical authorization decisions
@@ -164,23 +161,20 @@ export function OutcomeMetricsSections({
           </p>
         </div>
 
-        <div className="mt-5 grid gap-4 lg:grid-cols-3">
+        <div className="mt-3 grid gap-2 lg:grid-cols-3">
           <FollowUpMetricCard
-            darkMode={darkMode}
             title="Peer to Peer"
             metrics={followUpMetrics.p2p}
             showOverturnRate
           />
 
           <FollowUpMetricCard
-            darkMode={darkMode}
             title="Appeal"
             metrics={followUpMetrics.appeal}
             showOverturnRate
           />
 
           <FollowUpMetricCard
-            darkMode={darkMode}
             title="Retro Follow-up"
             metrics={followUpMetrics.retro}
             showOverturnRate={false}
@@ -190,8 +184,8 @@ export function OutcomeMetricsSections({
 
       <section
         className={cn(
-          "rounded-xl border p-6 shadow-sm",
-          darkMode ? "border-gray-800 bg-gray-900" : "border-gray-200 bg-white"
+          "rounded-[var(--cqf-radius-md)] border p-4 ",
+          "border-[var(--cqf-border)] bg-[var(--cqf-surface)]"
         )}
       >
         <div>
@@ -199,7 +193,7 @@ export function OutcomeMetricsSections({
           <p
             className={cn(
               "mt-1 text-sm",
-              darkMode ? "text-gray-400" : "text-gray-600"
+              "text-[color:var(--cqf-text-secondary)]"
             )}
           >
             Retro reviews that began without a prior clinical authorization
@@ -207,7 +201,7 @@ export function OutcomeMetricsSections({
           </p>
         </div>
 
-        <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {[
             {
               label: "Retro decisions",
@@ -229,16 +223,14 @@ export function OutcomeMetricsSections({
             <div
               key={item.label}
               className={cn(
-                "rounded-xl border p-4",
-                darkMode
-                  ? "border-gray-800 bg-gray-950"
-                  : "border-gray-200 bg-gray-50"
+                "rounded-[var(--cqf-radius-md)] border p-4",
+                "border-[var(--cqf-border)] bg-[var(--cqf-surface)]"
               )}
             >
               <div
                 className={cn(
                   "text-sm",
-                  darkMode ? "text-gray-400" : "text-gray-600"
+                  "text-[color:var(--cqf-text-secondary)]"
                 )}
               >
                 {item.label}
@@ -252,7 +244,7 @@ export function OutcomeMetricsSections({
         <div
           className={cn(
             "mt-4 text-xs",
-            darkMode ? "text-gray-500" : "text-gray-500"
+            "text-[color:var(--cqf-text-secondary)]"
           )}
         >
           Denial rate: {formatRate(retroRootMetrics.observed_denial_rate)}

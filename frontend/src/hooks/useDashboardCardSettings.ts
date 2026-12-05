@@ -47,10 +47,14 @@ export function useDashboardCardSettings() {
     useState<DashboardCardSettings>(loadDashboardCardSettings);
 
   useEffect(() => {
-    window.localStorage.setItem(
-      DASHBOARD_CARD_SETTINGS_STORAGE_KEY,
-      JSON.stringify(dashboardCardSettings)
-    );
+    try {
+      window.localStorage.setItem(
+        DASHBOARD_CARD_SETTINGS_STORAGE_KEY,
+        JSON.stringify(dashboardCardSettings)
+      );
+    } catch {
+      // Preference persistence is best effort.
+    }
   }, [dashboardCardSettings]);
 
   const handleToggleDashboardCard = (cardKey: DashboardCardKey) => {

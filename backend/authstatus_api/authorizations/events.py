@@ -79,6 +79,23 @@ def _auth_exists(auth_id: int) -> bool:
     return row is not None
 
 
+def _get_auth_event_row(conn: Any, auth_id: int, event_id: int) -> Any:
+    return conn.execute(
+        """
+        SELECT e.*, (
+            SELECT MIN(TRIM(s.loc))
+            FROM auth_decision_snapshots AS s
+            WHERE s.auth_id = e.auth_id AND s.auth_event_id = e.id
+                AND s.snapshot_role = 'root'
+            HAVING COUNT(DISTINCT TRIM(s.loc)) = 1 AND MIN(TRIM(s.loc)) <> ''
+        ) AS recorded_decision_loc
+        FROM auth_events AS e
+        WHERE e.auth_id = ? AND e.id = ?
+        """,
+        (auth_id, event_id),
+    ).fetchone()
+
+
 def create_auth_event(
     auth_id: int,
     payload: dict[str, Any],
@@ -122,14 +139,7 @@ def create_auth_event(
 
         sync_auth_timeline_fields(auth_id, conn=conn)
 
-        row = conn.execute(
-            """
-            SELECT *
-            FROM auth_events
-            WHERE auth_id = ? AND id = ?
-            """,
-            (auth_id, event_id),
-        ).fetchone()
+        row = _get_auth_event_row(conn, auth_id, event_id)
 
         if row is None:
             raise RuntimeError("Created authorization event could not be reloaded.")
@@ -153,12 +163,20 @@ def list_auth_events(
     with get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT *
-            FROM auth_events
-            WHERE auth_id = ?
-            ORDER BY event_date, event_time, id
+            SELECT e.*, recorded.recorded_decision_loc
+            FROM auth_events AS e
+            LEFT JOIN (
+                SELECT auth_event_id, MIN(TRIM(loc)) AS recorded_decision_loc
+                FROM auth_decision_snapshots
+                WHERE auth_id = ? AND snapshot_role = 'root'
+                    AND auth_event_id IS NOT NULL
+                GROUP BY auth_event_id
+                HAVING COUNT(DISTINCT TRIM(loc)) = 1 AND MIN(TRIM(loc)) <> ''
+            ) AS recorded ON recorded.auth_event_id = e.id
+            WHERE e.auth_id = ?
+            ORDER BY e.event_date, e.event_time, e.id
             """,
-            (auth_id,),
+            (auth_id, auth_id),
         ).fetchall()
 
     return [auth_event_row_to_dict(row) for row in rows]
@@ -171,14 +189,7 @@ def get_auth_event(
     init_db()
 
     with get_conn() as conn:
-        row = conn.execute(
-            """
-            SELECT *
-            FROM auth_events
-            WHERE auth_id = ? AND id = ?
-            """,
-            (auth_id, event_id),
-        ).fetchone()
+        row = _get_auth_event_row(conn, auth_id, event_id)
 
     if row is None:
         return None
@@ -238,14 +249,7 @@ def update_auth_event(
 
         sync_auth_timeline_fields(auth_id, conn=conn)
 
-        row = conn.execute(
-            """
-            SELECT *
-            FROM auth_events
-            WHERE auth_id = ? AND id = ?
-            """,
-            (auth_id, event_id),
-        ).fetchone()
+        row = _get_auth_event_row(conn, auth_id, event_id)
 
         if row is None:
             raise RuntimeError("Updated authorization event could not be reloaded.")

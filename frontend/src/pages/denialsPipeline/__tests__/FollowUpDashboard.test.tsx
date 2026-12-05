@@ -125,6 +125,38 @@ describe("FollowUpDashboard", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows active counts separately from historical totals", () => {
+    renderDashboard();
+    expect(screen.getByRole("button", { name: "Denials 2" })).toHaveTextContent("2 active");
+    expect(screen.getByRole("button", { name: "P2P 1" })).toHaveTextContent("0 active");
+  });
+
+  it("prioritizes overdue work and supports original ordering", () => {
+    const denial = { ...deniedAuth, denialDate: "1999-12-31" };
+    const resolved = {
+      ...p2pAuth,
+      p2pScheduledAt: "1999-01-01T14:00:00",
+      p2pDeadline: "1999-01-02",
+    };
+    const overdue = { ...retroAuth, retroDeadline: "2000-01-01" };
+    renderDashboard(getFollowUpItems([denial, resolved, overdue]));
+    const workflowButtons = () => screen.getAllByRole("button", { name: /^(Denial|P2P|Retro Auth):/ });
+    const expectOrder = (order: string[]) => {
+      const buttons = workflowButtons();
+      expect(buttons).toHaveLength(order.length);
+      order.forEach((label, index) => expect(buttons[index]).toHaveTextContent(label));
+    };
+    const priorityOrder = ["Retro Auth: Retro Client", "Denial: Denial Client", "P2P: P2P Client"];
+    expectOrder(priorityOrder);
+    expect(screen.getByRole("button", { name: "Retro Auths 1" })).toHaveTextContent("1 overdue");
+    fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "original" } });
+    expectOrder(["Denial: Denial Client", "Retro Auth: Retro Client", "P2P: P2P Client"]);
+    fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "date" } });
+    expectOrder(["P2P: P2P Client", "Denial: Denial Client", "Retro Auth: Retro Client"]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expectOrder(priorityOrder);
+  });
+
   it("filters by one summary card and deselects it on second click", () => {
     renderDashboard();
 
@@ -270,6 +302,42 @@ describe("FollowUpDashboard", () => {
     fireEvent.click(screen.getByText("P2P: P2P Client"));
 
     expect(onSelectAuth).toHaveBeenCalledTimes(1);
-    expect(onSelectAuth).toHaveBeenCalledWith(p2pAuth);
+    expect(onSelectAuth).toHaveBeenCalledWith(p2pAuth, "P2P");
   });
+
+  it("separates resolved work from overdue follow-ups and recorded denial dates", () => {
+    renderDashboard();
+    fireEvent.change(screen.getByLabelText("Work state"), { target: { value: "resolved" } });
+    expect(screen.getByText("P2P: P2P Client")).toBeVisible();
+    expect(screen.queryByText("Denial: Denial Client")).not.toBeInTheDocument();
+    expect(screen.queryByText("Overdue", { exact: true })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Work state"), { target: { value: "open" } });
+    expect(screen.getByText("Denial: Denial Client")).toBeVisible();
+    expect(screen.queryByText("P2P: P2P Client")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Denial recorded").length).toBeGreaterThan(0);
+  });
+
+  it("rejects reversed filter dates and restores all records when cleared", () => {
+    renderDashboard();
+    fireEvent.change(screen.getByLabelText("From (recorded / due date)"), { target: { value: "2026-09-30" } });
+    fireEvent.change(screen.getByLabelText("To (recorded / due date)"), { target: { value: "2026-09-01" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("cannot be before");
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Denial: Denial Client")).toBeVisible();
+    expect(screen.getByText("P2P: P2P Client")).toBeVisible();
+  });
+
+  it("paginates the queue and resets the page on search", () => {
+    const many = Array.from({ length: 30 }, (_, index) => ({ ...deniedAuth, id: String(index), patientId: `Synthetic ${index}` }));
+    renderDashboard(getFollowUpItems(many));
+    expect(screen.getByText("Page 1 of 2")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("Page 2 of 2")).toBeVisible();
+    expect(screen.getByText("Denial: Synthetic 29")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Search follow-up records"), { target: { value: "Synthetic 0" } });
+    expect(screen.getByText("Denial: Synthetic 0")).toBeVisible();
+    expect(screen.queryByText("Denial: Synthetic 29")).not.toBeInTheDocument();
+  });
+
 });

@@ -1,5 +1,5 @@
 import { Activity, KeyRound } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 
 import { changePassword } from "../api/security";
 import { cn } from "../utils/cn";
@@ -24,7 +24,7 @@ export function RequiredPasswordChangePage({
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setPasswordError(null);
 

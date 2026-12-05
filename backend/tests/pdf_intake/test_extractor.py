@@ -9,6 +9,7 @@ from authstatus_api.pdf_intake.extractor import (
     EncryptedPdfError,
     InvalidPdfError,
     OversizedPdfError,
+    PdfExtractionError,
     PdfFormField,
     extract_pdf_text,
 )
@@ -352,3 +353,46 @@ def test_extract_pdf_text_converts_page_failure_to_safe_error():
             extract_pdf_text(b"%PDF-1.7 malformed page")
 
     assert "sensitive page details" not in str(error_info.value)
+
+
+def test_rejects_excessive_page_count_before_extracting_text():
+    reader = mock_reader_with_pages(["page", "page"])
+    with (
+        patch("authstatus_api.pdf_intake.extractor.PdfReader", return_value=reader),
+        patch("authstatus_api.pdf_intake.extractor.MAX_PDF_PAGES", 1),
+        pytest.raises(PdfExtractionError, match="page limit"),
+    ):
+        extract_pdf_text(b"%PDF-1.7 synthetic")
+    reader.pages[0].extract_text.assert_not_called()
+
+
+def test_rejects_excessive_raw_text_before_normalization():
+    reader = mock_reader_with_pages(["    x", "    y"])
+    with (
+        patch("authstatus_api.pdf_intake.extractor.PdfReader", return_value=reader),
+        patch("authstatus_api.pdf_intake.extractor.MAX_EXTRACTED_TEXT_CHARACTERS", 9),
+        pytest.raises(PdfExtractionError, match="extracted text limit"),
+    ):
+        extract_pdf_text(b"%PDF-1.7 synthetic")
+
+
+@pytest.mark.parametrize(
+    ("limit_name", "limit", "message"),
+    [
+        ("MAX_FORM_FIELDS", 1, "form field limit"),
+        ("MAX_FORM_FIELD_CHARACTERS", 4, "form field length limit"),
+        ("MAX_EXTRACTED_TEXT_CHARACTERS", 14, "form text limit"),
+    ],
+)
+def test_rejects_excessive_form_metadata(limit_name, limit, message):
+    reader = mock_reader_with_pages([""])
+    reader.pages[0].get.return_value = [
+        {"/Subtype": "/Widget", "/T": "name1", "/V": "value1", "/FT": "/Tx"},
+        {"/Subtype": "/Widget", "/T": "name2", "/V": "value2", "/FT": "/Tx"},
+    ]
+    with (
+        patch("authstatus_api.pdf_intake.extractor.PdfReader", return_value=reader),
+        patch(f"authstatus_api.pdf_intake.extractor.{limit_name}", limit),
+        pytest.raises(PdfExtractionError, match=message),
+    ):
+        extract_pdf_text(b"%PDF-1.7 synthetic")

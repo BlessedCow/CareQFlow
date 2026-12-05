@@ -1,5 +1,6 @@
-import { useMemo } from "react";
-import { AuthRequest } from "../types/auth";
+import { useMemo, useState } from "react";
+import type { AuthRequest } from "../types/auth";
+import { normalizeLoc, type NormalizedLoc } from "../utils/levelOfCare";
 import {
   LineChart,
   Line,
@@ -25,7 +26,7 @@ interface LOCChartProps extends ChartProps {
   onLocDoubleClick?: (loc: string) => void;
 }
 
-export function TrendChart({ data, darkMode }: ChartProps) {
+export function TrendChart({ data }: ChartProps) {
   const chartData = useMemo(() => {
     const countsByDate = data.reduce((acc, curr) => {
       const dateKey = format(curr.date, "yyyy-MM-dd");
@@ -57,17 +58,13 @@ export function TrendChart({ data, darkMode }: ChartProps) {
     );
   }, [data]);
 
-  const textColor = darkMode ? "#9CA3AF" : "#4B5563";
-  const gridColor = darkMode ? "#374151" : "#E5E7EB";
+  const textColor = "var(--cqf-text-secondary)";
+  const gridColor = "var(--cqf-border)";
 
   if (chartData.length === 0) {
     return (
       <div className="h-80 w-full flex items-center justify-center">
-        <p
-          className={
-            darkMode ? "text-sm text-gray-400" : "text-sm text-gray-500"
-          }
-        >
+        <p className="text-sm text-[color:var(--cqf-text-secondary)]">
           No authorization trend data available for the selected filters.
         </p>
       </div>
@@ -99,45 +96,50 @@ export function TrendChart({ data, darkMode }: ChartProps) {
             fontSize={12}
             tickLine={false}
             axisLine={false}
+            allowDecimals={false}
           />
           <Tooltip
             contentStyle={{
-              backgroundColor: darkMode ? "#1F2937" : "#FFFFFF",
-              borderColor: darkMode ? "#374151" : "#E5E7EB",
-              color: darkMode ? "#F3F4F6" : "#111827",
-              borderRadius: "8px",
+              backgroundColor: "var(--cqf-surface)",
+              borderColor: "var(--cqf-border)",
+              color: "var(--cqf-text)",
+              borderRadius: "var(--cqf-radius-sm)",
             }}
             labelFormatter={(label) => format(parseISO(label), "MMM d, yyyy")}
           />
           <Legend wrapperStyle={{ fontSize: "12px", paddingTop: "10px" }} />
           <Line
+            isAnimationActive={false}
             type="monotone"
             dataKey="Total"
-            stroke="#3B82F6"
+            stroke="var(--cqf-info)"
             strokeWidth={3}
             dot={{ r: 4 }}
             activeDot={{ r: 6 }}
           />
           <Line
+            isAnimationActive={false}
             type="monotone"
             dataKey="Approved"
-            stroke="#10B981"
+            stroke="var(--cqf-success)"
             strokeWidth={2}
             dot={{ r: 3 }}
             activeDot={{ r: 5 }}
           />
           <Line
+            isAnimationActive={false}
             type="monotone"
             dataKey="Denied"
-            stroke="#F43F5E"
+            stroke="var(--cqf-danger)"
             strokeWidth={2}
             dot={{ r: 3 }}
             activeDot={{ r: 5 }}
           />
           <Line
+            isAnimationActive={false}
             type="monotone"
             dataKey="Pending"
-            stroke="#F59E0B"
+            stroke="var(--cqf-warning)"
             strokeWidth={2}
             dot={{ r: 3 }}
             activeDot={{ r: 5 }}
@@ -148,56 +150,56 @@ export function TrendChart({ data, darkMode }: ChartProps) {
   );
 }
 
-function normalizeLocName(loc: unknown): string {
-  const normalizedLoc = String(loc ?? "")
-    .trim()
-    .toLowerCase();
-
-  if (normalizedLoc === "dtx" || normalizedLoc.includes("detox")) {
-    return "DTX";
-  }
-
-  if (normalizedLoc === "rtc" || normalizedLoc.includes("residential")) {
-    return "RTC";
-  }
-
-  if (normalizedLoc === "php") {
-    return "PHP";
-  }
-
-  if (normalizedLoc === "iop") {
-    return "IOP";
-  }
-
-  return "UNKNOWN";
-}
-
-const LOC_COLORS: Record<string, string> = {
-  DTX: "#f97316", // Orange
-  RTC: "#5c6bc0", // Red
-  PHP: "#a855f7", // Purple
-  IOP: "#22c55e", // Green
-  UNKNOWN: "#64748b", // Gray
+const LOC_COLORS: Record<NormalizedLoc, string> = {
+  DTX: "var(--cqf-chart-dtx)",
+  RTC: "var(--cqf-chart-rtc)",
+  PHP: "var(--cqf-chart-php)",
+  IOP: "var(--cqf-chart-iop)",
+  OP: "var(--cqf-chart-op)",
+  UNKNOWN: "var(--cqf-chart-unknown)",
 };
 
-const DEFAULT_LOC_COLOR = "#64748b";
-
-export function LOCChart({ data, darkMode, onLocDoubleClick }: LOCChartProps) {
+export function LOCChart({ data, onLocDoubleClick }: LOCChartProps) {
   const chartData = useMemo(() => {
-    const locCounts = data.reduce((acc, curr) => {
-      const loc = normalizeLocName(curr.loc);
-      acc[loc] = (acc[loc] || 0) + 1;
-      return acc;
-    }, {} as Record<string, number>);
+    const counts = new Map<NormalizedLoc, number>();
 
-    return Object.entries(locCounts)
-      .map(([name, value]) => ({
-        name,
-        value,
-        fill: LOC_COLORS[name] ?? DEFAULT_LOC_COLOR,
-      }))
-      .sort((a, b) => b.value - a.value);
+    for (const record of data) {
+      const loc = normalizeLoc(record.loc);
+      counts.set(loc, (counts.get(loc) ?? 0) + 1);
+    }
+
+    return Array.from(counts, ([name, value]) => ({
+      name,
+      value,
+      fill: LOC_COLORS[name],
+    })).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
   }, [data]);
+
+  const [hovered, setHovered] = useState<{
+    name: NormalizedLoc;
+    dataset: typeof chartData;
+  } | null>(null);
+  const activeEntry =
+    hovered?.dataset === chartData
+      ? chartData.find((entry) => entry.name === hovered.name)
+      : undefined;
+
+  function handleSliceEnter(_entry: unknown, index: number) {
+    const category = chartData[index];
+    setHovered(category ? { name: category.name, dataset: chartData } : null);
+  }
+
+  const total = data.length;
+
+  if (total === 0) {
+    return (
+      <div className="flex h-64 items-center justify-center">
+        <p className="text-sm text-[color:var(--cqf-text-secondary)]">
+          No level of care data available for the selected filters.
+        </p>
+      </div>
+    );
+  }
 
   const handleLocDoubleClick = (entry: unknown) => {
     if (
@@ -211,43 +213,115 @@ export function LOCChart({ data, darkMode, onLocDoubleClick }: LOCChartProps) {
   };
 
   return (
-    <div className="h-80 w-full flex items-center justify-center">
-      <ResponsiveContainer width="100%" height="100%">
-        <PieChart>
-          <Pie
-            data={chartData}
-            cx="50%"
-            cy="50%"
-            innerRadius={80}
-            outerRadius={110}
-            paddingAngle={2}
-            dataKey="value"
-            stroke={darkMode ? "#111827" : "#ffffff"}
-            strokeWidth={2}
-            onDoubleClick={handleLocDoubleClick}
-          />
-          <Tooltip
-            contentStyle={{
-              backgroundColor: darkMode ? "#1F2937" : "#FFFFFF",
-              borderColor: darkMode ? "#374151" : "#E5E7EB",
-              color: darkMode ? "#F3F4F6" : "#111827",
-              borderRadius: "8px",
-            }}
-            itemStyle={{ color: darkMode ? "#F3F4F6" : "#111827" }}
-          />
-          <Legend
-            verticalAlign="bottom"
-            height={36}
-            iconType="circle"
-            wrapperStyle={{ fontSize: "12px", cursor: "pointer" }}
-            onDoubleClick={(entry) => {
-              if (typeof entry.value === "string") {
-                onLocDoubleClick?.(entry.value);
-              }
-            }}
-          />
-        </PieChart>
-      </ResponsiveContainer>
+    <div className="mx-auto w-full max-w-xl space-y-2">
+      <div
+        className="relative h-56 w-full"
+        data-testid="loc-chart-plot"
+        onMouseLeave={() => setHovered(null)}
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie
+              data={chartData}
+              cx="50%"
+              cy="50%"
+              innerRadius="58%"
+              outerRadius="92%"
+              paddingAngle={2}
+              dataKey="value"
+              nameKey="name"
+              stroke="var(--cqf-surface)"
+              strokeWidth={2}
+              isAnimationActive={false}
+              onDoubleClick={handleLocDoubleClick}
+              onMouseEnter={handleSliceEnter}
+              onMouseLeave={() => setHovered(null)}
+            />
+          </PieChart>
+        </ResponsiveContainer>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+          <span className="text-2xl font-semibold tabular-nums">{total}</span>
+          <span className="text-xs text-[color:var(--cqf-text-secondary)]">
+            Authorizations
+          </span>
+        </div>
+      </div>
+
+      <div className="flex min-h-6 items-center justify-center text-xs">
+        {activeEntry && (
+          <span
+            role="tooltip"
+            className="text-[color:var(--cqf-text-secondary)] tabular-nums"
+          >
+            <span className="font-medium">{activeEntry.name}</span>
+            {": "}
+            {activeEntry.value}
+          </span>
+        )}
+      </div>
+
+      <table
+        className="w-full text-left text-xs"
+        aria-label="Level of care distribution"
+      >
+        <thead className="text-[color:var(--cqf-text-secondary)]">
+          <tr className="border-b border-[var(--cqf-border)]">
+            <th scope="col" className="px-2 py-1 font-medium">
+              Level of care
+            </th>
+            <th scope="col" className="px-2 py-1 text-right font-medium">
+              Count
+            </th>
+            <th scope="col" className="px-2 py-1 text-right font-medium">
+              Share
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {chartData.map(({ name, value, fill }) => (
+            <tr
+              key={name}
+              className="border-b border-[var(--cqf-border)] last:border-b-0"
+            >
+              <th scope="row" className="px-2 py-1 font-medium">
+                {onLocDoubleClick ? (
+                  <button
+                    type="button"
+                    aria-label={`Toggle ${name} level of care filter`}
+                    className="cqf-action cqf-tone-accent inline-flex min-h-7 items-center gap-2"
+                    onClick={() => onLocDoubleClick(name)}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-3 w-3 rounded-[2px]"
+                      style={{ backgroundColor: fill }}
+                    />
+                    {name}
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="h-3 w-3 rounded-[2px]"
+                      style={{ backgroundColor: fill }}
+                    />
+                    {name}
+                  </span>
+                )}
+              </th>
+              <td className="px-2 py-1 text-right tabular-nums">{value}</td>
+              <td className="px-2 py-1 text-right tabular-nums">
+                {((value / total) * 100).toFixed(1)}%
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {onLocDoubleClick && (
+        <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+          Select a level of care in the legend to toggle its filter.
+        </p>
+      )}
     </div>
   );
 }

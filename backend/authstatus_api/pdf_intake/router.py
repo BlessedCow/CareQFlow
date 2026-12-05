@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable
 from threading import BoundedSemaphore
+from typing import NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.routing import APIRoute
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.requests import ClientDisconnect
 
 from authstatus_api.audit.service import record_audit_event
 from authstatus_api.pdf_intake.extractor import (
@@ -17,6 +23,7 @@ from authstatus_api.pdf_intake.request_body import (
     read_pdf_request_body,
 )
 from authstatus_api.pdf_intake.schemas import (
+    MAX_CANDIDATE_CHARACTERS,
     PdfIntakeCandidate,
     PdfIntakePreviewResponse,
 )
@@ -26,16 +33,15 @@ from authstatus_api.pdf_intake.worker import (
     PdfExtractionTimeoutError,
     extract_pdf_text_isolated,
 )
-from authstatus_api.security.dependencies import require_role
-
-router = APIRouter(
-    prefix="/api/pdf-intake",
-    tags=["pdf-intake"],
+from authstatus_api.security.dependencies import (
+    extract_session_token,
+    get_current_user,
+    require_role,
 )
-
-PdfIntakeUser = Depends(require_role("Admin", "UR"))
+from authstatus_api.security.users import get_user_for_session_token
 
 MAX_CONCURRENT_PDF_PREVIEWS = 2
+PDF_UPLOAD_TIMEOUT_SECONDS = 30.0
 _pdf_preview_slots = BoundedSemaphore(MAX_CONCURRENT_PDF_PREVIEWS)
 
 NO_STORE_HEADERS = {
@@ -45,11 +51,36 @@ NO_STORE_HEADERS = {
 }
 
 
+class PdfIntakeRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                response = await handler(request)
+            except StarletteHTTPException as error:
+                error.headers = {**(error.headers or {}), **NO_STORE_HEADERS}
+                raise
+            response.headers.update(NO_STORE_HEADERS)
+            return response
+
+        return handle
+
+
+router = APIRouter(
+    prefix="/api/pdf-intake",
+    tags=["pdf-intake"],
+    route_class=PdfIntakeRoute,
+)
+
+PdfIntakeUser = Depends(require_role("Admin", "UR"))
+
+
 def _raise_pdf_error(
     *,
     status_code: int,
     detail: str,
-) -> None:
+) -> NoReturn:
     raise HTTPException(
         status_code=status_code,
         detail=detail,
@@ -62,6 +93,12 @@ def _candidate(
 ) -> PdfIntakeCandidate | None:
     if extracted_value is None:
         return None
+
+    if not extracted_value.value.strip() or len(extracted_value.value) > MAX_CANDIDATE_CHARACTERS:
+        _raise_pdf_error(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The uploaded PDF could not be processed.",
+        )
 
     return PdfIntakeCandidate(
         value=extracted_value.value,
@@ -91,6 +128,16 @@ def _candidate_count(
     return sum(candidate is not None for candidate in candidate_fields)
 
 
+def _recheck_preview_access(request: Request, original_user: dict) -> dict:
+    user = get_user_for_session_token(extract_session_token(request), touch=False)
+    if user is None or user["id"] != original_user["id"]:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    user = get_current_user(user)
+    if user["role"] not in {"Admin", "UR"}:
+        raise HTTPException(status_code=403, detail="Operation not permitted for this role.")
+    return user
+
+
 @router.post(
     "/preview",
     response_model=PdfIntakePreviewResponse,
@@ -110,26 +157,28 @@ async def preview_pdf_intake(
             detail="The request must contain a PDF.",
         )
 
+    if not _pdf_preview_slots.acquire(blocking=False):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="PDF preview capacity is temporarily unavailable.",
+            headers={"Retry-After": "1"},
+        )
+
     try:
-        pdf_bytes = await read_pdf_request_body(request)
-
-        if not _pdf_preview_slots.acquire(blocking=False):
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="PDF preview capacity is temporarily unavailable.",
-                headers={
-                    **NO_STORE_HEADERS,
-                    "Retry-After": "1",
-                },
-            )
-
-        try:
-            extraction_result = await run_in_threadpool(
-                extract_pdf_text_isolated,
-                pdf_bytes,
-            )
-        finally:
-            _pdf_preview_slots.release()
+        async with asyncio.timeout(PDF_UPLOAD_TIMEOUT_SECONDS):
+            pdf_bytes = await read_pdf_request_body(request)
+        extraction_result = await run_in_threadpool(extract_pdf_text_isolated, pdf_bytes)
+        parsed = await run_in_threadpool(parse_pdf_intake, extraction_result)
+    except TimeoutError:
+        _raise_pdf_error(
+            status_code=status.HTTP_408_REQUEST_TIMEOUT,
+            detail="The PDF upload timed out.",
+        )
+    except ClientDisconnect:
+        _raise_pdf_error(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The PDF upload was interrupted.",
+        )
     except (
         PdfRequestBodyTooLargeError,
         OversizedPdfError,
@@ -158,8 +207,8 @@ async def preview_pdf_intake(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="The uploaded PDF could not be processed.",
         )
-
-    parsed = parse_pdf_intake(extraction_result)
+    finally:
+        _pdf_preview_slots.release()
 
     preview = PdfIntakePreviewResponse(
         template_id=parsed.template_id,
@@ -180,6 +229,7 @@ async def preview_pdf_intake(
         has_usable_text=extraction_result.has_usable_text,
     )
 
+    current_user = await run_in_threadpool(_recheck_preview_access, request, current_user)
     response.headers.update(NO_STORE_HEADERS)
 
     record_audit_event(

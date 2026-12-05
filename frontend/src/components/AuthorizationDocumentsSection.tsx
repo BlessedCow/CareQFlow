@@ -7,7 +7,9 @@ import {
   type AuthDocumentRecord,
   type AuthDocumentType,
 } from "../api/authDocuments";
-import { cn } from "../utils/cn";
+import { Button } from "./ui/Button";
+import { Notice } from "./ui/Notice";
+import { SelectField } from "./ui/SelectField";
 
 interface AuthorizationDocumentsSectionProps {
   authId: string;
@@ -21,6 +23,7 @@ const DOCUMENT_TYPE_OPTIONS: { value: AuthDocumentType; label: string }[] = [
   { value: "denial_letter", label: "Denial Letter" },
   { value: "other", label: "Other" },
 ];
+const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 function formatDocumentType(value: AuthDocumentType) {
   return (
@@ -30,356 +33,368 @@ function formatDocumentType(value: AuthDocumentType) {
 }
 
 function formatFileSize(value: number) {
-  if (value < 1024) {
-    return `${value} B`;
-  }
-
-  if (value < 1024 * 1024) {
-    return `${(value / 1024).toFixed(1)} KB`;
-  }
-
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function formatDateTime(value: string) {
   const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
-export function AuthorizationDocumentsSection({
+function validateFile(file: File) {
+  if (
+    file.type !== "application/pdf" &&
+    !file.name.toLowerCase().endsWith(".pdf")
+  ) {
+    return "Only PDF documents can be uploaded.";
+  }
+  if (file.size === 0) return "The selected PDF is empty.";
+  if (file.size > MAX_PDF_BYTES)
+    return "The selected PDF exceeds the 10 MiB file size limit.";
+  return null;
+}
+
+type DocumentState =
+  | { status: "loading" | "error" }
+  | { status: "ready"; documents: AuthDocumentRecord[] };
+
+type Operation = "upload" | "delete" | "download";
+
+export function AuthorizationDocumentsSection(
+  props: AuthorizationDocumentsSectionProps
+) {
+  return <DocumentWorkspace key={props.authId} {...props} />;
+}
+
+function DocumentWorkspace({
   authId,
-  darkMode,
   canManage,
 }: AuthorizationDocumentsSectionProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [documents, setDocuments] = useState<AuthDocumentRecord[]>([]);
+  const mounted = useRef(false);
+  const operationInFlight = useRef(false);
+  const downloadController = useRef<AbortController | null>(null);
+  const [state, setState] = useState<DocumentState>({ status: "loading" });
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [selectedDocumentType, setSelectedDocumentType] =
     useState<AuthDocumentType>("approval_letter");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [isLoadingDocuments, setIsLoadingDocuments] = useState(false);
-  const [isUploadingDocument, setIsUploadingDocument] = useState(false);
-  const [downloadingDocumentId, setDownloadingDocumentId] = useState<
-    number | null
-  >(null);
-  const [deletingDocumentId, setDeletingDocumentId] = useState<number | null>(
+  const [deleteTarget, setDeleteTarget] = useState<AuthDocumentRecord | null>(
     null
   );
+  const [operation, setOperation] = useState<Operation | null>(null);
   const [documentError, setDocumentError] = useState<string | null>(null);
+  const [requiresRefresh, setRequiresRefresh] = useState(false);
 
   useEffect(() => {
-    let isCurrent = true;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      downloadController.current?.abort();
+    };
+  }, []);
 
+  function resetFileInput() {
+    setSelectedFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  useEffect(() => {
+    if (!canManage) {
+      setSelectedFile(null);
+      setDeleteTarget(null);
+      setSelectedDocumentType("approval_letter");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }, [canManage]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    setState({ status: "loading" });
     async function loadDocuments() {
-      setIsLoadingDocuments(true);
-      setDocumentError(null);
-
       try {
-        const loadedDocuments = await fetchAuthDocuments(authId);
-
-        if (isCurrent) {
-          setDocuments(loadedDocuments);
-        }
+        const documents = await fetchAuthDocuments(authId, controller.signal);
+        if (active) setState({ status: "ready", documents });
       } catch {
-        if (isCurrent) {
-          setDocumentError("Unable to load authorization documents.");
-        }
-      } finally {
-        if (isCurrent) {
-          setIsLoadingDocuments(false);
-        }
+        if (active) setState({ status: "error" });
       }
     }
-
     void loadDocuments();
-
     return () => {
-      isCurrent = false;
+      active = false;
+      controller.abort();
     };
-  }, [authId]);
+  }, [authId, refreshVersion]);
 
-  const resetFileInput = () => {
-    setSelectedFile(null);
+  const busy = operation !== null;
+  const canWrite =
+    canManage && state.status === "ready" && !busy && !requiresRefresh;
+  const fileError = selectedFile ? validateFile(selectedFile) : null;
 
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
-  };
+  function refreshDocuments() {
+    if (operationInFlight.current || state.status === "loading") return;
+    setDocumentError(null);
+    setRequiresRefresh(false);
+    setDeleteTarget(null);
+    setState({ status: "loading" });
+    setRefreshVersion((version) => version + 1);
+  }
 
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    if (!canWrite) return;
     setDocumentError(null);
     setSelectedFile(event.target.files?.[0] ?? null);
-  };
+  }
 
-  const handleUploadDocument = async () => {
-    if (!selectedFile) {
-      setDocumentError("Select a PDF document before uploading.");
-      return;
+  async function mutate(
+    kind: "upload" | "delete",
+    action: () => Promise<unknown>
+  ) {
+    if (!canWrite || operationInFlight.current) return;
+    operationInFlight.current = true;
+    setOperation(kind);
+    setDocumentError(null);
+    try {
+      await action();
+      if (!mounted.current) return;
+      if (kind === "upload") resetFileInput();
+      setDeleteTarget(null);
+      setState({ status: "loading" });
+      setRefreshVersion((version) => version + 1);
+    } catch {
+      if (!mounted.current) return;
+      if (kind === "upload") resetFileInput();
+      setDeleteTarget(null);
+      setRequiresRefresh(true);
+      setDocumentError(
+        "The document operation could not be confirmed. Refresh documents and check whether the change was applied before repeating it. The server may have rejected the file or a storage limit may have been reached."
+      );
+    } finally {
+      operationInFlight.current = false;
+      if (mounted.current) setOperation(null);
     }
+  }
 
+  async function handleDownloadDocument(record: AuthDocumentRecord) {
     if (
-      selectedFile.type !== "application/pdf" &&
-      !selectedFile.name.toLowerCase().endsWith(".pdf")
-    ) {
-      setDocumentError("Only PDF documents can be uploaded.");
+      state.status !== "ready" ||
+      operationInFlight.current ||
+      requiresRefresh ||
+      deleteTarget !== null
+    )
       return;
-    }
-
-    setIsUploadingDocument(true);
+    operationInFlight.current = true;
+    const controller = new AbortController();
+    downloadController.current = controller;
+    setOperation("download");
     setDocumentError(null);
-
     try {
-      const uploadedDocument = await uploadAuthDocument(
-        authId,
-        selectedDocumentType,
-        selectedFile
-      );
-      setDocuments((currentDocuments) => [
-        uploadedDocument,
-        ...currentDocuments,
-      ]);
-      resetFileInput();
+      await downloadAuthDocument(authId, record, controller.signal);
     } catch {
-      setDocumentError("Unable to upload authorization document.");
+      if (mounted.current && !controller.signal.aborted) {
+        setDocumentError("Unable to download authorization document.");
+      }
     } finally {
-      setIsUploadingDocument(false);
+      downloadController.current = null;
+      operationInFlight.current = false;
+      if (mounted.current) setOperation(null);
     }
-  };
-
-  const handleDownloadDocument = async (documentRecord: AuthDocumentRecord) => {
-    setDownloadingDocumentId(documentRecord.id);
-    setDocumentError(null);
-
-    try {
-      await downloadAuthDocument(authId, documentRecord);
-    } catch {
-      setDocumentError("Unable to download authorization document.");
-    } finally {
-      setDownloadingDocumentId(null);
-    }
-  };
-
-  const handleDeleteDocument = async (documentRecord: AuthDocumentRecord) => {
-    setDeletingDocumentId(documentRecord.id);
-    setDocumentError(null);
-
-    try {
-      await deleteAuthDocument(authId, documentRecord.id);
-      setDocuments((currentDocuments) =>
-        currentDocuments.filter((document) => document.id !== documentRecord.id)
-      );
-    } catch {
-      setDocumentError("Unable to delete authorization document.");
-    } finally {
-      setDeletingDocumentId(null);
-    }
-  };
+  }
 
   return (
-    <section>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+    <section className="space-y-3" aria-label="Authorization documents">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3
-            className={cn(
-              "text-sm font-semibold",
-              darkMode ? "text-gray-100" : "text-gray-900"
-            )}
-          >
-            Authorization Documents
-          </h3>
-          <p
-            className={cn(
-              "mt-1 text-xs",
-              darkMode ? "text-gray-400" : "text-gray-500"
-            )}
-          >
+          <h3 className="text-sm font-semibold">Authorization Documents</h3>
+          <p className="mt-1 text-xs text-[color:var(--cqf-text-secondary)]">
             Store approval, denial, auth request, or other payer letters as
             encrypted PDFs.
           </p>
         </div>
+        <Button
+          disabled={busy || state.status === "loading"}
+          onClick={refreshDocuments}
+        >
+          Refresh documents
+        </Button>
       </div>
 
       {canManage && (
-        <div
-          className={cn(
-            "mt-4 rounded-xl border p-3",
-            darkMode
-              ? "border-gray-700 bg-gray-950"
-              : "border-gray-200 bg-gray-50"
-          )}
-        >
+        <div className="space-y-2 rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border)] bg-[var(--cqf-surface-subtle)] p-3">
           <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] md:items-end">
-            <label className="space-y-1 text-sm">
-              <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
-                Document Type
-              </span>
-              <select
-                value={selectedDocumentType}
-                disabled={isUploadingDocument}
-                onChange={(event) =>
-                  setSelectedDocumentType(
-                    event.target.value as AuthDocumentType
-                  )
-                }
-                className={cn(
-                  "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500",
-                  darkMode
-                    ? "border-gray-700 bg-gray-900 text-gray-100"
-                    : "border-gray-300 bg-white text-gray-900"
-                )}
-              >
-                {DOCUMENT_TYPE_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="space-y-1 text-sm">
-              <span className={darkMode ? "text-gray-300" : "text-gray-700"}>
+            <SelectField
+              label="Document Type"
+              value={selectedDocumentType}
+              disabled={!canWrite || deleteTarget !== null}
+              onChange={(event) =>
+                setSelectedDocumentType(event.target.value as AuthDocumentType)
+              }
+            >
+              {DOCUMENT_TYPE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </SelectField>
+            <label className="block min-w-0 space-y-1">
+              <span className="block text-xs font-medium text-[color:var(--cqf-text-secondary)]">
                 PDF Document
               </span>
               <input
                 ref={fileInputRef}
                 type="file"
                 accept=".pdf,application/pdf"
-                disabled={isUploadingDocument}
+                disabled={!canWrite || deleteTarget !== null}
                 onChange={handleFileChange}
-                className={cn(
-                  "block max-w-full text-sm",
-                  darkMode
-                    ? "text-gray-300 file:bg-gray-800 file:text-gray-100"
-                    : "text-gray-700 file:bg-gray-100 file:text-gray-800",
-                  "file:mr-3 file:rounded-lg file:border-0 file:px-3 file:py-2 file:text-sm file:font-medium"
-                )}
+                className="block w-full min-w-0 text-[13px] file:mr-2 file:rounded-[var(--cqf-radius-sm)] file:border file:border-[var(--cqf-border-strong)] file:bg-[var(--cqf-surface)] file:px-3 file:py-1.5 file:text-[color:var(--cqf-text)] focus-visible:outline-2 focus-visible:outline-[color:var(--cqf-focus)] disabled:opacity-50"
               />
             </label>
-
-            <button
-              type="button"
-              onClick={handleUploadDocument}
-              disabled={isUploadingDocument || !selectedFile}
-              className={cn(
-                "rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-                darkMode
-                  ? "bg-blue-600 text-white hover:bg-blue-500"
-                  : "bg-blue-600 text-white hover:bg-blue-700"
-              )}
+            <Button
+              variant="primary"
+              disabled={
+                !canWrite ||
+                !selectedFile ||
+                Boolean(fileError) ||
+                deleteTarget !== null
+              }
+              onClick={() => {
+                if (
+                  selectedFile &&
+                  !validateFile(selectedFile) &&
+                  deleteTarget === null
+                ) {
+                  void mutate("upload", () =>
+                    uploadAuthDocument(
+                      authId,
+                      selectedDocumentType,
+                      selectedFile
+                    )
+                  );
+                }
+              }}
             >
-              {isUploadingDocument ? "Uploading..." : "Upload PDF"}
-            </button>
+              {operation === "upload" ? "Uploading..." : "Upload PDF"}
+            </Button>
+          </div>
+          <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+            PDF only. Maximum file size: 10 MiB. Server storage limits also
+            apply.
+          </p>
+          {selectedFile && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 break-all text-xs">
+                {selectedFile.name} · {formatFileSize(selectedFile.size)}
+              </span>
+              <Button disabled={busy} onClick={resetFileInput}>
+                Clear selection
+              </Button>
+            </div>
+          )}
+          {fileError && <Notice tone="danger">{fileError}</Notice>}
+        </div>
+      )}
+
+      {documentError && <Notice tone="danger">{documentError}</Notice>}
+      {canManage && deleteTarget && (
+        <div
+          role="group"
+          aria-label="Confirm document deletion"
+          className="space-y-2 rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-danger)] p-3"
+        >
+          <p className="break-words text-sm">
+            Delete {deleteTarget.original_filename} from this authorization?
+            This removes the stored document.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="danger"
+              disabled={!canWrite}
+              onClick={() => {
+                void mutate("delete", () =>
+                  deleteAuthDocument(authId, deleteTarget.id)
+                );
+              }}
+            >
+              Confirm delete document
+            </Button>
+            <Button disabled={busy} onClick={() => setDeleteTarget(null)}>
+              Cancel deletion
+            </Button>
           </div>
         </div>
       )}
 
-      {documentError && (
-        <div
-          className={cn(
-            "mt-3 rounded-xl border px-4 py-3 text-sm",
-            darkMode
-              ? "border-red-900/70 bg-red-950/40 text-red-200"
-              : "border-red-200 bg-red-50 text-red-700"
-          )}
-        >
-          {documentError}
-        </div>
+      {state.status === "loading" && (
+        <Notice>Loading authorization documents...</Notice>
       )}
-
-      {isLoadingDocuments ? (
-        <p
-          className={cn(
-            "mt-3 text-sm",
-            darkMode ? "text-gray-400" : "text-gray-500"
-          )}
-        >
-          Loading authorization documents...
-        </p>
-      ) : documents.length === 0 ? (
-        <p
-          className={cn(
-            "mt-3 text-sm",
-            darkMode ? "text-gray-400" : "text-gray-500"
-          )}
-        >
-          No authorization documents uploaded yet.
-        </p>
-      ) : (
-        <div className="mt-3 space-y-3">
-          {documents.map((documentRecord) => (
-            <div
-              key={documentRecord.id}
-              className={cn(
-                "flex flex-col gap-3 rounded-xl border p-3 sm:flex-row sm:items-center sm:justify-between",
-                darkMode
-                  ? "border-gray-700 bg-gray-950"
-                  : "border-gray-200 bg-gray-50"
-              )}
-            >
-              <div>
-                <div
-                  className={cn(
-                    "text-sm font-semibold",
-                    darkMode ? "text-gray-100" : "text-gray-900"
-                  )}
+      {state.status === "error" && (
+        <Notice tone="danger">
+          Unable to load authorization documents. Select Refresh documents to
+          retry.
+        </Notice>
+      )}
+      {state.status === "ready" &&
+        (state.documents.length === 0 ? (
+          <p className="rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border)] bg-[var(--cqf-surface-subtle)] p-3 text-sm text-[color:var(--cqf-text-secondary)]">
+            No authorization documents uploaded yet.
+          </p>
+        ) : (
+          <>
+            <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+              {state.documents.length}{" "}
+              {state.documents.length === 1 ? "document" : "documents"}
+            </p>
+            <ul className="divide-y divide-[var(--cqf-border)] rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border)]">
+              {state.documents.map((record) => (
+                <li
+                  key={record.id}
+                  className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  {documentRecord.original_filename}
-                </div>
-                <div
-                  className={cn(
-                    "mt-1 text-xs",
-                    darkMode ? "text-gray-400" : "text-gray-500"
-                  )}
-                >
-                  {formatDocumentType(documentRecord.document_type)} ·{" "}
-                  {formatFileSize(documentRecord.file_size_bytes)} · Uploaded{" "}
-                  {formatDateTime(documentRecord.created_at)}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleDownloadDocument(documentRecord)}
-                  disabled={downloadingDocumentId === documentRecord.id}
-                  className={cn(
-                    "rounded-lg px-3 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-                    darkMode
-                      ? "bg-gray-800 text-gray-100 hover:bg-gray-700"
-                      : "bg-gray-100 text-gray-700 hover:bg-gray-200"
-                  )}
-                >
-                  {downloadingDocumentId === documentRecord.id
-                    ? "Downloading..."
-                    : "Download"}
-                </button>
-
-                {canManage && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteDocument(documentRecord)}
-                    disabled={deletingDocumentId === documentRecord.id}
-                    className={cn(
-                      "rounded-lg px-3 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-                      darkMode
-                        ? "bg-red-950/50 text-red-200 hover:bg-red-900/60"
-                        : "bg-red-50 text-red-700 hover:bg-red-100"
+                  <div className="min-w-0">
+                    <p className="break-all text-[13px] font-semibold">
+                      {record.original_filename}
+                    </p>
+                    <p className="mt-1 text-xs text-[color:var(--cqf-text-secondary)]">
+                      {formatDocumentType(record.document_type)} ·{" "}
+                      {formatFileSize(record.file_size_bytes)} · Uploaded{" "}
+                      {formatDateTime(record.created_at)}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <Button
+                      aria-label={`Download ${record.original_filename}`}
+                      disabled={
+                        busy || requiresRefresh || deleteTarget !== null
+                      }
+                      onClick={() => {
+                        void handleDownloadDocument(record);
+                      }}
+                    >
+                      Download
+                    </Button>
+                    {canManage && (
+                      <Button
+                        variant="danger"
+                        aria-label={`Delete ${record.original_filename}`}
+                        disabled={!canWrite || deleteTarget !== null}
+                        onClick={() => setDeleteTarget(record)}
+                      >
+                        Delete
+                      </Button>
                     )}
-                  >
-                    {deletingDocumentId === documentRecord.id
-                      ? "Deleting..."
-                      : "Delete"}
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {operation === "download" && (
+              <Notice>Downloading document...</Notice>
+            )}
+            {operation === "delete" && <Notice>Deleting document...</Notice>}
+          </>
+        ))}
     </section>
   );
 }

@@ -1,5 +1,39 @@
 # Windows Deployment
 
+<details>
+<summary>On this page</summary>
+
+- [Deployment Overview](#deployment-overview)
+- [Network Access Modes](#network-access-modes)
+- [Installed Locations](#installed-locations)
+- [Windows Services](#windows-services)
+- [Installer Modes](#installer-modes)
+- [Build Prerequisites](#build-prerequisites)
+- [Set the Release Version](#set-the-release-version)
+- [Build the Installer Payload](#build-the-installer-payload)
+- [Compile the Installer EXE](#compile-the-installer-exe)
+- [Run the Packaged Installer](#run-the-packaged-installer)
+- [First-Time Admin and Governance Setup](#first-time-admin-and-governance-setup)
+- [Application Origins](#application-origins)
+- [Private Hostname Configuration](#private-hostname-configuration)
+- [Secure LAN Client Onboarding](#secure-lan-client-onboarding)
+- [Development Environment Files](#development-environment-files)
+- [Validate an Installation](#validate-an-installation)
+- [Installer Logs](#installer-logs)
+- [Service Logs](#service-logs)
+- [Service Management](#service-management)
+- [Uninstall Behavior](#uninstall-behavior)
+- [Fresh Install After Uninstall](#fresh-install-after-uninstall)
+- [Lower-Level PowerShell Scripts](#lower-level-powershell-scripts)
+- [Backup Task](#backup-task)
+- [Clean-Machine Validation](#clean-machine-validation)
+- [Troubleshooting](#troubleshooting)
+- [Production Database Is a Separate Instance](#production-database-is-a-separate-instance)
+- [Security Checklist](#security-checklist)
+- [Files Used by This Deployment](#files-used-by-this-deployment)
+
+</details>
+
 This guide covers a private Windows installation of CareQFlow using the packaged Windows installer.
 
 The packaged installer is built from:
@@ -20,7 +54,7 @@ A completed installation uses:
 - Bundled Caddy and WinSW service binaries
 - The CareQFlow API Windows service
 - The CareQFlow Caddy Windows service
-- Local-only or Secure LAN HTTPS access
+- Local-only, Secure LAN or Tailscale HTTPS access
 - The private HTTPS hostname `careqflow.local`
 - An administrator-selected private IPv4 address for Secure LAN access
 - SQLCipher-backed production storage
@@ -29,7 +63,7 @@ A completed installation uses:
 - A packaged first-time Admin setup workflow
 - A required organization governance attestation before normal protected application access
 
-The built-in Windows deployment supports either a private local-only workstation or approved clients on the same trusted private network through Secure LAN mode. It is not a public internet deployment template.
+The built-in Windows deployment supports a private local-only workstation, approved clients on the same trusted private network through Secure LAN mode, or approved tailnet clients through Tailscale mode. It is not a public internet deployment template.
 
 CareQFlow's security controls do not establish HIPAA compliance by themselves. Before using real protected health information, review [SECURITY.md](../../SECURITY.md), [DISCLAIMER.md](../../DISCLAIMER.md), and the organization's legal, operational, and compliance requirements.
 
@@ -63,11 +97,16 @@ The browser should use the HTTPS application origin. The API remains bound to th
 
 ## Network Access Modes
 
-The packaged Windows installer supports two network access modes:
+### Tailscale access
+
+The installer also supports Tailscale mode. Install and connect Tailscale on the host before choosing this mode. Use an HTTPS application origin containing the host's actual Tailscale IPv4 address; setup validates that the selected address belongs to the host. Configure tailnet access policy separately and establish trust in the CareQFlow HTTPS certificate on approved clients. CareQFlow does not administer the tailnet or grant access to arbitrary devices. Do not expose the loopback API or forward public internet ports.
+
+The packaged Windows installer supports three network access modes:
 
 ```text
 LocalOnly
 SecureLan
+Tailscale
 ```
 
 ### Local only
@@ -412,11 +451,7 @@ The deployment scripts use Windows-specific commands such as:
 
 Have a clean local copy of the CareQFlow repository.
 
-Example:
-
-```text
-G:\CareQFlow
-```
+Run build commands from the repository root.
 
 Review the working tree before building a release package:
 
@@ -443,7 +478,7 @@ The payload builder needs a Windows embedded Python ZIP archive.
 Example:
 
 ```text
-G:\CareQFlow\local_installer_assets\python-3.14.6-embed-amd64.zip
+local_installer_assets\python-3.14.10-embed-amd64.zip
 ```
 
 This archive is used to create the private packaged runtime under:
@@ -500,10 +535,10 @@ CareQFlow keeps the application release version in several backend and deploymen
 Use the repository helper before building a new release:
 
 ```powershell
-.\deployment\bump-version.ps1 -Version 0.7.1
+.\deployment\bump-version.ps1 -Version 0.7.2
 ```
 
-Replace `0.7.1` with the intended release version when preparing a later release.
+Replace `0.7.2` with the intended release version when preparing a later release.
 
 The helper updates the controlled version declarations used by the backend, Windows installer, Windows package validation, Windows payload metadata, and Linux release-package defaults.
 
@@ -524,7 +559,7 @@ From the repository root:
 
 ```powershell
 .\deployment\windows\installer\build-payload.ps1 `
-    -EmbeddedPythonArchive "G:\CareQFlow\local_installer_assets\python-3.14.6-embed-amd64.zip"
+    -EmbeddedPythonArchive "local_installer_assets\python-3.14.10-embed-amd64.zip"
 ```
 
 The default output directory is:
@@ -541,7 +576,7 @@ To force vendor downloads again:
 
 ```powershell
 .\deployment\windows\installer\build-payload.ps1 `
-    -EmbeddedPythonArchive "G:\CareQFlow\local_installer_assets\python-3.14.6-embed-amd64.zip" `
+    -EmbeddedPythonArchive "local_installer_assets\python-3.14.10-embed-amd64.zip" `
     -ForceVendorDownload
 ```
 
@@ -556,7 +591,7 @@ After building the payload, compile the Inno Setup script:
 The default output is:
 
 ```text
-build\windows\installer\CareQFlow-Setup-0.7.1.exe
+build\windows\installer\CareQFlow-Setup-0.7.2.exe
 ```
 
 The exact filename follows the version configured in `CareQueue.iss`.
@@ -566,13 +601,13 @@ The exact filename follows the version configured in `CareQueue.iss`.
 Run the compiled installer:
 
 ```powershell
-.\build\windows\installer\CareQFlow-Setup-0.7.1.exe
+.\build\windows\installer\CareQFlow-Setup-0.7.2.exe
 ```
 
 If PowerShell requires an explicit invocation path:
 
 ```powershell
-& "G:\CareQFlow\build\windows\installer\CareQFlow-Setup-0.7.1.exe"
+& ".\build\windows\installer\CareQFlow-Setup-0.7.2.exe"
 ```
 
 The installer requires administrator elevation because it installs services and writes to protected directories.

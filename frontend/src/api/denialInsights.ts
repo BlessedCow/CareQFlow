@@ -148,7 +148,8 @@ export interface DenialInsightsQuery {
 }
 
 export async function fetchDenialInsights(
-  payload: DenialInsightsQuery
+  payload: DenialInsightsQuery,
+  signal?: AbortSignal
 ): Promise<DenialInsightsResponse> {
   const response = await authenticatedFetch(
     `${API_BASE_URL}/api/denial-insights/query`,
@@ -158,6 +159,8 @@ export async function fetchDenialInsights(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(payload),
+      cache: "no-store",
+      signal,
     }
   );
 

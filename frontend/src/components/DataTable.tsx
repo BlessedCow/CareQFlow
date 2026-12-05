@@ -1,9 +1,21 @@
-import { useState, useMemo } from "react";
-import { AuthRequest } from "../types/auth";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { AuthRequest } from "../types/auth";
 import { format } from "date-fns";
 import { cn } from "../utils/cn";
-import { ArrowUpDown, Eye, Pencil, Search, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Eye,
+  Pencil,
+  Search,
+  Trash2,
+} from "lucide-react";
 import type { WorkflowViewMode } from "../hooks/useWorkflowViewMode";
+import { normalizeLoc } from "../utils/levelOfCare";
+import { Button } from "./ui/Button";
+import { SelectField } from "./ui/SelectField";
+import { StatusIndicator, type StatusTone } from "./ui/StatusIndicator";
 
 interface DataTableProps {
   data: AuthRequest[];
@@ -20,13 +32,7 @@ interface DataTableProps {
 
 type SortField = keyof Pick<
   AuthRequest,
-  | "date"
-  | "patientId"
-  | "payer"
-  | "facility"
-  | "status"
-  | "requestedDays"
-  | "approvedDays"
+  "date" | "patientId" | "loc" | "facility" | "status" | "requestedDays"
 >;
 type SortOrder = "asc" | "desc";
 
@@ -134,33 +140,33 @@ function getDaysConfirmationCue(row: AuthRequest) {
   return "No days recorded";
 }
 
-function getScheduleCueColor(row: AuthRequest, darkMode: boolean) {
+function getScheduleCueColor(row: AuthRequest) {
   const reviewDaysUntil = calculateDaysUntil(row.reviewDueDate);
   const lcdDaysUntil = calculateDaysUntil(row.authEndDate);
 
   if (["Completed", "Discharged", "No PA Required"].includes(row.status)) {
-    return darkMode ? "text-gray-500" : "text-gray-500";
+    return "text-[color:var(--cqf-text-muted)]";
   }
 
   if (
     (reviewDaysUntil !== null && reviewDaysUntil < 0) ||
     (lcdDaysUntil !== null && lcdDaysUntil < 0)
   ) {
-    return darkMode ? "text-red-300" : "text-red-700";
+    return "text-[color:var(--cqf-danger)]";
   }
 
   if (
     (reviewDaysUntil !== null && reviewDaysUntil <= 7) ||
     (lcdDaysUntil !== null && lcdDaysUntil <= 7)
   ) {
-    return darkMode ? "text-amber-300" : "text-amber-700";
+    return "text-[color:var(--cqf-warning)]";
   }
 
   if (!row.reviewDueDate && !row.authEndDate) {
-    return darkMode ? "text-gray-500" : "text-gray-500";
+    return "text-[color:var(--cqf-text-muted)]";
   }
 
-  return darkMode ? "text-emerald-300" : "text-emerald-700";
+  return "text-[color:var(--cqf-success)]";
 }
 
 function calculateTurnaroundDays(
@@ -260,35 +266,66 @@ function getWorkflowCue(row: AuthRequest) {
   return "Review status";
 }
 
-function getWorkflowCueColor(status: AuthRequest["status"], darkMode: boolean) {
+function getWorkflowCueColor(status: AuthRequest["status"]) {
   const cleanStatus = String(status);
 
   if (cleanStatus === "Pending") {
-    return darkMode ? "text-amber-300" : "text-amber-700";
+    return "text-[color:var(--cqf-warning)]";
   }
 
-  if (cleanStatus === "P2P") {
-    return darkMode ? "text-blue-300" : "text-blue-700";
-  }
-
-  if (cleanStatus === "Appealed") {
-    return darkMode ? "text-purple-300" : "text-purple-700";
+  if (cleanStatus === "P2P" || cleanStatus === "Appealed") {
+    return "text-[color:var(--cqf-info)]";
   }
 
   if (cleanStatus === "Denied") {
-    return darkMode ? "text-red-300" : "text-red-700";
+    return "text-[color:var(--cqf-danger)]";
   }
 
-  if (cleanStatus === "Approved" || cleanStatus === "No PA Required") {
-    return darkMode ? "text-emerald-300" : "text-emerald-700";
+  if (cleanStatus === "Approved") {
+    return "text-[color:var(--cqf-success)]";
   }
 
-  return darkMode ? "text-gray-400" : "text-gray-600";
+  return "text-[color:var(--cqf-text-secondary)]";
 }
+
+const PAGE_SIZES = [10, 25, 50] as const;
+type PageSize = (typeof PAGE_SIZES)[number];
+
+function displayLoc(loc: AuthRequest["loc"]): string {
+  const normalized = normalizeLoc(loc);
+  return normalized === "UNKNOWN"
+    ? String(loc ?? "").trim() || "UNKNOWN"
+    : normalized;
+}
+
+function getStatusTone(status: AuthRequest["status"]): StatusTone {
+  switch (status) {
+    case "Approved":
+      return "success";
+    case "Denied":
+      return "danger";
+    case "Pending":
+      return "warning";
+    case "P2P":
+    case "Appealed":
+      return "info";
+    default:
+      return "neutral";
+  }
+}
+
+const headerClass =
+  "sticky top-0 z-10 border-b border-[var(--cqf-border)] " +
+  "bg-[var(--cqf-surface-subtle)] px-2 py-2 text-left " +
+  "text-xs font-semibold text-[color:var(--cqf-text-secondary)]";
+const cellClass =
+  "border-b border-[var(--cqf-border)] px-2 py-2 align-top text-[13px]";
+const secondaryText = "text-xs text-[color:var(--cqf-text-secondary)]";
+const actionClass =
+  "cqf-action inline-flex min-h-7 items-center gap-1 px-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50";
 
 export function DataTable({
   data,
-  darkMode,
   onView,
   onEdit,
   onDelete,
@@ -305,56 +342,53 @@ export function DataTable({
     null
   );
   const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 10;
-  const handleSort = (field: SortField) => {
-    setConfirmingDeleteId(null);
-    setCurrentPage(1);
-
-    if (field === sortField) {
-      setSortOrder(sortOrder === "asc" ? "desc" : "asc");
-    } else {
-      setSortField(field);
-      setSortOrder("desc");
-    }
-  };
+  const [pageSize, setPageSize] = useState<PageSize>(10);
+  const viewportRef = useRef<HTMLDivElement>(null);
 
   const isDetailedView = workflowViewMode === "detailed";
-  const emptyStateColSpan = showActions
-    ? isDetailedView
-      ? 8
-      : 6
-    : isDetailedView
-    ? 7
-    : 5;
+  const hasActions =
+    showActions && Boolean(onView || onEdit || onVoid || onRestore || onDelete);
+  const emptyStateColSpan = 6 + (isDetailedView ? 2 : 0) + (hasActions ? 1 : 0);
+
+  const query = searchTerm.trim().toLowerCase();
+  const filteredData = useMemo(() => {
+    if (!query) return data;
+    return data.filter((item) =>
+      [
+        item.patientId,
+        item.memberId,
+        item.authNumber,
+        item.groupNumber,
+        item.facility,
+        item.urSpecialist,
+        item.payer,
+        item.loc,
+      ].some((value) => String(value ?? "").toLowerCase().includes(query)) ||
+      normalizeLoc(item.loc).toLowerCase().includes(query)
+    );
+  }, [data, query]);
 
   const filteredAndSortedData = useMemo(() => {
-    return data
-      .filter((item) => {
-        const searchLower = searchTerm.toLowerCase();
-        return (
-          item.patientId.toLowerCase().includes(searchLower) ||
-          item.memberId.toLowerCase().includes(searchLower) ||
-          item.authNumber.toLowerCase().includes(searchLower) ||
-          item.groupNumber.toLowerCase().includes(searchLower) ||
-          item.facility.toLowerCase().includes(searchLower) ||
-          item.urSpecialist.toLowerCase().includes(searchLower) ||
-          item.payer.toLowerCase().includes(searchLower)
-        );
-      })
-      .sort((a, b) => {
-        let aVal: any = a[sortField];
-        let bVal: any = b[sortField];
-
-        if (sortField === "date") {
-          aVal = a.date.getTime();
-          bVal = b.date.getTime();
-        }
-
-        if (aVal < bVal) return sortOrder === "asc" ? -1 : 1;
-        if (aVal > bVal) return sortOrder === "asc" ? 1 : -1;
-        return 0;
-      });
-  }, [data, searchTerm, sortField, sortOrder]);
+    const locValues = new Map<AuthRequest["loc"], string>();
+    const sortValue = (item: AuthRequest): string | number => {
+      if (sortField === "date") return item.date.getTime();
+      if (sortField === "loc") {
+        const cached = locValues.get(item.loc);
+        if (cached !== undefined) return cached;
+        const value = displayLoc(item.loc);
+        locValues.set(item.loc, value);
+        return value;
+      }
+      return item[sortField];
+    };
+    return [...filteredData].sort((a, b) => {
+      const aVal = sortValue(a);
+      const bVal = sortValue(b);
+      if (aVal < bVal) return sortOrder === "asc" ? -1 : 1;
+      if (aVal > bVal) return sortOrder === "asc" ? 1 : -1;
+      return 0;
+    });
+  }, [filteredData, sortField, sortOrder]);
 
   const totalPages = Math.max(
     1,
@@ -362,110 +396,130 @@ export function DataTable({
   );
   const safeCurrentPage = Math.min(currentPage, totalPages);
   const startIndex = (safeCurrentPage - 1) * pageSize;
-  const endIndex = startIndex + pageSize;
+  const endIndex = Math.min(
+    startIndex + pageSize,
+    filteredAndSortedData.length
+  );
   const paginatedData = filteredAndSortedData.slice(startIndex, endIndex);
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "Approved":
-        return "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-400";
-      case "Denied":
-        return "bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-400";
-      case "Pending":
-        return "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-400";
-      case "P2P":
-        return "bg-purple-100 text-purple-800 dark:bg-purple-500/20 dark:text-purple-400";
-      case "Appealed":
-        return "bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-400";
-      default:
-        return "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-300";
+  useEffect(() => {
+    setCurrentPage((page) => Math.min(page, totalPages));
+    setConfirmingDeleteId(null);
+  }, [totalPages]);
+
+  useEffect(() => {
+    if (viewportRef.current) viewportRef.current.scrollTop = 0;
+  }, [safeCurrentPage, pageSize, searchTerm, sortField, sortOrder]);
+
+  function handleSort(field: SortField) {
+    setConfirmingDeleteId(null);
+    setCurrentPage(1);
+    if (field === sortField) {
+      setSortOrder((order) => (order === "asc" ? "desc" : "asc"));
+    } else {
+      setSortField(field);
+      setSortOrder("desc");
     }
-  };
+  }
 
-  const thClass = cn(
-    "px-4 py-3 text-left text-xs font-medium uppercase tracking-wider cursor-pointer group",
-    darkMode
-      ? "text-gray-400 bg-gray-900 border-gray-800"
-      : "text-gray-500 bg-gray-50 border-gray-200"
-  );
+  function updateSearch(value: string) {
+    setSearchTerm(value);
+    setCurrentPage(1);
+    setConfirmingDeleteId(null);
+  }
 
-  const tdClass = cn(
-    "px-4 py-3 text-sm whitespace-nowrap border-t",
-    darkMode ? "border-gray-800" : "border-gray-100"
-  );
+  function goToPage(page: number) {
+    setCurrentPage(Math.max(1, Math.min(page, totalPages)));
+    setConfirmingDeleteId(null);
+  }
+
+  function renderSortHeader(field: SortField, label: string) {
+    const isActive = sortField === field;
+    const Icon = isActive
+      ? sortOrder === "asc"
+        ? ArrowUp
+        : ArrowDown
+      : ArrowUpDown;
+    return (
+      <th
+        scope="col"
+        className={headerClass}
+        aria-sort={
+          isActive
+            ? sortOrder === "asc"
+              ? "ascending"
+              : "descending"
+            : undefined
+        }
+      >
+        <button
+          type="button"
+          onClick={() => handleSort(field)}
+          className="cqf-action cqf-tone-neutral flex min-h-7 items-center gap-1 text-left font-semibold"
+        >
+          {label}
+          <Icon aria-hidden="true" className="h-3 w-3 shrink-0" />
+        </button>
+      </th>
+    );
+  }
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="mb-4 relative shrink-0">
-        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-1 basis-64">
           <Search
-            className={cn(
-              "h-4 w-4",
-              darkMode ? "text-gray-500" : "text-gray-400"
-            )}
+            aria-hidden="true"
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[color:var(--cqf-text-muted)]"
+          />
+          <input
+            type="search"
+            aria-label="Search authorization records"
+            placeholder="Search patient, member ID, auth number, facility..."
+            value={searchTerm}
+            onChange={(event) => updateSearch(event.target.value)}
+            className="h-[var(--cqf-control-height)] w-full rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border-strong)] bg-[var(--cqf-surface)] pl-9 pr-3 text-[13px] text-[color:var(--cqf-text)] placeholder:text-[color:var(--cqf-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[color:var(--cqf-focus)]"
           />
         </div>
-        <input
-          type="text"
-          placeholder="Search patient, member ID, auth number, facility..."
-          value={searchTerm}
-          onChange={(e) => {
-            setSearchTerm(e.target.value);
-            setCurrentPage(1);
-            setConfirmingDeleteId(null);
-          }}
-          className={cn(
-            "w-full pl-10 pr-4 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors",
-            darkMode
-              ? "bg-gray-800 border-gray-700 text-gray-200 placeholder-gray-500"
-              : "bg-white border-gray-300 text-gray-900 placeholder-gray-400"
-          )}
-        />
+        {searchTerm && (
+          <Button onClick={() => updateSearch("")}>Clear search</Button>
+        )}
+        <span className={secondaryText}>
+          {filteredAndSortedData.length} matching records
+        </span>
       </div>
 
-      <div className="overflow-x-auto flex-1 min-h-[300px]">
-        <table className="min-w-full w-full">
+      <div
+        ref={viewportRef}
+        role="region"
+        aria-label="Authorization table scroll area"
+        tabIndex={0}
+        className="max-h-[min(70dvh,680px)] min-w-0 overflow-auto rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border)] focus-visible:outline-2 focus-visible:outline-[color:var(--cqf-focus)]"
+      >
+        <table
+          aria-label="Authorization records"
+          className="w-full border-separate border-spacing-0 text-[color:var(--cqf-text)]"
+        >
           <thead>
             <tr>
-              <th className={thClass} onClick={() => handleSort("date")}>
-                <div className="flex items-center">
-                  Date{" "}
-                  <ArrowUpDown className="ml-1 w-3 h-3 opacity-50 group-hover:opacity-100" />
-                </div>
-              </th>
-              <th className={thClass} onClick={() => handleSort("patientId")}>
-                <div className="flex items-center">
-                  Patient{" "}
-                  <ArrowUpDown className="ml-1 w-3 h-3 opacity-50 group-hover:opacity-100" />
-                </div>
-              </th>
-              <th className={thClass} onClick={() => handleSort("facility")}>
-                <div className="flex items-center">
-                  Facility{" "}
-                  <ArrowUpDown className="ml-1 w-3 h-3 opacity-50 group-hover:opacity-100" />
-                </div>
-              </th>
-              <th className={thClass} onClick={() => handleSort("status")}>
-                <div className="flex items-center">
-                  Status{" "}
-                  <ArrowUpDown className="ml-1 w-3 h-3 opacity-50 group-hover:opacity-100" />
-                </div>
-              </th>
-              <th className={thClass}>
-                <div className="flex items-center">Days (Req/Appr)</div>
-              </th>
+              {renderSortHeader("date", "Date")}
+              {renderSortHeader("patientId", "Patient / Payer")}
+              {renderSortHeader("facility", "Facility")}
+              {renderSortHeader("loc", "LOC")}
+              {renderSortHeader("status", "Status")}
+              {renderSortHeader("requestedDays", "Days (Req/Appr)")}
               {isDetailedView && (
-                <th className={thClass}>
-                  <div className="flex items-center">Schedule</div>
+                <th scope="col" className={headerClass}>
+                  Schedule
                 </th>
               )}
               {isDetailedView && (
-                <th className={thClass}>
-                  <div className="flex items-center">Turnaround</div>
+                <th scope="col" className={headerClass}>
+                  Turnaround
                 </th>
               )}
-              {showActions && (
-                <th className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider">
+              {hasActions && (
+                <th scope="col" className={cn(headerClass, "text-right")}>
                   Actions
                 </th>
               )}
@@ -475,216 +529,181 @@ export function DataTable({
             {paginatedData.map((row) => (
               <tr
                 key={row.id}
-                onClick={() => {
-                  if (!showActions && onView) {
-                    onView(row);
-                  }
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    !showActions &&
-                    onView &&
-                    (event.key === "Enter" || event.key === " ")
-                  ) {
-                    event.preventDefault();
-                    onView(row);
-                  }
-                }}
-                tabIndex={!showActions && onView ? 0 : undefined}
-                role={!showActions && onView ? "button" : undefined}
+                onClick={!showActions && onView ? () => onView(row) : undefined}
                 className={cn(
-                  "transition-colors",
-                  !showActions && onView ? "cursor-pointer" : "",
-                  darkMode ? "hover:bg-gray-800/50" : "hover:bg-gray-50"
+                  "bg-[var(--cqf-surface)] hover:bg-[var(--cqf-surface-hover)] focus-within:bg-[var(--cqf-surface-hover)]",
+                  !showActions && onView && "cursor-pointer"
                 )}
               >
-                <td className={tdClass}>{format(row.date, "MMM d, yyyy")}</td>
-                <td className={tdClass}>
-                  <div className="font-medium">{row.patientId}</div>
-                  <div
-                    className={cn(
-                      "text-xs",
-                      darkMode ? "text-gray-500" : "text-gray-500"
-                    )}
-                  >
-                    {row.payer}
-                  </div>
-
-                  {row.authNumber && (
-                    <div
-                      className={cn(
-                        "text-xs",
-                        darkMode ? "text-gray-500" : "text-gray-500"
-                      )}
+                <td className={cn(cellClass, "whitespace-nowrap tabular-nums")}>
+                  {format(row.date, "MMM d, yyyy")}
+                </td>
+                <td
+                  className={cn(
+                    cellClass,
+                    "min-w-32 max-w-64 break-words [overflow-wrap:anywhere]"
+                  )}
+                >
+                  {!showActions && onView ? (
+                    <button
+                      type="button"
+                      className="cqf-action cqf-tone-accent text-left font-medium"
+                      aria-label={`View authorization record for ${row.patientId}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onView(row);
+                      }}
                     >
+                      {row.patientId}
+                    </button>
+                  ) : (
+                    <div className="font-medium">{row.patientId}</div>
+                  )}
+                  <div className={secondaryText}>{row.payer}</div>
+                  {row.authNumber && (
+                    <div className={secondaryText}>
                       Auth/Ref: {row.authNumber}
                     </div>
                   )}
                 </td>
-                <td className={tdClass}>{row.facility}</td>
-                <td className={tdClass}>
-                  <div className="flex flex-col gap-1">
-                    <span
-                      className={cn(
-                        "w-fit px-2.5 py-1 rounded-full text-xs font-medium",
-                        getStatusColor(row.status)
-                      )}
-                    >
-                      {row.status}
-                    </span>
-
+                <td
+                  className={cn(
+                    cellClass,
+                    "min-w-24 max-w-56 break-words [overflow-wrap:anywhere]"
+                  )}
+                >
+                  {row.facility}
+                </td>
+                <td
+                  className={cn(
+                    cellClass,
+                    "min-w-12 max-w-28 break-words [overflow-wrap:anywhere]"
+                  )}
+                >
+                  {displayLoc(row.loc)}
+                </td>
+                <td className={cn(cellClass, "min-w-28")}>
+                  <div className="flex flex-col gap-0.5">
+                    <StatusIndicator
+                      label={row.status}
+                      tone={getStatusTone(row.status)}
+                    />
                     <span
                       className={cn(
                         "text-xs font-medium",
-                        getWorkflowCueColor(row.status, darkMode)
+                        getWorkflowCueColor(row.status)
                       )}
                     >
                       {getWorkflowCue(row)}
                     </span>
                   </div>
                 </td>
-                <td className={tdClass}>
+                <td className={cn(cellClass, "whitespace-nowrap tabular-nums")}>
                   <span
                     className={cn(
-                      "text-sm",
                       row.approvedDays < row.requestedDays &&
-                        row.status === "Approved"
-                        ? "text-amber-500 font-medium"
-                        : ""
+                        row.status === "Approved" &&
+                        "text-[color:var(--cqf-warning)] font-medium"
                     )}
                   >
                     {row.requestedDays} /{" "}
                     {row.status === "Pending" ? "-" : row.approvedDays}
                   </span>
                 </td>
-
                 {isDetailedView && (
-                  <td className={tdClass}>
+                  <td className={cn(cellClass, "min-w-36")}>
                     {isClosedStatus(row.status) ? (
-                      <div className="flex flex-col gap-1">
-                        <span
-                          className={cn(
-                            "text-xs font-medium",
-                            darkMode ? "text-gray-300" : "text-gray-700"
-                          )}
-                        >
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-xs font-medium">
                           Status: {row.status}
                         </span>
-                        <span
-                          className={cn(
-                            "text-xs",
-                            darkMode ? "text-gray-400" : "text-gray-500"
-                          )}
-                        >
+                        <span className={secondaryText}>
                           Authorization closed
                         </span>
                       </div>
                     ) : (
-                      <div className="flex flex-col gap-1">
+                      <div className="flex flex-col gap-0.5">
                         <div className="text-xs">
-                          <span
-                            className={
-                              darkMode ? "text-gray-400" : "text-gray-500"
-                            }
-                          >
-                            Review Due:{" "}
-                          </span>
-                          <span>{formatDateOnly(row.reviewDueDate)}</span>
+                          <span className={secondaryText}>Review Due: </span>
+                          {formatDateOnly(row.reviewDueDate)}
                         </div>
-
                         <span
                           className={cn(
                             "text-xs font-medium",
-                            getScheduleCueColor(row, darkMode)
+                            getScheduleCueColor(row)
                           )}
                         >
                           {getScheduleCue(row)}
                         </span>
-
-                        <span
-                          className={cn(
-                            "text-xs",
-                            darkMode ? "text-gray-400" : "text-gray-500"
-                          )}
-                        >
+                        <span className={secondaryText}>
                           {getDaysConfirmationCue(row)}
                         </span>
                       </div>
                     )}
                   </td>
                 )}
-
                 {isDetailedView && (
-                  <td className={tdClass}>
+                  <td
+                    className={cn(cellClass, "whitespace-nowrap tabular-nums")}
+                  >
                     {calculateTurnaroundDays(row.submittedAt, row.decisionAt)}
                   </td>
                 )}
-                {showActions && (
-                  <td
-                    onClick={(event) => event.stopPropagation()}
-                    className={cn(tdClass, "text-right")}
-                  >
-                    <div className="flex items-center justify-end gap-3">
+                {hasActions && (
+                  <td className={cn(cellClass, "min-w-28")}>
+                    <div className="flex flex-wrap items-center justify-end gap-x-1 gap-y-0.5">
                       {onView && (
                         <button
                           type="button"
-                          onClick={() => onView(row)}
-                          className={cn(
-                            "inline-flex items-center gap-1 font-medium transition-colors",
-                            darkMode
-                              ? "text-gray-300 hover:text-white"
-                              : "text-gray-600 hover:text-gray-900"
-                          )}
+                          onClick={() => {
+                            setConfirmingDeleteId(null);
+                            onView(row);
+                          }}
+                          className={cn(actionClass, "cqf-tone-neutral")}
                           aria-label={`View authorization record for ${row.patientId}`}
                         >
-                          <Eye className="h-4 w-4" />
-                          <span>View</span>
+                          <Eye aria-hidden="true" className="h-3.5 w-3.5" />
+                          View
                         </button>
                       )}
-
                       {onEdit && (
                         <button
                           type="button"
-                          onClick={() => onEdit(row)}
-                          className={cn(
-                            "inline-flex items-center gap-1 font-medium transition-colors",
-                            darkMode
-                              ? "text-blue-400 hover:text-blue-300"
-                              : "text-blue-600 hover:text-blue-700"
-                          )}
+                          onClick={() => {
+                            setConfirmingDeleteId(null);
+                            onEdit(row);
+                          }}
+                          className={cn(actionClass, "cqf-tone-accent")}
                           aria-label={`Edit authorization record for ${row.patientId}`}
                         >
-                          <Pencil className="h-4 w-4" />
-                          <span>Edit</span>
+                          <Pencil aria-hidden="true" className="h-3.5 w-3.5" />
+                          Edit
                         </button>
                       )}
-
                       {onVoid && !row.isVoided && (
-                        <button type="button" onClick={() => onVoid(row)}
-                          className="text-amber-600 hover:underline"
-                          aria-label={`Void authorization record for ${row.patientId}`}>
+                        <button
+                          type="button"
+                          onClick={() => onVoid(row)}
+                          className={cn(actionClass, "cqf-tone-warning")}
+                          aria-label={`Void authorization record for ${row.patientId}`}
+                        >
                           Void
                         </button>
                       )}
                       {onRestore && row.isVoided && (
-                        <button type="button" onClick={() => onRestore(row)}
-                          className="text-blue-600 hover:underline"
-                          aria-label={`Restore authorization record for ${row.patientId}`}>
+                        <button
+                          type="button"
+                          onClick={() => onRestore(row)}
+                          className={cn(actionClass, "cqf-tone-accent")}
+                          aria-label={`Restore authorization record for ${row.patientId}`}
+                        >
                           Restore
                         </button>
                       )}
                       {onDelete &&
                         (confirmingDeleteId === row.id ? (
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={cn(
-                                "text-xs",
-                                darkMode ? "text-gray-400" : "text-gray-500"
-                              )}
-                            >
-                              Delete?
-                            </span>
-
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className={secondaryText}>Delete?</span>
                             <button
                               type="button"
                               onClick={() => {
@@ -692,27 +711,16 @@ export function DataTable({
                                 setConfirmingDeleteId(null);
                               }}
                               disabled={deletingId === row.id}
-                              className={cn(
-                                "text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                                darkMode
-                                  ? "text-red-400 hover:text-red-300"
-                                  : "text-red-600 hover:text-red-700"
-                              )}
+                              className={cn(actionClass, "cqf-tone-danger")}
                               aria-label={`Confirm delete authorization record for ${row.patientId}`}
                             >
                               {deletingId === row.id ? "Deleting..." : "Yes"}
                             </button>
-
                             <button
                               type="button"
                               onClick={() => setConfirmingDeleteId(null)}
                               disabled={deletingId === row.id}
-                              className={cn(
-                                "text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                                darkMode
-                                  ? "text-gray-400 hover:text-gray-300"
-                                  : "text-gray-600 hover:text-gray-800"
-                              )}
+                              className={cn(actionClass, "cqf-tone-neutral")}
                               aria-label={`Cancel delete authorization record for ${row.patientId}`}
                             >
                               No
@@ -723,18 +731,14 @@ export function DataTable({
                             type="button"
                             onClick={() => setConfirmingDeleteId(row.id)}
                             disabled={deletingId === row.id}
-                            className={cn(
-                              "inline-flex items-center gap-1 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                              darkMode
-                                ? "text-red-400 hover:text-red-300"
-                                : "text-red-600 hover:text-red-700"
-                            )}
+                            className={cn(actionClass, "cqf-tone-danger")}
                             aria-label={`Delete authorization record for ${row.patientId}`}
                           >
-                            <Trash2 className="h-4 w-4" />
-                            <span>
-                              {deletingId === row.id ? "Deleting..." : "Delete"}
-                            </span>
+                            <Trash2
+                              aria-hidden="true"
+                              className="h-3.5 w-3.5"
+                            />
+                            {deletingId === row.id ? "Deleting..." : "Delete"}
                           </button>
                         ))}
                     </div>
@@ -742,15 +746,11 @@ export function DataTable({
                 )}
               </tr>
             ))}
-
-            {filteredAndSortedData.length === 0 && (
+            {paginatedData.length === 0 && (
               <tr>
                 <td
                   colSpan={emptyStateColSpan}
-                  className={cn(
-                    "px-4 py-8 text-center text-sm",
-                    darkMode ? "text-gray-500" : "text-gray-500"
-                  )}
+                  className="px-3 py-8 text-center text-sm text-[color:var(--cqf-text-secondary)]"
                 >
                   No matching records found.
                 </td>
@@ -760,72 +760,46 @@ export function DataTable({
         </table>
       </div>
 
-      {filteredAndSortedData.length > pageSize && (
-        <div
-          className={cn(
-            "mt-4 flex flex-col gap-3 border-t pt-4 text-sm sm:flex-row sm:items-center sm:justify-between",
-            darkMode
-              ? "border-gray-800 text-gray-300"
-              : "border-gray-200 text-gray-600"
-          )}
-        >
-          <div>
-            Showing{" "}
-            <span className="font-medium">
-              {startIndex + 1}-
-              {Math.min(endIndex, filteredAndSortedData.length)}
-            </span>{" "}
-            of{" "}
-            <span className="font-medium">{filteredAndSortedData.length}</span>{" "}
-            authorizations
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setCurrentPage((page) => Math.max(1, page - 1));
-                setConfirmingDeleteId(null);
-              }}
-              disabled={safeCurrentPage === 1}
-              className={cn(
-                "rounded-lg border px-3 py-1.5 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                darkMode
-                  ? "border-gray-700 bg-gray-900 text-gray-200 hover:bg-gray-800"
-                  : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
-              )}
-            >
-              Previous
-            </button>
-
-            <span
-              className={cn(
-                "px-2",
-                darkMode ? "text-gray-400" : "text-gray-500"
-              )}
-            >
-              Page {safeCurrentPage} of {totalPages}
-            </span>
-
-            <button
-              type="button"
-              onClick={() => {
-                setCurrentPage((page) => Math.min(totalPages, page + 1));
-                setConfirmingDeleteId(null);
-              }}
-              disabled={safeCurrentPage === totalPages}
-              className={cn(
-                "rounded-lg border px-3 py-1.5 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                darkMode
-                  ? "border-gray-700 bg-gray-900 text-gray-200 hover:bg-gray-800"
-                  : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
-              )}
-            >
-              Next
-            </button>
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[color:var(--cqf-text-secondary)]">
+        <span role="status">
+          Showing {filteredAndSortedData.length === 0 ? 0 : startIndex + 1}-
+          {endIndex} of {filteredAndSortedData.length} authorizations
+        </span>
+        <div className="flex flex-wrap items-end gap-2">
+          <SelectField
+            label="Rows per page"
+            value={pageSize}
+            onChange={(event) => {
+              const next = Number(event.target.value) as PageSize;
+              if (PAGE_SIZES.includes(next)) {
+                setPageSize(next);
+                goToPage(1);
+              }
+            }}
+          >
+            {PAGE_SIZES.map((size) => (
+              <option key={size} value={size}>
+                {size}
+              </option>
+            ))}
+          </SelectField>
+          <Button
+            onClick={() => goToPage(safeCurrentPage - 1)}
+            disabled={safeCurrentPage === 1}
+          >
+            Previous
+          </Button>
+          <span className="self-center whitespace-nowrap tabular-nums">
+            Page {safeCurrentPage} of {totalPages}
+          </span>
+          <Button
+            onClick={() => goToPage(safeCurrentPage + 1)}
+            disabled={safeCurrentPage === totalPages}
+          >
+            Next
+          </Button>
         </div>
-      )}
+      </div>
     </div>
   );
 }

@@ -106,6 +106,8 @@ def main() -> int:
     print("Rotated authorization fields: " f"{counts['authorization_fields']}")
     print(f"Rotated authorization event notes: {counts['event_notes']}")
     print(f"Rotated authorization documents: {counts['documents']}")
+    print(f"Rotated personal notes: {counts['personal_notes']}")
+    print(f"Rotated registered name reviews: {counts['registered_name_reviews']}")
 
     return 0
 

@@ -20,6 +20,14 @@ import {
       vi.clearAllMocks();
     });
   
+    it("uses the CareQFlow theme and danger control in dark mode", () => {
+      const { container } = render(<TrustedDevicesCard darkMode={true} />);
+      expect(container.querySelector("section")).toHaveAttribute("data-cqf-theme", "dark");
+      expect(container.querySelector("section")).toHaveClass("bg-[var(--cqf-surface)]");
+      expect(screen.getByRole("button", { name: "Revoke remembered devices" }))
+        .toHaveClass("text-[color:var(--cqf-danger)]");
+    });
+
     it("revokes remembered devices", async () => {
       mockedRevokeTrustedDevices.mockResolvedValue({
         trusted_devices_revoked: 2,

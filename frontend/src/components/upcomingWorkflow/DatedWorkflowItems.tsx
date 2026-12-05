@@ -48,11 +48,11 @@ export function DatedWorkflowItems({
         Next date-based items
       </p>
 
-      {items.map((item) => (
+      {items.slice(0, 5).map((item) => (
         <div
           key={`${item.auth.id}-${item.filterKey}-${item.dateLabel}`}
           className={cn(
-            "rounded-xl border px-4 py-3 text-sm",
+            "rounded-[var(--cqf-radius-sm)] border px-3 py-2 text-sm",
             getToneClasses(item.tone, darkMode)
           )}
         >
@@ -77,6 +77,12 @@ export function DatedWorkflowItems({
           </div>
         </div>
       ))}
+
+      {items.length > 5 && (
+        <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+          Showing 5 of {items.length} date-based items.
+        </p>
+      )}
     </div>
   );
 }

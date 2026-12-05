@@ -1,27 +1,12 @@
 import type { NewAuthFormState } from "../hooks/useAuthorizationForm";
+import { parseDateOnly, parseDayCount } from "./authSchedule";
 
 export type AuthorizationFormErrors = Partial<
   Record<keyof NewAuthFormState, string>
 >;
 
 function isValidIsoDate(value: string): boolean {
-  if (!value) {
-    return true;
-  }
-
-  const match = /^\d{4}-\d{2}-\d{2}$/.exec(value);
-
-  if (!match) {
-    return false;
-  }
-
-  const parsedDate = new Date(`${value}T00:00:00`);
-
-  if (Number.isNaN(parsedDate.getTime())) {
-    return false;
-  }
-
-  return parsedDate.toISOString().slice(0, 10) === value;
+  return !value || parseDateOnly(value) !== null;
 }
 
 function isFutureDate(value: string): boolean {
@@ -30,14 +15,8 @@ function isFutureDate(value: string): boolean {
   }
 
   const today = new Date();
-  const normalizedToday = new Date(
-    today.getFullYear(),
-    today.getMonth(),
-    today.getDate()
-  );
-  const parsedDate = new Date(`${value}T00:00:00`);
-
-  return parsedDate > normalizedToday;
+  const localDate = `${String(today.getFullYear()).padStart(4, "0")}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  return value > localDate;
 }
 
 export function validateAuthorizationForm(
@@ -63,6 +42,14 @@ export function validateAuthorizationForm(
 
   if (!form.status.trim()) {
     errors.status = "Status is required.";
+  }
+
+  if (parseDayCount(form.requestedDays) === null) {
+    errors.requestedDays = "Days requested must be a non-negative whole number within the supported range.";
+  }
+
+  if (parseDayCount(form.approvedDays) === null) {
+    errors.approvedDays = "Days approved must be a non-negative whole number within the supported range.";
   }
 
   if (form.dateOfBirth && !isValidIsoDate(form.dateOfBirth)) {

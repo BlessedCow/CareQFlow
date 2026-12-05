@@ -671,13 +671,18 @@ describe("AdminSystemPage", () => {
   });
 
   it("shows health status and encrypted restore points", async () => {
-    render(<AdminSystemPage darkMode={false} />);
+    const { container } = render(<AdminSystemPage darkMode={false} />);
 
     expect(
       screen.getByText("Loading system information...")
     ).toBeInTheDocument();
+    expect(container.querySelector('[data-walkthrough="system-health"]')).toBeNull();
+    expect(container.querySelector('[data-walkthrough="restore-points"]')).toBeNull();
 
     expect(await screen.findByText("Operational")).toBeInTheDocument();
+    for (const target of ["system-health", "restore-points", "database-recovery"]) {
+      expect(container.querySelector(`[data-walkthrough="${target}"]`)).toBeInTheDocument();
+    }
 
     expect(screen.getByText("Ready")).toBeInTheDocument();
     expect(screen.getByText(existingBackup.filename)).toBeInTheDocument();

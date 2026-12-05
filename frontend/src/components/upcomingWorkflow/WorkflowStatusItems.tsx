@@ -1,10 +1,12 @@
 
+import { ChevronRight } from "lucide-react";
 import { cn } from "../../utils/cn";
 
 import type { WorkflowStatusItem } from "./workflowModels";
 
 interface WorkflowStatusItemsProps {
   items: WorkflowStatusItem[];
+  onSelect: (item: WorkflowStatusItem) => void;
   darkMode: boolean;
   getToneClasses: (
     tone: WorkflowStatusItem["tone"],
@@ -14,6 +16,7 @@ interface WorkflowStatusItemsProps {
 
 export function WorkflowStatusItems({
   items,
+  onSelect,
   darkMode,
   getToneClasses,
 }: WorkflowStatusItemsProps) {
@@ -21,39 +24,43 @@ export function WorkflowStatusItems({
 
   return (
     <>
-      <div className="space-y-3">
+      <div className="space-y-2">
         {items.map((item) => {
           const Icon = item.icon;
 
           return (
-            <div
+            <button
               key={item.label}
+              type="button"
+              aria-label={`Open ${item.label}: ${item.count}`}
+              onClick={() => onSelect(item)}
               className={cn(
-                "rounded-xl border px-4 py-3 transition-colors",
+                "w-full cursor-pointer rounded-[var(--cqf-radius-sm)] border px-3 py-2 text-left",
+                "hover:brightness-95 dark:hover:brightness-110",
+                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--cqf-focus)]",
                 item.count > 0
                   ? getToneClasses(item.tone, darkMode)
-                  : darkMode
-                  ? "border-gray-800 bg-gray-950/40 text-gray-500"
-                  : "border-gray-200 bg-gray-50 text-gray-500"
+                  : "border-[var(--cqf-border)] bg-[var(--cqf-surface-subtle)] text-[color:var(--cqf-text-secondary)]"
               )}
             >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <Icon className="mt-0.5 h-5 w-5 shrink-0" />
-
-                  <div>
-                    <p className="text-sm font-semibold">{item.label}</p>
-                    <p className="mt-1 text-xs opacity-80">
+              <span className="flex items-start justify-between gap-3">
+                <span className="flex min-w-0 items-start gap-3">
+                  <Icon aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold">{item.label}</span>
+                    <span className="mt-1 block text-xs opacity-80">
                       {item.description}
-                    </p>
-                  </div>
-                </div>
-
-                <span className="text-2xl font-bold leading-none">
-                  {item.count}
+                    </span>
+                  </span>
                 </span>
-              </div>
-            </div>
+                <span className="flex shrink-0 items-center gap-2">
+                  <span className="text-xl font-semibold leading-none tabular-nums">
+                    {item.count}
+                  </span>
+                  <ChevronRight aria-hidden="true" className="h-4 w-4" />
+                </span>
+              </span>
+            </button>
           );
         })}
       </div>

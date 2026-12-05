@@ -5,11 +5,19 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from authstatus_api.notes.tables import (
+    create_personal_notes_table,
+    create_registered_name_reviews_table,
+)
+from authstatus_api.persistence.migration_steps.assessment_documents import (
+    add_assessment_document_link,
+)
 from authstatus_api.persistence.migration_steps.audit import (
     add_audit_event_columns,
 )
 from authstatus_api.persistence.migration_steps.authorizations import (
     add_authorization_analytics_columns,
+    add_authorization_query_indexes,
     add_authorization_void_columns,
     add_core_authorization_columns,
     add_decision_provenance_columns,
@@ -195,6 +203,22 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(
         migration_id="0015_authorization_void_columns",
         apply=add_authorization_void_columns,
+    ),
+    Migration(
+        migration_id="0016_assessment_document_link",
+        apply=add_assessment_document_link,
+    ),
+    Migration(
+        migration_id="0017_personal_notes",
+        apply=create_personal_notes_table,
+    ),
+    Migration(
+        migration_id="0018_registered_name_reviews",
+        apply=create_registered_name_reviews_table,
+    ),
+    Migration(
+        migration_id="0019_authorization_query_indexes",
+        apply=add_authorization_query_indexes,
     ),
 )
 

@@ -3,6 +3,7 @@ import { API_BASE_URL, authenticatedFetch } from "./client";
 export interface AuthEvent {
   id: number;
   authId: number;
+  recordedDecisionLoc?: string | null;
   eventType: string;
   eventDate: string;
   eventTime: string;
@@ -36,6 +37,7 @@ function mapApiEventToAuthEvent(item: any): AuthEvent {
   return {
     id: Number(item.id),
     authId: Number(item.auth_id),
+    recordedDecisionLoc: typeof item.recorded_decision_loc === "string" ? item.recorded_decision_loc : null,
     eventType: item.event_type ?? '',
     eventDate: item.event_date ?? '',
     eventTime: item.event_time ?? '',

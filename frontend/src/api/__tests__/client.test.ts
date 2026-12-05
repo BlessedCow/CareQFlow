@@ -125,6 +125,22 @@ describe("authenticatedFetch session expiration", () => {
     unsubscribe();
   });
 
+  it("does not publish session expiration from a cancelled request", async () => {
+    const controller = new AbortController();
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      controller.abort();
+      return new Response(null, {
+        headers: { "X-CareQueue-Session-Expires-At": "2026-08-22T10:30:00+00:00" },
+      });
+    });
+    const { authenticatedFetch, subscribeToSessionExpiration } = await import("../client");
+    const listener = vi.fn();
+    const unsubscribe = subscribeToSessionExpiration(listener);
+    await authenticatedFetch("/api/test", { signal: controller.signal });
+    expect(listener).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
   it("does not report a session expiration when the header is absent", async () => {
     vi.mocked(fetch).mockResolvedValue(
       new Response(null, {

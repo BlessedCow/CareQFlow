@@ -1,5 +1,28 @@
 # Encryption Key Lifecycle
 
+<details>
+<summary>On this page</summary>
+
+- [Scope](#scope)
+- [Core Rules](#core-rules)
+- [Key Generation](#key-generation)
+- [Key Inventory and Ownership](#key-inventory-and-ownership)
+- [Storage and Access Control](#storage-and-access-control)
+- [Recovery Copies](#recovery-copies)
+- [Field-Level Encryption Rotation](#field-level-encryption-rotation)
+- [Field Rotation Failure Handling](#field-rotation-failure-handling)
+- [SQLCipher Key Lifecycle](#sqlcipher-key-lifecycle)
+- [Backup Encryption Key Lifecycle](#backup-encryption-key-lifecycle)
+- [Suspected Key Disclosure](#suspected-key-disclosure)
+- [Key Loss](#key-loss)
+- [Recovery Drill](#recovery-drill)
+- [Deployment and Upgrade Review](#deployment-and-upgrade-review)
+- [Key Retirement Checklist](#key-retirement-checklist)
+- [Audit and Change Records](#audit-and-change-records)
+- [Related Documentation](#related-documentation)
+
+</details>
+
 CareQFlow uses multiple independent encryption keys because each key protects a different layer of data. Key custody, rotation, recovery, and retirement must be handled as operational security procedures rather than as one-time installation steps.
 
 This document describes the expected lifecycle for CareQFlow encryption keys and the safeguards that should be in place before a production deployment is considered recoverable.

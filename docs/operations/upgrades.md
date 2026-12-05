@@ -1,27 +1,35 @@
-# Upgrades, Repair, and Uninstall
+# Upgrades, Repair, Rollback, and Uninstall
 
-This guide covers upgrading, repairing, and uninstalling packaged CareQFlow installations on Windows and Linux.
+<details>
+<summary>On this page</summary>
+
+- [Supported Operations](#supported-operations)
+- [Application Version and Governance Revision](#application-version-and-governance-revision)
+- [General Upgrade Safety](#general-upgrade-safety)
+- [Database Migration Safety](#database-migration-safety)
+- [Release Validation Before Deployment](#release-validation-before-deployment)
+- [Release Version Preparation](#release-version-preparation)
+- [Windows Upgrade Workflow](#windows-upgrade-workflow)
+- [Linux Upgrade Workflow](#linux-upgrade-workflow)
+- [Post-Operation Validation](#post-operation-validation)
+- [Failure Handling](#failure-handling)
+- [Rollback](#rollback)
+- [What the Installers Do Not Prove](#what-the-installers-do-not-prove)
+- [Permission Review](#permission-review)
+- [Common Problems](#common-problems)
+- [Recommended Change Record](#recommended-change-record)
+
+</details>
+
+This guide covers upgrading, repairing, rolling back failed supported upgrades, and uninstalling packaged CareQFlow host installations on Windows and Linux. Android clients do not own the CareQFlow database or backup set.
 
 CareQFlow separates installed application files from production configuration and runtime data so packaged upgrades and repairs can replace application components without intentionally replacing the active database, encryption keys, backups, or other persistent data.
 
-For first-time installation, see:
+For first-time installation, see [Windows deployment](../deployment/windows.md) or [Linux deployment](../deployment/linux.md).
 
-```text
-docs/deployment/windows.md
-docs/deployment/linux.md
-```
+For backup and recovery procedures, see [Backup and recovery](../workflows/backup-and-recovery.md).
 
-For backup and recovery procedures, see:
-
-```text
-docs/workflows/backup-and-recovery.md
-```
-
-For service validation and smoke tests, see:
-
-```text
-docs/operations/health-checks.md
-```
+For service validation and smoke tests, see [Health checks](health-checks.md).
 
 ## Supported Operations
 
@@ -72,7 +80,7 @@ A normal uninstall is not secure data destruction.
 CareQFlow tracks three separate version values:
 
 ```text
-CareQFlow application version: X.Y.Z
+CareQFlow application version: 0.7.2
 Governance attestation version: 1
 Governance document revision: governance-attestation-v1
 ```
@@ -104,6 +112,7 @@ Before upgrading any CareQFlow installation:
 - Review release notes for configuration, migration, or security changes.
 - Schedule an appropriate maintenance window.
 - Keep the previously trusted release artifact and recovery documentation available.
+- Preserve failed-upgrade recovery records and referenced recovery assets until upgrade validation or rollback is complete.
 - Ensure that only approved administrators can access the host during the upgrade.
 - Do not begin an upgrade while the database, services, or storage state is uncertain.
 
@@ -156,7 +165,9 @@ After the upgrade:
 - Confirm governance status is correct.
 - Confirm backup and recovery functions remain available.
 
-A successful migration is not a downgrade guarantee. Reverting application files to an older release does not automatically make a database that has been migrated by a newer release compatible with that older application. Treat application rollback and database recovery as separate operations and use a verified pre-upgrade backup when recovery to an older database state is required.
+A successful migration is not a downgrade guarantee. Reverting application files to an older release does not automatically make a database that has been migrated by a newer release compatible with that older application.
+
+CareQFlow's supported failed-upgrade rollback workflow addresses this by restoring the preserved previous application together with the verified pre-upgrade encrypted database backup. Do not substitute an application-only downgrade for the supported rollback workflow.
 
 ## Release Validation Before Deployment
 
@@ -165,10 +176,8 @@ Before a release artifact is used for an upgrade, the source revision and releas
 Typical source checks include:
 
 ```powershell
-pytest backend\tests -n auto -q
-ruff check backend\authstatus_api backend\tests --fix
-npm --prefix frontend test
-npm --prefix frontend run build
+pytest backend/tests -n auto -q; if ($LASTEXITCODE -eq 0) { ruff check backend/authstatus_api backend/scripts backend/tests --fix } else { throw "Backend tests failed." }
+Push-Location frontend; try { & .\node_modules\.bin\tsc.cmd --noEmit; if ($LASTEXITCODE -ne 0) { throw "TypeScript validation failed." }; & .\node_modules\.bin\vitest.cmd run; if ($LASTEXITCODE -ne 0) { throw "Frontend tests failed." }; & .\node_modules\.bin\vite.cmd build; if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." } } finally { Pop-Location }
 ```
 
 Additional release security checks may include:
@@ -176,7 +185,7 @@ Additional release security checks may include:
 ```powershell
 bandit -r backend\authstatus_api backend\scripts -c backend\pyproject.toml
 python -m pip_audit -r backend\requirements.txt
-npm --prefix frontend audit
+Push-Location frontend; try { npm.cmd audit --registry=https://registry.npmjs.org/ } finally { Pop-Location }
 ```
 
 Review the repository state before building release artifacts:
@@ -204,10 +213,10 @@ Do not package or deploy:
 Use the repository release-version helper to update controlled application and installer version declarations:
 
 ```powershell
-.\deployment\bump-version.ps1 -Version "X.Y.Z"
+.\deployment\bump-version.ps1 -Version 0.7.2
 ```
 
-Replace `X.Y.Z` with the intended release version.
+Replace `0.7.2` with the intended release version when preparing a later release.
 
 The version helper intentionally does not rewrite arbitrary matching version strings in tests, dependency versions, documentation examples, or historical governance fixtures.
 
@@ -225,7 +234,7 @@ The packaged Windows installer is the normal Windows upgrade path.
 A versioned release has a filename such as:
 
 ```text
-CareQFlow-Setup-X.Y.Z.exe
+CareQFlow-Setup-0.7.2.exe
 ```
 
 The lower-level installer engine is:
@@ -386,6 +395,33 @@ A file listing confirms only that a backup file exists. It does not prove recove
 
 For higher-risk upgrades, verify the selected encrypted backup through the supported backup verification workflow before proceeding.
 
+The Windows Upgrade workflow also creates and verifies its own pre-upgrade encrypted backup before replacing the application. The operator-created backup above remains useful as independent recovery evidence.
+
+### Windows Upgrade Recovery Assets
+
+Before replacing the installed application during Upgrade, the Windows installer engine preserves recovery material for a possible failed-upgrade rollback.
+
+Recovery records are stored under:
+
+```text
+C:\ProgramData\CareQueue\Recovery\Upgrades
+```
+
+The upgrade workflow preserves:
+
+- A verified encrypted pre-upgrade database backup
+- A verified archive of the previously installed application payload
+- A SHA256 checksum for the application archive
+- Previous and incoming CareQFlow version information
+- The associated installer log path
+- A recovery status record
+
+If the upgrade completes successfully, its recovery record is marked completed.
+
+If the upgrade fails after the recovery record has been created, the record is marked failed and may become eligible for supported rollback when all referenced recovery assets remain valid.
+
+Do not edit recovery JSON files, application archive checksums, or referenced backup files to force rollback eligibility.
+
 ### Build the Windows Release
 
 Build the production frontend first:
@@ -408,10 +444,10 @@ Compile the Inno Setup installer:
     ".\deployment\windows\installer\CareQueue.iss"
 ```
 
-The resulting artifact uses the current CareQFlow version:
+For CareQFlow `0.7.2`, the resulting artifact is:
 
 ```text
-build\windows\installer\CareQFlow-Setup-<version>.exe
+build\windows\installer\CareQFlow-Setup-0.7.2.exe
 ```
 
 Validate the release package:
@@ -425,7 +461,7 @@ Validate the release package:
 Launch the versioned installer:
 
 ```powershell
-.\build\windows\installer\CareQFlow-Setup-<version>.exe
+.\build\windows\installer\CareQFlow-Setup-0.7.2.exe
 ```
 
 When an existing installation is detected, select:
@@ -445,6 +481,60 @@ Repair existing installation
 ```
 
 Repair should preserve production configuration and runtime data while restoring packaged application and service components.
+
+### Run Windows Rollback
+
+The packaged Windows installer offers:
+
+```text
+Roll back most recent failed upgrade
+```
+
+only when an existing CareQFlow installation has an eligible failed-upgrade recovery record.
+
+Rollback is not shown for a normal healthy installation with no failed upgrade recovery state.
+
+The Windows rollback workflow:
+
+1. Selects the newest eligible failed-upgrade recovery record.
+2. Validates the referenced encrypted pre-upgrade database backup.
+3. Validates the previous application archive and SHA256 checksum.
+4. Stages and validates the previous application before activation.
+5. Preserves the failed incoming application.
+6. Stops CareQFlow services before application replacement.
+7. Activates the preserved previous application.
+8. Stages the verified pre-upgrade database backup.
+9. Records `rollback_staged`.
+10. Activates the staged pre-upgrade database.
+11. Records `rollback_activated`.
+12. Starts `CareQueueApi` and `CareQueueCaddy`.
+13. Runs post-rollback service and application-health validation.
+14. Restores the previous installed-version metadata.
+15. Records `rollback_completed`.
+16. Removes temporary rollback staging when cleanup succeeds.
+
+A cleanup failure after `rollback_completed` is logged but does not invalidate an otherwise successful rollback.
+
+If a failure occurs after the pre-upgrade database has been activated, the Windows rollback failure path attempts to stop the CareQFlow services again and preserves the last durable rollback state for investigation.
+
+Do not manually change a recovery record from `rollback_activated` to `rollback_completed`.
+
+After a successful rollback, verify:
+
+```powershell
+Get-Service CareQueueApi, CareQueueCaddy |
+    Select-Object Name, Status, StartType
+```
+
+Then verify:
+
+```text
+https://careqflow.local/
+https://careqflow.local/api/health/live
+https://careqflow.local/api/health/ready
+```
+
+Confirm the expected previous CareQFlow version is shown and perform a representative synthetic-data workflow check before returning the installation to normal use.
 
 ### Run Windows Uninstall
 
@@ -481,24 +571,30 @@ The final database-path result depends on whether that installation already cont
 
 ### Windows Installer Sequence
 
-The Windows installer performs the upgrade in a controlled sequence that includes:
+The Windows installer performs Upgrade in a controlled sequence that includes:
 
-1. Validate installer state and application origin.
+1. Validate installer state, application origin, and incoming version.
 2. Validate required packaged payload files.
 3. Verify the packaged payload hash manifest.
 4. Prepare required runtime directories and logging.
-5. Preserve or migrate the production environment configuration.
-6. Stop the HTTPS proxy.
-7. Stop the API service.
-8. Replace installed application and packaged runtime files.
-9. Recreate the installed backend environment.
-10. Install backend dependencies from the packaged wheelhouse.
-11. Validate the installed backend.
-12. Reinstall or refresh service configuration.
-13. Reapply runtime permission hardening.
-14. Start the API.
-15. Start Caddy.
-16. Validate the installed services and application health.
+5. Create and verify the pre-upgrade encrypted database backup.
+6. Archive and verify the previously installed application.
+7. Write the upgrade recovery record.
+8. Preserve or migrate the production environment configuration.
+9. Stop the HTTPS proxy.
+10. Stop the API service.
+11. Replace installed application and packaged runtime files.
+12. Recreate the installed backend environment.
+13. Install backend dependencies from the packaged wheelhouse.
+14. Validate the installed backend.
+15. Reinstall or refresh service configuration.
+16. Reapply runtime permission hardening.
+17. Start the API.
+18. Start Caddy.
+19. Validate the installed services and application health.
+20. Mark the upgrade recovery record completed only after successful completion.
+
+If the upgrade fails after the recovery record exists, the installer records a failed recovery state so the preserved assets can be evaluated for Rollback.
 
 The exact implementation may evolve, so release validation should always use the installer included with the release being tested.
 
@@ -558,7 +654,7 @@ CareQFlow includes a packaged Linux release workflow for supported Debian-based 
 The release archive has a filename such as:
 
 ```text
-CareQFlow-Linux-Setup-X.Y.Z.tar.gz
+CareQFlow-Linux-Setup-0.7.2.tar.gz
 ```
 
 The packaged entry point is:
@@ -694,6 +790,39 @@ Use the supported backup verification workflow for higher-risk upgrades.
 
 Do not assume that the presence of a backup file proves it can be restored.
 
+The Linux Upgrade workflow also creates and verifies its own pre-upgrade encrypted backup before replacing the installed application.
+
+### Linux Upgrade Recovery Assets
+
+Before replacing the existing application, a supported Linux Upgrade preserves:
+
+- A verified encrypted pre-upgrade database backup
+- A verified archive of the previously installed application
+- The application archive SHA256 checksum
+- Previous and incoming CareQFlow version information
+- The installer log path
+- A versioned upgrade recovery record
+
+Linux recovery records are stored under:
+
+```text
+/var/lib/carequeue/recovery/upgrades
+```
+
+and are named:
+
+```text
+upgrade-*.env
+```
+
+If the upgrade fails after the recovery record is created, the record is marked:
+
+```text
+CAREQUEUE_UPGRADE_STATUS=failed
+```
+
+Do not remove or edit the recovery record or referenced recovery assets while rollback may still be required.
+
 ### Build the Linux Release
 
 Build the production frontend:
@@ -705,7 +834,7 @@ npm --prefix frontend run build
 Build the Linux release archive:
 
 ```powershell
-.\deployment\linux\installer\build-payload.ps1 -Version <version>
+.\deployment\linux\installer\build-payload.ps1 -Version 0.7.2
 ```
 
 After the repository version has already been bumped, the default version can be used:
@@ -714,10 +843,10 @@ After the repository version has already been bumped, the default version can be
 .\deployment\linux\installer\build-payload.ps1
 ```
 
-The resulting artifact uses the current CareQFlow version:
+For CareQFlow `0.7.2`, the resulting artifact is:
 
 ```text
-build\linux\installer\CareQFlow-Linux-Setup-<version>.tar.gz
+build\linux\installer\CareQFlow-Linux-Setup-0.7.2.tar.gz
 ```
 
 The build script reports the package path, size, and SHA256 value.
@@ -727,10 +856,10 @@ The build script reports the package path, size, and SHA256 value.
 On the target Linux system:
 
 ```bash
-mkdir careqflow-installer
-tar -xzf CareQFlow-Linux-Setup-<version>.tar.gz \
-  -C careqflow-installer
-cd careqflow-installer
+mkdir carequeue-installer
+tar -xzf CareQFlow-Linux-Setup-0.7.2.tar.gz \
+  -C carequeue-installer
+cd carequeue-installer
 ```
 
 Use a newly extracted, reviewed release package for upgrade and repair operations.
@@ -757,38 +886,69 @@ Repair also preserves production configuration and data.
 
 ### Run Linux Rollback
 
-Linux upgrade rollback is available after a failed upgrade that created a valid CareQFlow upgrade recovery record and preserved the required database and application recovery assets.
+Linux rollback is available after a failed supported upgrade that created a valid CareQFlow upgrade recovery record and preserved the required database and application recovery assets.
 
-From the extracted release package associated with the failed upgrade:
+From an extracted CareQFlow release package:
 
 ```bash
 sudo bash deployment/linux/installer/invoke-install.sh rollback
 ```
 
+Rollback resolves the newest eligible failed-upgrade recovery record under:
+
+```text
+/var/lib/carequeue/recovery/upgrades
+```
+
 The rollback workflow:
 
-- Selects the newest failed upgrade recovery record.
-- Verifies the preserved pre-upgrade application archive and SHA256 checksum.
-- Extracts and validates the previous application in an isolated staging directory.
-- Preserves the failed incoming application and records its archive metadata.
+- Verifies the preserved previous application archive and SHA256 checksum.
+- Stages and validates the previous application in an isolated directory.
+- Preserves the failed incoming application before replacement.
 - Stops CareQFlow services before application replacement.
-- Restores the previous backend, frontend, and deployment payload.
-- Recreates and validates the previous Python environment.
-- Restores the previous packaged systemd service definitions.
+- Restores the previous application and packaged systemd service definitions.
 - Stages the verified pre-upgrade encrypted database backup.
-- Requires administrator confirmation before activating staged database recovery.
+- Records `rollback_staged`.
+- Stops `carequeue-api.service` before database activation.
+- Activates the staged pre-upgrade database through the installed recovery tooling.
+- Records `rollback_activated`.
+- Starts `carequeue-api.service` and `carequeue-caddy.service`.
+- Restores and enables `carequeue-backup.timer`.
+- Validates required service state.
+- Validates application health and readiness.
 - Restores the previous installed application version metadata.
-- Restarts the API and HTTPS services.
-- Restores the scheduled backup timer.
-- Verifies required service state, application health, and readiness.
-- Marks the recovery record as completed only after successful validation.
-- Removes temporary application staging while retaining durable recovery assets.
+- Records `rollback_completed`.
+- Removes temporary rollback application staging while retaining durable recovery assets.
 
-Database recovery activation requires the administrator to enter the confirmation phrase displayed by the recovery tool. Do not automate or bypass that confirmation.
+The current rollback activation is performed by the installer workflow; there is no separate interactive confirmation step in `invoke-install.sh rollback`.
 
-If application replacement fails during rollback, CareQFlow attempts to restore the failed incoming application files and leaves services stopped for administrator review.
+If database activation fails, the API remains stopped for safety.
 
-A successful rollback retains the encrypted recovery backup, previous application archive, failed incoming application archive, checksums, recovery record, and installer logs.
+If application replacement fails and CareQFlow successfully restores the failed incoming application, the recovery record may enter:
+
+```text
+rollback_application_restored
+```
+
+In that state, services remain stopped pending administrator review.
+
+After rollback reports success, verify:
+
+```bash
+sudo systemctl is-active carequeue-api.service
+sudo systemctl is-active carequeue-caddy.service
+sudo systemctl is-active carequeue-backup.timer
+```
+
+Then verify:
+
+```bash
+curl --fail --silent --show-error   https://careqflow.local/api/health/live
+
+curl --fail --silent --show-error   https://careqflow.local/api/health/ready
+```
+
+Confirm the expected previous CareQFlow version is shown and perform a representative synthetic-data workflow check before returning the installation to normal use.
 
 ### Run Linux Uninstall
 
@@ -820,7 +980,11 @@ A normal uninstall does not delete the database or encryption keys.
 
 ### Linux Upgrade Sequence
 
-The Linux production installer performs the installation or refresh in this general order:
+The Linux production installer performs installation and refresh operations in a controlled sequence.
+
+For Upgrade, the workflow validates the existing version and preserves verified pre-upgrade database and application recovery assets before application replacement.
+
+The production installation engine then performs the application refresh in this general order:
 
 1. Require root privileges.
 2. Validate the HTTPS application origin.
@@ -845,7 +1009,7 @@ The Linux production installer performs the installation or refresh in this gene
 21. Validate the API service, Caddy service, and backup timer.
 22. Validate the HTTPS frontend, liveness endpoint, and readiness endpoint.
 
-Upgrade and repair use the same production installation engine and therefore refresh the packaged application state while preserving existing production configuration and data.
+Upgrade and Repair refresh the packaged application state while preserving existing production configuration and runtime data. Upgrade additionally maintains failed-upgrade recovery metadata so a supported rollback can restore the previous application and pre-upgrade database together.
 
 ### Linux Installer Logs
 
@@ -855,7 +1019,7 @@ Installer logs are stored under:
 /var/log/carequeue/installer/
 ```
 
-Review the relevant log after upgrade, repair, or uninstall.
+Review the relevant log after upgrade, repair, rollback, or uninstall.
 
 API logs:
 
@@ -881,9 +1045,9 @@ sudo journalctl \
   --since today
 ```
 
-## Post-Upgrade Validation
+## Post-Operation Validation
 
-After any upgrade or repair, validate the installation before returning it to routine use.
+After any upgrade, repair, or rollback, validate the installation before returning it to routine use.
 
 ### Service Health
 
@@ -960,28 +1124,43 @@ If an upgrade or repair fails:
 3. Confirm the current state of the installed services.
 4. Confirm whether the application files were partially replaced.
 5. Confirm the production environment file is still present.
-6. Confirm the most recent verified encrypted backup is available.
-7. Avoid repeated repair attempts until the failure is understood.
-8. Use the documented recovery workflow when database recovery is required.
+6. Confirm the verified pre-upgrade recovery backup and application archive are available when the failed operation was Upgrade.
+7. Preserve the failed-upgrade recovery record.
+8. Avoid repeated repair or upgrade attempts until the failure is understood.
+9. Use supported Rollback only when the recovery record and referenced recovery assets validate successfully.
+10. Use the documented backup-and-recovery workflow when rollback is unavailable or inappropriate.
+
+If Rollback itself fails:
+
+1. Preserve the recovery record and installer log.
+2. Preserve the pre-upgrade database backup and application archive.
+3. Preserve any failed-application archive created by the rollback workflow.
+4. Determine the last durable recovery state.
+5. Confirm whether database activation occurred.
+6. Confirm the current service state before starting or stopping anything manually.
+7. Do not rewrite the recovery status to force a later state.
+8. Do not delete staging or recovery material while the incident is under investigation.
 
 Do not edit encrypted database or backup files manually.
 
 ## Rollback
 
-CareQFlow currently provides an assisted rollback workflow for supported packaged Linux upgrades.
+CareQFlow provides assisted rollback workflows for supported packaged Windows and Linux upgrades.
 
-A Linux upgrade preserves recovery information before replacing the installed application. When version metadata is available, this includes:
+Rollback is designed specifically for a failed Upgrade that preserved the required pre-upgrade recovery assets. It is not a general downgrade mechanism.
 
-- A verified encrypted pre-upgrade database backup.
-- A preserved archive of the previous application.
-- A SHA256 checksum for the previous application archive.
-- Previous and incoming application versions.
-- Installer log location.
-- Upgrade recovery status.
+A supported Upgrade preserves recovery information before replacing the installed application. When version metadata is available, this includes:
 
-If the upgrade fails, the recovery record is marked as failed and can be used by the Linux rollback mode.
+- A verified encrypted pre-upgrade database backup
+- A preserved archive of the previous application
+- A SHA256 checksum for the previous application archive
+- Previous and incoming application versions
+- Installer log location
+- Upgrade recovery status
 
-During rollback, CareQFlow also preserves the failed incoming application before restoring the previous release. This allows the failed application state to remain available for troubleshooting after recovery.
+If the Upgrade fails after the recovery record exists, the recovery record is marked failed and may become eligible for rollback.
+
+During rollback, CareQFlow also preserves the failed incoming application before restoring the previous release. This keeps the failed state available for troubleshooting after recovery.
 
 The recovery lifecycle may include:
 
@@ -992,29 +1171,39 @@ rollback_activated
 rollback_completed
 ```
 
-If application replacement fails and the failed incoming application is restored successfully, the record may instead enter:
+Linux may additionally record:
 
 ```text
 rollback_application_restored
 ```
 
-In that state, CareQFlow services remain stopped pending administrator review.
+when application replacement fails but the failed incoming application is restored successfully.
 
-A rollback is marked complete only after:
+A rollback is marked complete only after the previous application and pre-upgrade database have been restored together and the platform-specific post-rollback validation succeeds.
 
-- The previous application has been restored and validated.
-- The pre-upgrade database has been activated successfully.
-- The previous installed version metadata has been restored.
-- The CareQFlow API service is active.
-- The CareQFlow HTTPS service is active.
-- The scheduled backup timer is active.
-- Application health and readiness checks pass.
+Windows completion includes:
+
+- Previous application activated
+- Pre-upgrade database activated
+- `CareQueueApi` running
+- `CareQueueCaddy` running
+- Post-rollback health validation passing
+- Previous installed-version metadata restored
+
+Linux completion includes:
+
+- Previous application activated
+- Previous systemd service definitions restored
+- Pre-upgrade database activated
+- `carequeue-api.service` active
+- `carequeue-caddy.service` active
+- `carequeue-backup.timer` active
+- Post-rollback health and readiness validation passing
+- Previous installed-version metadata restored
 
 Temporary rollback application staging is removed after successful completion. Durable recovery evidence is retained.
 
-The current assisted rollback workflow is Linux-specific. Windows packaged rollback behavior is documented separately when supported.
-
-Rollback should not be treated as a substitute for normal backup and recovery planning. Preserve encryption keys and recovery assets independently of the application installation.
+Rollback should not be treated as a substitute for independent backup and recovery planning. Preserve encryption keys, backups, release artifacts, and recovery documentation independently of the application installation.
 
 ## What the Installers Do Not Prove
 
@@ -1066,6 +1255,34 @@ Linux upgrade should be run against an existing packaged installation using a ne
 ### Install is rejected because CareQFlow already exists
 
 Use Upgrade or Repair rather than Install.
+
+### Rollback is unavailable
+
+Windows shows Rollback only when an eligible failed-upgrade recovery record exists.
+
+Linux rollback also requires an eligible failed-upgrade recovery record and valid referenced assets.
+
+Do not create, rename, or edit recovery records manually to make rollback available.
+
+If a supported Upgrade failed but no eligible recovery record exists, preserve the installation and use the backup-and-recovery documentation to determine the safest next action.
+
+### Rollback fails checksum or recovery-asset validation
+
+Do not bypass the validation.
+
+A missing, empty, or checksum-mismatched recovery asset means the preserved rollback state cannot be trusted as recorded.
+
+Preserve the recovery record and referenced files for investigation.
+
+### Rollback reaches `rollback_activated` but not `rollback_completed`
+
+Treat the installation as an incomplete recovery state.
+
+The pre-upgrade database may already be active even though final service or health validation did not complete.
+
+Review the installer log, service state, recovery record, and health-check output before taking another state-changing action.
+
+Do not manually mark the recovery record complete.
 
 ### Application does not start after upgrade
 
@@ -1147,12 +1364,12 @@ Source commit or tag
 Pre-upgrade health result
 Backup filename
 Backup verification result
-Upgrade or repair result
-Post-upgrade health result
+Upgrade, repair, or rollback result
+Post-operation health result
 Browser smoke-test result
 Governance status
 Unexpected findings
-Recovery or rollback actions, if any
+Recovery or rollback actions and final durable recovery state, if any
 ```
 
 Do not include passwords, MFA secrets, encryption keys, session tokens, PHI, or other sensitive values in the change record.

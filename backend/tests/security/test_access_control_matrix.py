@@ -9,9 +9,24 @@ from authstatus_api.security.users import create_user
 from authstatus_api.settings import get_settings
 
 EXPECTED_API_ENDPOINTS = {
+    ("GET", "/api/notes/registered-name-reviews"),
+    ("GET", "/api/notes/registered-name-reviews/status"),
+    ("DELETE", "/api/notes/registered-name-reviews/{review_id}"),
+    ("GET", "/api/notes/reminders"),
+    ("GET", "/api/notes/{note_id}"),
+    ("DELETE", "/api/notes/users/{user_id}/{note_id}"),
+    ("GET", "/api/notes"),
+    ("GET", "/api/notes/users/{user_id}"),
+    ("DELETE", "/api/notes/{note_id}"),
+    ("PATCH", "/api/notes/{note_id}"),
+    ("POST", "/api/notes"),
     ("DELETE", "/api/admin/system/backups/recovery"),
     ("DELETE", "/api/auths/{auth_id}"),
     ("DELETE", "/api/auths/{auth_id}/clinical-assessments/{assessment_id}"),
+    (
+        "DELETE",
+        "/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents/{document_id}",
+    ),
     ("DELETE", "/api/auths/{auth_id}/documents/{document_id}"),
     ("DELETE", "/api/auths/{auth_id}/events/{event_id}"),
     ("DELETE", "/api/auths/{auth_id}/loc-episodes/{episode_id}"),
@@ -25,6 +40,11 @@ EXPECTED_API_ENDPOINTS = {
     ("GET", "/api/auths"),
     ("GET", "/api/auths/{auth_id}"),
     ("GET", "/api/auths/{auth_id}/clinical-assessments"),
+    ("GET", "/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents"),
+    (
+        "GET",
+        "/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents/{document_id}/pdf",
+    ),
     ("GET", "/api/auths/{auth_id}/decision-snapshots"),
     ("GET", "/api/auths/{auth_id}/documents"),
     ("GET", "/api/auths/{auth_id}/documents/{document_id}/pdf"),
@@ -52,6 +72,7 @@ EXPECTED_API_ENDPOINTS = {
     ("POST", "/api/admin/system/backups/verify"),
     ("POST", "/api/auths"),
     ("POST", "/api/auths/{auth_id}/clinical-assessments"),
+    ("POST", "/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents"),
     ("POST", "/api/auths/{auth_id}/delete-challenge"),
     ("POST", "/api/auths/{auth_id}/decision-snapshots"),
     ("POST", "/api/auths/{auth_id}/documents"),
@@ -94,11 +115,22 @@ PUBLIC_ENDPOINTS = {
 }
 
 AUTHENTICATED_ENDPOINTS = {
+    ("GET", "/api/notes/reminders"),
+    ("GET", "/api/notes/{note_id}"),
+    ("DELETE", "/api/notes/{note_id}"),
+    ("PATCH", "/api/notes/{note_id}"),
+    ("POST", "/api/notes"),
+    ("GET", "/api/notes"),
     ("DELETE", "/api/security/mfa/trusted-devices"),
     ("GET", "/api/analytics/summary"),
     ("GET", "/api/auths"),
     ("GET", "/api/auths/{auth_id}"),
     ("GET", "/api/auths/{auth_id}/clinical-assessments"),
+    ("GET", "/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents"),
+    (
+        "GET",
+        "/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents/{document_id}/pdf",
+    ),
     ("GET", "/api/auths/{auth_id}/decision-snapshots"),
     ("GET", "/api/auths/{auth_id}/documents"),
     ("GET", "/api/auths/{auth_id}/documents/{document_id}/pdf"),
@@ -125,6 +157,10 @@ READ_ONLY_SAFE_GET_ENDPOINTS = {
 
 ADMIN_UR_ENDPOINTS = {
     ("DELETE", "/api/auths/{auth_id}/clinical-assessments/{assessment_id}"),
+    (
+        "DELETE",
+        "/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents/{document_id}",
+    ),
     ("DELETE", "/api/auths/{auth_id}/documents/{document_id}"),
     ("DELETE", "/api/auths/{auth_id}/events/{event_id}"),
     ("DELETE", "/api/auths/{auth_id}/loc-episodes/{episode_id}"),
@@ -134,6 +170,7 @@ ADMIN_UR_ENDPOINTS = {
     ("PATCH", "/api/auths/{auth_id}/loc-episodes/{episode_id}"),
     ("POST", "/api/auths"),
     ("POST", "/api/auths/{auth_id}/clinical-assessments"),
+    ("POST", "/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents"),
     ("POST", "/api/auths/{auth_id}/decision-snapshots"),
     ("POST", "/api/auths/{auth_id}/documents"),
     ("POST", "/api/auths/{auth_id}/events"),
@@ -144,6 +181,11 @@ ADMIN_UR_ENDPOINTS = {
 }
 
 ADMIN_ENDPOINTS = {
+    ("GET", "/api/notes/registered-name-reviews"),
+    ("GET", "/api/notes/registered-name-reviews/status"),
+    ("DELETE", "/api/notes/registered-name-reviews/{review_id}"),
+    ("DELETE", "/api/notes/users/{user_id}/{note_id}"),
+    ("GET", "/api/notes/users/{user_id}"),
     ("DELETE", "/api/admin/system/backups/recovery"),
     ("DELETE", "/api/auths/{auth_id}"),
     ("DELETE", "/api/registered-options/{option_id}"),
@@ -236,6 +278,8 @@ def concrete_path(path: str) -> str:
         episode_id=999,
         event_id=999,
         option_id=999,
+        note_id=999,
+        review_id=999,
         user_id=999,
     )
 
