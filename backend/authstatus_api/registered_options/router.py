@@ -65,10 +65,32 @@ def create_registered_option_record(
     request: Request,
     current_user: dict = AdminUser,
 ) -> RegisteredOptionResponse:
+    def audit_registration(conn: object, option_id: int, review_id: int | None) -> None:
+        if review_id is not None:
+            record_audit_event(
+                action="registered_name_review.resolve",
+                resource_type="registered_name_review",
+                resource_id=review_id,
+                user=current_user,
+                metadata={"category": payload.category, "registered_option_id": option_id},
+                request=request,
+                conn=conn,
+            )
+        record_audit_event(
+            action="registered_option.create",
+            resource_type="registered_option",
+            resource_id=option_id,
+            user=current_user,
+            metadata={"category": payload.category},
+            request=request,
+            conn=conn,
+        )
+
     try:
         option = create_registered_option(
             category=payload.category,
             name=payload.name,
+            before_commit=audit_registration,
         )
     except RegisteredOptionAlreadyExistsError as error:
         raise HTTPException(
@@ -80,17 +102,6 @@ def create_registered_option_record(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
         ) from error
-
-    record_audit_event(
-        action="registered_option.create",
-        resource_type="registered_option",
-        resource_id=option["id"],
-        user=current_user,
-        metadata={
-            "category": option["category"],
-        },
-        request=request,
-    )
 
     return _option_response(option)
 

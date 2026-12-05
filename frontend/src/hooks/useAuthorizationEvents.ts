@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   createAuthEvent,
@@ -33,7 +33,12 @@ function resetTimelineEventFormState(): TimelineEventFormState {
   return DEFAULT_TIMELINE_EVENT_FORM;
 }
 
+type TimelineAfterSave = (isCurrent: () => boolean) => Promise<void>;
+
 export function useAuthorizationEvents() {
+  const loadRequestId = useRef(0);
+  const activeAuthId = useRef<string | null>(null);
+  const mutationInFlight = useRef(false);
   const [authEvents, setAuthEvents] = useState<AuthEvent[]>([]);
   const [isLoadingAuthEvents, setIsLoadingAuthEvents] = useState(false);
   const [isSavingAuthEvent, setIsSavingAuthEvent] = useState(false);
@@ -55,6 +60,12 @@ export function useAuthorizationEvents() {
   };
 
   const clearAuthEvents = () => {
+    loadRequestId.current += 1;
+    activeAuthId.current = null;
+    mutationInFlight.current = false;
+    setIsSavingAuthEvent(false);
+    setTimelineProgrammingDays("7 days/week");
+    setIsLoadingAuthEvents(false);
     setAuthEvents([]);
     setAuthEventsError(null);
     setEditingAuthEventId(null);
@@ -63,27 +74,55 @@ export function useAuthorizationEvents() {
   };
 
   const loadAuthEvents = async (authId: string) => {
+    const requestId = ++loadRequestId.current;
+    activeAuthId.current = authId;
+    mutationInFlight.current = false;
+    setIsSavingAuthEvent(false);
+    resetTimelineEventForm();
+    setConfirmingDeleteAuthEventId(null);
+    setTimelineProgrammingDays("7 days/week");
+    setAuthEvents([]);
     setIsLoadingAuthEvents(true);
     setAuthEventsError(null);
 
     try {
       const events = await fetchAuthEvents(authId);
-      setAuthEvents(sortAuthEventsNewestFirst(events));
+      if (requestId === loadRequestId.current) {
+        if (events.some((event) => String(event.authId) !== authId)) {
+          throw new Error(
+            "Timeline response contains events from another authorization."
+          );
+        }
+        setAuthEvents(sortAuthEventsNewestFirst(events));
+      }
     } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Unable to load authorization events.";
-      setAuthEventsError(message);
+      if (requestId === loadRequestId.current) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Unable to load authorization events.";
+        setAuthEventsError(message);
+      }
     } finally {
-      setIsLoadingAuthEvents(false);
+      if (requestId === loadRequestId.current) {
+        setIsLoadingAuthEvents(false);
+      }
     }
   };
+
+  useEffect(() => {
+    return () => {
+      loadRequestId.current += 1;
+      activeAuthId.current = null;
+      mutationInFlight.current = false;
+    };
+  }, []);
 
   const handleTimelineEventFieldChange = (
     field: keyof TimelineEventFormState,
     value: string
   ) => {
+    if (mutationInFlight.current) return;
     setTimelineEventForm((currentForm) => {
       const nextForm = {
         ...currentForm,
@@ -175,41 +214,100 @@ export function useAuthorizationEvents() {
     timelineProgrammingDays,
   ]);
 
-  const handleAddTimelineEvent = async (authId: string) => {
+  const runTimelineMutation = async (
+    authId: string,
+    perform: (isCurrent: () => boolean) => Promise<void>,
+    fallbackError: string,
+    afterSave?: TimelineAfterSave
+  ) => {
+    if (
+      activeAuthId.current !== authId ||
+      mutationInFlight.current ||
+      isLoadingAuthEvents
+    )
+      return;
+
+    const requestId = loadRequestId.current;
+    const isCurrent = () =>
+      requestId === loadRequestId.current && activeAuthId.current === authId;
+
+    mutationInFlight.current = true;
     setIsSavingAuthEvent(true);
     setAuthEventsError(null);
 
     try {
-      const payload: CreateAuthEventPayload = {
-        event_date: timelineEventForm.eventDate,
-        event_time: timelineEventForm.eventTime,
-        event_type: timelineEventForm.eventType,
-        outcome: timelineEventForm.outcome,
-        notes: timelineEventForm.notes,
-        requested_days: Number(timelineEventForm.requestedDays) || 0,
-        approved_days: Number(timelineEventForm.approvedDays) || 0,
-        auth_start_date: timelineEventForm.authStartDate,
-        auth_end_date: timelineEventForm.authEndDate,
-        review_due_date: timelineEventForm.reviewDueDate,
-      };
-
-      const createdEvent = await createAuthEvent(authId, payload);
-      setAuthEvents((currentEvents) =>
-        sortAuthEventsNewestFirst([createdEvent, ...currentEvents])
-      );
-      resetTimelineEventForm();
+      await perform(isCurrent);
+      if (!isCurrent()) return;
+      try {
+        await afterSave?.(isCurrent);
+      } catch {
+        if (isCurrent()) {
+          setAuthEventsError(
+            "Timeline change saved, but authorization details could not be refreshed. Reopen the record to refresh its details."
+          );
+        }
+      }
     } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Unable to add timeline event.";
-      setAuthEventsError(message);
+      if (isCurrent()) {
+        setAuthEventsError(
+          error instanceof Error ? error.message : fallbackError
+        );
+      }
     } finally {
-      setIsSavingAuthEvent(false);
+      if (isCurrent()) {
+        mutationInFlight.current = false;
+        setIsSavingAuthEvent(false);
+      }
     }
   };
 
+  const handleAddTimelineEvent = async (
+    authId: string,
+    afterSave?: TimelineAfterSave
+  ) => {
+    await runTimelineMutation(
+      authId,
+      async (isCurrent) => {
+        const payload: CreateAuthEventPayload = {
+          event_date: timelineEventForm.eventDate,
+          event_time: timelineEventForm.eventTime,
+          event_type: timelineEventForm.eventType,
+          outcome: timelineEventForm.outcome,
+          notes: timelineEventForm.notes,
+          requested_days: Number(timelineEventForm.requestedDays) || 0,
+          approved_days: Number(timelineEventForm.approvedDays) || 0,
+          auth_start_date: timelineEventForm.authStartDate,
+          auth_end_date: timelineEventForm.authEndDate,
+          review_due_date: timelineEventForm.reviewDueDate,
+        };
+
+        const createdEvent = await createAuthEvent(authId, payload);
+        if (!isCurrent()) return;
+        if (String(createdEvent.authId) !== authId) {
+          throw new Error(
+            "Timeline response does not match the authorization. Reopen the record before retrying."
+          );
+        }
+        setAuthEvents((currentEvents) =>
+          sortAuthEventsNewestFirst([
+            createdEvent,
+            ...currentEvents.filter((event) => event.id !== createdEvent.id),
+          ])
+        );
+        resetTimelineEventForm();
+      },
+      "Unable to add timeline event.",
+      afterSave
+    );
+  };
+
   const handleStartEditTimelineEvent = (event: AuthEvent) => {
+    if (
+      mutationInFlight.current ||
+      String(event.authId) !== activeAuthId.current
+    )
+      return;
+    setConfirmingDeleteAuthEventId(null);
     setEditingAuthEventId(event.id);
     setTimelineEventForm({
       eventDate: event.eventDate,
@@ -226,70 +324,72 @@ export function useAuthorizationEvents() {
   };
 
   const handleCancelEditTimelineEvent = () => {
+    if (mutationInFlight.current) return;
     resetTimelineEventForm();
   };
 
   const handleUpdateTimelineEvent = async (
     authId: string,
     eventId: number,
-    payload: UpdateAuthEventPayload
+    payload: UpdateAuthEventPayload,
+    afterSave?: TimelineAfterSave
   ) => {
-    setIsSavingAuthEvent(true);
-    setAuthEventsError(null);
-
-    try {
-      const updatedEvent = await updateAuthEvent(authId, eventId, payload);
-
-      setAuthEvents((currentEvents) =>
-        sortAuthEventsNewestFirst(
-          currentEvents.map((event) =>
-            event.id === updatedEvent.id ? updatedEvent : event
+    await runTimelineMutation(
+      authId,
+      async (isCurrent) => {
+        const updatedEvent = await updateAuthEvent(authId, eventId, payload);
+        if (!isCurrent()) return;
+        if (
+          String(updatedEvent.authId) !== authId ||
+          updatedEvent.id !== eventId
+        ) {
+          throw new Error(
+            "Timeline response does not match the event. Reopen the record before retrying."
+          );
+        }
+        setAuthEvents((currentEvents) =>
+          sortAuthEventsNewestFirst(
+            currentEvents.map((event) =>
+              event.id === updatedEvent.id ? updatedEvent : event
+            )
           )
-        )
-      );
-
-      resetTimelineEventForm();
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Unable to update timeline event.";
-      setAuthEventsError(message);
-    } finally {
-      setIsSavingAuthEvent(false);
-    }
+        );
+        resetTimelineEventForm();
+      },
+      "Unable to update timeline event.",
+      afterSave
+    );
   };
 
   const handleStartDeleteTimelineEvent = (eventId: number) => {
+    if (mutationInFlight.current) return;
     setConfirmingDeleteAuthEventId(eventId);
   };
 
   const handleCancelDeleteTimelineEvent = () => {
+    if (mutationInFlight.current) return;
     setConfirmingDeleteAuthEventId(null);
   };
 
   const handleConfirmDeleteTimelineEvent = async (
     authId: string,
-    eventId: number
+    eventId: number,
+    afterSave?: TimelineAfterSave
   ) => {
-    setIsSavingAuthEvent(true);
-    setAuthEventsError(null);
-
-    try {
-      await deleteAuthEvent(authId, eventId);
-      setAuthEvents((currentEvents) =>
-        currentEvents.filter((event) => event.id !== eventId)
-      );
-      setConfirmingDeleteAuthEventId(null);
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Unable to delete timeline event.";
-      setAuthEventsError(message);
-    } finally {
-      setIsSavingAuthEvent(false);
-    }
+    await runTimelineMutation(
+      authId,
+      async (isCurrent) => {
+        await deleteAuthEvent(authId, eventId);
+        if (!isCurrent()) return;
+        setAuthEvents((currentEvents) =>
+          currentEvents.filter((event) => event.id !== eventId)
+        );
+        if (editingAuthEventId === eventId) resetTimelineEventForm();
+        setConfirmingDeleteAuthEventId(null);
+      },
+      "Unable to delete timeline event.",
+      afterSave
+    );
   };
   const handleStartContinuedStay = (params: {
     programmingDays: string;
@@ -297,6 +397,8 @@ export function useAuthorizationEvents() {
     requestedDays: string;
     approvedDays: string;
   }) => {
+    if (mutationInFlight.current) return;
+    setConfirmingDeleteAuthEventId(null);
     setEditingAuthEventId(null);
     setTimelineProgrammingDays(params.programmingDays || "7 days/week");
 

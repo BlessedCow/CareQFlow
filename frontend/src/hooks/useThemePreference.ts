@@ -24,6 +24,11 @@ export function useThemePreference() {
   const [darkMode, setDarkMode] = useState(loadDarkModePreference);
 
   useEffect(() => {
+    document.documentElement.setAttribute(
+      "data-cqf-theme",
+      darkMode ? "dark" : "light"
+    );
+
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, String(darkMode));
     } catch {

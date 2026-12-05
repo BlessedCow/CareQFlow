@@ -1,10 +1,11 @@
+import { useMemo, useState } from "react";
 import type { AuthRequest } from "../types/auth";
-import { cn } from "../utils/cn";
+import { Button } from "../components/ui/Button";
+import { Notice } from "../components/ui/Notice";
 import { FollowUpDashboard } from "./denialsPipeline/FollowUpDashboard";
 import { FollowUpFormSections } from "./denialsPipeline/FollowUpFormSections";
-import { SelectedAuthorizationBanner } from "./denialsPipeline/SelectedAuthorizationBanner";
-import { getFollowUpItems } from "./denialsPipeline/followUpModels";
-import { useFollowUpForms } from "./denialsPipeline/useFollowUpForms";
+import { getFollowUpItems, type FollowUpType } from "./denialsPipeline/followUpModels";
+import type { SaveFollowUp } from "./denialsPipeline/useFollowUpForms";
 
 interface DenialsPipelinePageProps {
   data: AuthRequest[];
@@ -13,109 +14,22 @@ interface DenialsPipelinePageProps {
   canManageAuthorizations: boolean;
   onSelectAuth: (auth: AuthRequest) => void;
   onClearSelectedAuth: () => void;
-  onAuthUpdated: (auth: AuthRequest) => void;
+  saveFollowUp: SaveFollowUp;
+  onDraftStateChange?: (dirty: boolean) => void;
 }
 
-export function DenialsPipelinePage({
-  data,
-  darkMode,
-  selectedAuthId,
-  canManageAuthorizations,
-  onSelectAuth,
-  onClearSelectedAuth,
-  onAuthUpdated,
-}: DenialsPipelinePageProps) {
-  const selectedAuth = selectedAuthId
-    ? data.find((auth) => auth.id === selectedAuthId) ?? null
-    : null;
-  const followUpItems = getFollowUpItems(data);
-
-  const {
-    denialForm,
-    denialError,
-    isSavingDenial,
-    p2pForm,
-    p2pError,
-    isSavingP2P,
-    appealForm,
-    appealError,
-    isSavingAppeal,
-    retroForm,
-    retroError,
-    isSavingRetro,
-    handleDenialFieldChange,
-    handleP2PFieldChange,
-    handleAppealFieldChange,
-    handleRetroFieldChange,
-    handleSaveDenial,
-    handleSaveP2P,
-    handleSaveAppeal,
-    handleSaveRetro,
-    handleClearDenial,
-    handleClearP2P,
-    handleClearAppeal,
-    handleClearRetro,
-  } = useFollowUpForms({ selectedAuth, onAuthUpdated });
+export function DenialsPipelinePage({ data, darkMode, selectedAuthId, canManageAuthorizations, onSelectAuth, onClearSelectedAuth, saveFollowUp, onDraftStateChange }: DenialsPipelinePageProps) {
+  const [selection, setSelection] = useState<{ id: string; type: FollowUpType } | null>(null);
+  const selectedAuth = data.find((auth) => auth.id === selectedAuthId && !auth.isVoided) ?? null;
+  const followUpItems = useMemo(() => getFollowUpItems(data), [data]);
+  const initialType = selectedAuth && selection?.id === selectedAuth.id ? selection.type : selectedAuth?.authType?.toLowerCase() === "retro" ? "Retro Auth" : followUpItems.find((item) => item.auth.id === selectedAuthId)?.type ?? "Denial";
+  const back = () => { setSelection(null); onClearSelectedAuth(); };
   return (
-    <div data-walkthrough="denials-workspace-header" className="mb-6">
-      <div className="mb-6">
-        <h2 className="text-2xl font-semibold">Denials / P2P / Retro</h2>
-        <p
-          className={cn(
-            "mt-1 text-sm",
-            darkMode ? "text-gray-400" : "text-gray-600"
-          )}
-        >
-          Focused workspace for denial follow-up, peer reviews, appeals, and
-          retro authorization work.
-        </p>
-      </div>
-
-      <FollowUpDashboard
-        data={data}
-        darkMode={darkMode}
-        selectedAuth={selectedAuth}
-        followUpItems={followUpItems}
-        onSelectAuth={onSelectAuth}
-      />
-
-      {selectedAuth && (
-        <SelectedAuthorizationBanner
-          selectedAuth={selectedAuth}
-          darkMode={darkMode}
-        />
-      )}
-
-      <FollowUpFormSections
-        selectedAuth={selectedAuth}
-        darkMode={darkMode}
-        canManageAuthorizations={canManageAuthorizations}
-        denialForm={denialForm}
-        denialError={denialError}
-        isSavingDenial={isSavingDenial}
-        p2pForm={p2pForm}
-        p2pError={p2pError}
-        isSavingP2P={isSavingP2P}
-        appealForm={appealForm}
-        appealError={appealError}
-        isSavingAppeal={isSavingAppeal}
-        retroForm={retroForm}
-        retroError={retroError}
-        isSavingRetro={isSavingRetro}
-        onClearSelectedAuth={onClearSelectedAuth}
-        onDenialFieldChange={handleDenialFieldChange}
-        onP2PFieldChange={handleP2PFieldChange}
-        onAppealFieldChange={handleAppealFieldChange}
-        onRetroFieldChange={handleRetroFieldChange}
-        onSaveDenial={handleSaveDenial}
-        onSaveP2P={handleSaveP2P}
-        onSaveAppeal={handleSaveAppeal}
-        onSaveRetro={handleSaveRetro}
-        onClearDenial={handleClearDenial}
-        onClearP2P={handleClearP2P}
-        onClearAppeal={handleClearAppeal}
-        onClearRetro={handleClearRetro}
-      />
+    <div className="space-y-3" data-walkthrough="denials-workspace-header">
+      <header><h2 className="text-xl font-semibold">Denials / P2P / Retro</h2><p className="mt-1 text-sm text-[color:var(--cqf-text-secondary)]">Review active follow-ups, prioritize deadlines, and open denial, peer review, appeal or retro authorization details. Recorded decision history remains separate.</p></header>
+      <FollowUpDashboard data={data} darkMode={darkMode} selectedAuth={selectedAuth} followUpItems={followUpItems} onSelectAuth={(auth, type) => { setSelection({ id: auth.id, type }); onSelectAuth(auth); }} />
+      {selectedAuthId && !selectedAuth && <div className="space-y-2"><Notice tone="warning">The selected authorization is no longer available.</Notice><Button onClick={back}>Clear selection</Button></div>}
+      {selectedAuth && <FollowUpFormSections key={selectedAuth.id} selectedAuth={selectedAuth} initialType={initialType} darkMode={darkMode} canManageAuthorizations={canManageAuthorizations} saveFollowUp={saveFollowUp} onClearSelectedAuth={back} onDraftStateChange={onDraftStateChange} />}
     </div>
   );
 }

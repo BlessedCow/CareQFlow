@@ -1,5 +1,50 @@
 # Health Checks
 
+<details>
+<summary>On this page</summary>
+
+- [Health Endpoints](#health-endpoints)
+- [Liveness](#liveness)
+- [Readiness](#readiness)
+- [General Health Endpoint](#general-health-endpoint)
+- [Authentication and Information Exposure](#authentication-and-information-exposure)
+- [Production Request Path](#production-request-path)
+- [Windows Service Checks](#windows-service-checks)
+- [Windows Direct API Liveness](#windows-direct-api-liveness)
+- [Windows Direct API Readiness](#windows-direct-api-readiness)
+- [Windows HTTPS Liveness](#windows-https-liveness)
+- [Windows HTTPS Readiness](#windows-https-readiness)
+- [Windows Frontend Check](#windows-frontend-check)
+- [Windows First-Time Admin Setup Check](#windows-first-time-admin-setup-check)
+- [Linux Service Checks](#linux-service-checks)
+- [Linux Direct API Liveness](#linux-direct-api-liveness)
+- [Linux Direct API Readiness](#linux-direct-api-readiness)
+- [Linux HTTPS Liveness](#linux-https-liveness)
+- [Linux HTTPS Readiness](#linux-https-readiness)
+- [Linux Frontend Check](#linux-frontend-check)
+- [Local Development](#local-development)
+- [Interpreting Results](#interpreting-results)
+- [Connection Refused on Windows](#connection-refused-on-windows)
+- [Connection Refused on Linux](#connection-refused-on-linux)
+- [Windows Certificate Error](#windows-certificate-error)
+- [Linux Certificate Error](#linux-certificate-error)
+- [Hostname Resolution](#hostname-resolution)
+- [Reverse Proxy Failure](#reverse-proxy-failure)
+- [Database Readiness Failure](#database-readiness-failure)
+- [Windows Logs](#windows-logs)
+- [Linux Logs](#linux-logs)
+- [Active Ports Summary](#active-ports-summary)
+- [Post-Installation Smoke Test](#post-installation-smoke-test)
+- [Post-Upgrade Smoke Test](#post-upgrade-smoke-test)
+- [Post-Repair Smoke Test](#post-repair-smoke-test)
+- [Post-Rollback Smoke Test](#post-rollback-smoke-test)
+- [Post-Reboot Smoke Test](#post-reboot-smoke-test)
+- [Security-Sensitive Functional Checks](#security-sensitive-functional-checks)
+- [What Health Checks Do Not Prove](#what-health-checks-do-not-prove)
+- [Suggested Monitoring Use](#suggested-monitoring-use)
+
+</details>
+
 CareQFlow exposes public health endpoints for operational validation.
 
 Use health checks to confirm that the API process is responding and that the configured database is reachable. Health checks are intentionally narrow. They do not replace login testing, browser testing, governance validation, MFA testing, backup verification, or representative workflow testing.

@@ -1,5 +1,5 @@
 import { Activity } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import type { AuthSession } from "../api/security";
 import {
   isMfaLoginChallenge,
@@ -24,7 +24,7 @@ export function LoginPage({ darkMode, onLogin }: LoginPageProps) {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setLoginError(null);
     setIsLoggingIn(true);

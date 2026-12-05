@@ -1,1 +1,10 @@
 @import "tailwindcss";
+@import "./styles/tokens.css";
+@import "./styles/legacy-controls.css";
+@import "./styles/semantic-controls.css";
+
+.cqf-app {
+  background-color: var(--cqf-workspace);
+  color: var(--cqf-text);
+  font-family: var(--cqf-font-family);
+}

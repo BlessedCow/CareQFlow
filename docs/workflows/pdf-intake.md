@@ -1,5 +1,39 @@
 # PDF Intake
 
+<details>
+<summary>On this page</summary>
+
+- [Scope](#scope)
+- [Access](#access)
+- [Request Format](#request-format)
+- [File Size Limit](#file-size-limit)
+- [Processing and Persistence](#processing-and-persistence)
+- [Validation](#validation)
+- [Extraction Sources](#extraction-sources)
+- [Usable Text](#usable-text)
+- [Scanned PDFs](#scanned-pdfs)
+- [Supported Template](#supported-template)
+- [Candidate Fields](#candidate-fields)
+- [Candidate Structure](#candidate-structure)
+- [Empty Values](#empty-values)
+- [Identifier Handling](#identifier-handling)
+- [Review Panel](#review-panel)
+- [Review-Required Confirmation](#review-required-confirmation)
+- [Date Handling](#date-handling)
+- [Registered Facility and Insurance Matching](#registered-facility-and-insurance-matching)
+- [Authorization Phone](#authorization-phone)
+- [Cancel and Clear](#cancel-and-clear)
+- [Applying Values](#applying-values)
+- [Audit Event](#audit-event)
+- [Local Inspection Tool](#local-inspection-tool)
+- [Adding a Template](#adding-a-template)
+- [Confidence Guidance](#confidence-guidance)
+- [Conflict Priority](#conflict-priority)
+- [Testing Expectations](#testing-expectations)
+- [Common Problems](#common-problems)
+
+</details>
+
 CareQFlow includes a local PDF-assisted intake workflow for supported verification-of-benefits documents.
 
 The workflow reduces repetitive entry, but it does not treat the PDF as authoritative. CareQFlow extracts candidate values, identifies the source of each candidate, assigns confidence, and requires user review before values are copied into the authorization form.
@@ -381,7 +415,7 @@ The user must confirm that this is the actual original admit date.
 
 CareQFlow attempts to match extracted facility and insurance values against registered options.
 
-When no match exists, the value is not added automatically. The user must select an existing value, correct the extracted value, or ask an Admin to add the approved option.
+When no match exists, review suggested names and confirm the intended value. Confirmed unregistered names can be saved through the authorization workflow and queued for Admin review. The preview does not automatically register options or save an authorization. See [notes and alerts](notes-and-alerts.md).
 
 See [Registered Options](../administration/registered-options.md).
 
@@ -617,23 +651,3 @@ The request was not sent as `application/pdf`.
 ### 422 encrypted PDF
 
 Use an approved unencrypted source only when policy permits.
-
-## Future OCR
-
-Local OCR may be considered for image-only documents.
-
-Before adding OCR, evaluate:
-
-- Telemetry
-- Network requests
-- Automatic model downloads
-- Temporary file handling
-- Logging
-- Crash-report content
-- Licensing
-- Platform support
-- Resource use
-- Accuracy
-- Review behavior
-
-OCR output must remain review-first and must not be treated as automatically correct.

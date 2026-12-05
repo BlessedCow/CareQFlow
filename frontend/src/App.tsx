@@ -1,9 +1,11 @@
 import {
+  lazy,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
-  type FormEvent,
+  type SubmitEvent,
 } from "react";
 
 // API
@@ -12,6 +14,8 @@ import {
   voidAuthRequest,
   restoreAuthRequest,
   requestAuthDeleteChallenge,
+  updateAuthRequest,
+  type UpdateAuthRequestPayload,
 } from "./api/authStatus";
 import {
   broadcastSessionLogout,
@@ -40,22 +44,22 @@ import { GovernanceAttestationPage } from "./components/GovernanceAttestationPag
 import { RequiredPasswordChangePage } from "./components/RequiredPasswordChangePage";
 import { SessionTimeoutManager } from "./components/SessionTimeoutManager";
 import { Walkthrough } from "./components/walkthrough/Walkthrough";
+import { useWalkthroughReplay } from "./components/walkthrough/useWalkthroughReplay";
 
 // Pages
-import { DashboardPage } from "./pages/DashboardPage";
-import { SettingsPage } from "./pages/SettingsPage";
+import type { WorkflowFocus } from "./components/upcomingWorkflow/workflowModels";
 import { AuthorizationsPage } from "./pages/AuthorizationsPage";
 import { VoidedAuthorizationsPage } from "./pages/VoidedAuthorizationsPage";
 import { CalendarRoutePage } from "./pages/CalendarRoutePage";
-import { AdminUsersPage } from "./pages/AdminUsersPage";
-import { AdminAuditPage } from "./pages/AdminAuditPage";
-import { AdminSystemPage } from "./pages/AdminSystemPage";
+import { NotesPage } from "./pages/NotesPage";
+import type { NoteDraftState } from "./pages/notes/MyNotes";
+import { Notice } from "./components/ui/Notice";
 import { DenialsPipelinePage } from "./pages/DenialsPipelinePage";
-import { DenialInsightsPage } from "./pages/DenialInsightsPage";
 
 // Hooks
 import { useDashboardCardSettings } from "./hooks/useDashboardCardSettings";
 import { useRegisteredOptions } from "./hooks/useRegisteredOptions";
+import { useSystemAlertStatus } from "./hooks/useSystemAlertStatus";
 import { useAuthorizationFilters } from "./hooks/useAuthorizationFilters";
 import { useAuthorizationEvents } from "./hooks/useAuthorizationEvents";
 import { useAuthorizationForm } from "./hooks/useAuthorizationForm";
@@ -68,19 +72,64 @@ import { useThemePreference } from "./hooks/useThemePreference";
 
 // AppShell
 import { AppShell } from "./components/layout/AppShell";
+import { WorkspaceLoadBoundary } from "./components/layout/WorkspaceLoadBoundary";
 
 // Types
 import type { AppPage } from "./types/navigation";
+import { useAuthorizationNavigation } from "./hooks/useAuthorizationNavigation";
 import { AuthRequest } from "./types/auth";
+
+const DashboardPage = lazy(() =>
+  import("./pages/DashboardPage").then((module) => ({ default: module.DashboardPage }))
+);
+
+const SettingsPage = lazy(() =>
+  import("./pages/SettingsPage").then((module) => ({ default: module.SettingsPage }))
+);
+
+const AlertsPage = lazy(() =>
+  import("./pages/AlertsPage").then((module) => ({ default: module.AlertsPage }))
+);
+
+const AdminUsersPage = lazy(() =>
+  import("./pages/AdminUsersPage").then((module) => ({ default: module.AdminUsersPage }))
+);
+
+const AdminAuditPage = lazy(() =>
+  import("./pages/AdminAuditPage").then((module) => ({ default: module.AdminAuditPage }))
+);
+
+const AdminSystemPage = lazy(() =>
+  import("./pages/AdminSystemPage").then((module) => ({ default: module.AdminSystemPage }))
+);
+
+const DenialInsightsPage = lazy(() =>
+  import("./pages/DenialInsightsPage").then((module) => ({ default: module.DenialInsightsPage }))
+);
 
 function App() {
   const { darkMode, setDarkMode } = useThemePreference();
-  const [activePage, setActivePage] = useState<AppPage>("dashboard");
-  const [detailsReturnPage, setDetailsReturnPage] =
-    useState<AppPage>("authorizations");
+  const {
+    activePage,
+    detailsReturnPage,
+    workspaceRef,
+    setActivePage,
+    openDetails,
+    returnFromDetails,
+    shouldMountWorkspace,
+  } = useAuthorizationNavigation();
   const [selectedDenialFollowUpAuthId, setSelectedDenialFollowUpAuthId] =
     useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
+  const sessionGeneration = useRef(0);
+  const followUpMutation = useRef<object | null>(null);
+  const followUpHasChanges = useRef(false);
+  const notesDraftState = useRef<NoteDraftState>({ dirty: false, busy: false });
+  const updateNotesDraftState = useCallback((state: NoteDraftState) => { notesDraftState.current = state; }, []);
+  const [initialNoteId, setInitialNoteId] = useState<number | null>(null);
+  const [notesClosing, setNotesClosing] = useState(false);
+  const generation = sessionGeneration.current;
+  const isCurrentSession = () => sessionGeneration.current === generation;
   const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
   const [sessionWarningVisible, setSessionWarningVisible] = useState(false);
   const [isCheckingSession, setIsCheckingSession] = useState(true);
@@ -109,6 +158,7 @@ function App() {
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const {
+    reloadRegisteredOptions,
     registeredFacilities,
     registeredInsurances,
     registeredWebPortals,
@@ -147,6 +197,16 @@ function App() {
     isCheckingSession,
   });
 
+  const systemAlertRefreshKey = useMemo(() => ({ activePage, authRequests }), [activePage, authRequests]);
+  const systemAlerts = useSystemAlertStatus(
+    governanceAccessState === "ready" && currentUser?.role === "Admin" && !sessionWarningVisible && !notesClosing,
+    `${generation}:${currentUser?.id ?? ""}`,
+    systemAlertRefreshKey
+  );
+
+  const { canReplay, isReplaying, startReplay, closeReplay } =
+    useWalkthroughReplay(currentUser, governanceAccessState === "ready");
+
   const { workflowViewMode, setWorkflowViewMode } = useWorkflowViewMode();
 
   const { showSessionTimer, setShowSessionTimer } = useSessionTimerPreference();
@@ -163,6 +223,7 @@ function App() {
     selectedWorkQueue,
     setSelectedWorkQueue,
     filteredData,
+    calendarData,
     comparisonFilteredData,
     comparisonPeriodLabel,
     handleClearFilters,
@@ -172,6 +233,10 @@ function App() {
     insuranceOptions,
   });
 
+  const [workflowFocus, setWorkflowFocus] = useState<WorkflowFocus | null>(
+    null
+  );
+
   const [isLoadingAuths, setIsLoadingAuths] = useState(true);
   const [authsError, setAuthsError] = useState<string | null>(null);
   const {
@@ -179,6 +244,7 @@ function App() {
     deletingAuthId,
     saveAuthorization,
     removeAuthorization,
+    resetAuthorizationMutations,
   } = useAuthorizationMutations();
 
   const {
@@ -206,21 +272,25 @@ function App() {
   useEffect(() => {
     let isMounted = true;
 
+    const restoreGeneration = sessionGeneration.current;
+    const canRestore = () =>
+      isMounted && sessionGeneration.current === restoreGeneration;
+
     async function restoreSession() {
       try {
         const authSession = await fetchCurrentUser();
 
-        if (isMounted) {
+        if (canRestore()) {
           setCurrentUser(authSession.user);
           setSessionExpiresAt(authSession.session.expires_at);
         }
       } catch {
-        if (isMounted) {
+        if (canRestore()) {
           setCurrentUser(null);
           setSessionExpiresAt(null);
         }
       } finally {
-        if (isMounted) {
+        if (canRestore()) {
           setIsCheckingSession(false);
         }
       }
@@ -251,11 +321,11 @@ function App() {
 
         const status = await fetchGovernanceStatus();
 
-        if (isMounted) {
+        if (isMounted && isCurrentSession()) {
           setGovernanceStatus(status);
         }
       } catch (error) {
-        if (isMounted) {
+        if (isMounted && isCurrentSession()) {
           setGovernanceStatus(null);
           setGovernanceError(
             error instanceof Error
@@ -277,7 +347,7 @@ function App() {
     return subscribeToSessionExpiration((expiresAt) => {
       setSessionExpiresAt((currentExpiration) => {
         if (!currentExpiration) {
-          return expiresAt;
+          return currentExpiration;
         }
 
         const currentTime = Date.parse(currentExpiration);
@@ -322,11 +392,11 @@ function App() {
 
         const records = await fetchAuthRequests();
 
-        if (isMounted) {
+        if (isMounted && isCurrentSession()) {
           setAuthRequests(records);
         }
       } catch (error) {
-        if (isMounted) {
+        if (isMounted && isCurrentSession()) {
           setAuthsError(
             error instanceof Error
               ? error.message
@@ -334,7 +404,7 @@ function App() {
           );
         }
       } finally {
-        if (isMounted) {
+        if (isMounted && isCurrentSession()) {
           setIsLoadingAuths(false);
         }
       }
@@ -369,8 +439,10 @@ function App() {
     loadAuthEvents,
   });
 
-  const refreshAuthRequests = async () => {
+  const refreshAuthRequests = async (isCurrent: () => boolean = () => true) => {
+    if (!isCurrentSession() || !isCurrent()) return;
     const records = await fetchAuthRequests();
+    if (!isCurrentSession() || !isCurrent()) return;
     setAuthRequests(records);
 
     if (editingAuthId) {
@@ -386,6 +458,7 @@ function App() {
     type: "void" | "delete",
     auth: AuthRequest
   ) => {
+    if (!isCurrentSession() || sessionWarningVisible) return;
     if (type === "delete" && currentUser?.role !== "Admin") return;
     if (
       type === "void" &&
@@ -399,10 +472,24 @@ function App() {
   };
 
   const handleAuthorizationAction = async (
-    event: FormEvent<HTMLFormElement>
+    event: SubmitEvent<HTMLFormElement>
   ) => {
     event.preventDefault();
-    if (!pendingAction || actionBusy) return;
+    if (
+      !isCurrentSession() ||
+      sessionWarningVisible ||
+      !pendingAction ||
+      actionBusy
+    )
+      return;
+    if (pendingAction.type === "delete" && currentUser?.role !== "Admin")
+      return;
+    if (
+      pendingAction.type === "void" &&
+      (pendingAction.auth.isVoided ||
+        !["Admin", "UR"].includes(currentUser?.role ?? ""))
+    )
+      return;
     const reason = actionReason.trim();
     if (reason.length < 3 || reason.length > 500) {
       setActionError("Reason must be 3 to 500 characters.");
@@ -421,33 +508,45 @@ function App() {
         const challenge = await requestAuthDeleteChallenge(
           pendingAction.auth.id
         );
+        if (!isCurrentSession()) return;
         await removeAuthorization(pendingAction.auth, {
           reason,
           code: actionMfaCode,
           challenge_token: challenge.challenge_token,
         });
+        if (!isCurrentSession()) return;
         handleAuthDeleted(pendingAction.auth.id, authEvents);
       }
+      if (!isCurrentSession()) return;
       await refreshAuthRequests();
+      if (!isCurrentSession()) return;
       setPendingAction(null);
       setActionMfaCode("");
       setActionReason("");
     } catch (error) {
+      if (!isCurrentSession()) return;
       setActionError(
         error instanceof Error ? error.message : "Authorization action failed."
       );
     } finally {
-      setActionBusy(false);
+      if (isCurrentSession()) setActionBusy(false);
     }
   };
 
   const handleRestoreAuth = async (auth: AuthRequest) => {
-    if (currentUser?.role !== "Admin") return;
+    if (
+      !isCurrentSession() ||
+      sessionWarningVisible ||
+      currentUser?.role !== "Admin"
+    )
+      return;
     setAuthsError(null);
     try {
       await restoreAuthRequest(auth.id);
+      if (!isCurrentSession()) return;
       await refreshAuthRequests();
     } catch (error) {
+      if (!isCurrentSession()) return;
       setAuthsError(
         error instanceof Error
           ? error.message
@@ -456,36 +555,65 @@ function App() {
     }
   };
 
-  useEffect(() => {
-    if (!registeredFacilities.includes(newAuthForm.facility)) {
-      handleNewAuthFieldChange("facility", registeredFacilities[0] ?? "");
-    }
-
-    if (!registeredInsurances.includes(newAuthForm.insurance)) {
-      handleNewAuthFieldChange("insurance", registeredInsurances[0] ?? "");
-    }
-
-    if (!registeredWebPortals.includes(newAuthForm.webPortal)) {
-      handleNewAuthFieldChange("webPortal", registeredWebPortals[0] ?? "");
-    }
-  }, [
-    registeredFacilities,
-    registeredInsurances,
-    registeredWebPortals,
-    newAuthForm.facility,
-    newAuthForm.insurance,
-    newAuthForm.webPortal,
-  ]);
-
   const handleOpenAuthDetails = async (auth: AuthRequest) => {
-    setDetailsReturnPage(activePage);
-    setActivePage("authorizations");
+    openDetails();
     await handleStartViewAuth(auth);
   };
 
   const handleBackFromAuthDetails = () => {
     handleCloseViewAuth();
-    setActivePage(detailsReturnPage);
+    returnFromDetails();
+  };
+
+  const handleOpenAuthorizationList = () => {
+    handleCloseViewAuth();
+    returnFromDetails("authorizations");
+  };
+
+  const handleWorkspaceNavigation = (page: AppPage) => {
+    if (page === "adminAlerts" && currentUser?.role !== "Admin") return;
+    if ((activePage === "notes" || activePage === "adminAlerts") && page !== activePage) {
+      if (notesDraftState.current.busy) return;
+      if (notesDraftState.current.dirty && !window.confirm("Discard unsaved note changes?")) return;
+    }
+    if (page === "notes" && activePage !== "notes") setInitialNoteId(null);
+    if (activePage === "denials-pipeline" && page !== activePage) {
+      if (followUpMutation.current) return;
+      if (followUpHasChanges.current && !window.confirm("Discard unsaved follow-up changes?")) return;
+    }
+    if (viewingAuth) {
+      handleCloseViewAuth();
+      if (page === detailsReturnPage || page === "authorizations") {
+        returnFromDetails(page);
+        return;
+      }
+    } else if (page === activePage) {
+      return;
+    }
+
+    setActivePage(page);
+  };
+
+  const handleWalkthroughPageChange = (page: AppPage) => {
+    if (page !== activePage) {
+      handleWorkspaceNavigation(page);
+    }
+  };
+
+  const handleOpenWorkflowFocus = (focus: WorkflowFocus) => {
+    if (showAddAuthForm) {
+      if (
+        !window.confirm(
+          "Close the open authorization form and discard unsaved changes?"
+        )
+      ) {
+        return;
+      }
+      handleCancelAuthForm();
+    }
+    handleCloseViewAuth();
+    setWorkflowFocus(focus);
+    setActivePage("authorizations");
   };
 
   const handleOpenDenialFollowUp = (auth: AuthRequest) => {
@@ -494,8 +622,40 @@ function App() {
     setActivePage("denials-pipeline");
   };
 
-  const handleCreateAuth = async (event: FormEvent<HTMLFormElement>) => {
+  const canWriteAuthorization = (authId?: string | null) =>
+    isCurrentSession() &&
+    !sessionWarningVisible &&
+    followUpMutation.current === null &&
+    ["Admin", "UR"].includes(currentUser?.role ?? "") &&
+    (authId == null || activeAuthRequests.some((auth) => auth.id === authId));
+
+  const saveFollowUp = async (id: string, payload: UpdateAuthRequestPayload): Promise<AuthRequest> => {
+    if (!canWriteAuthorization(id) || isCreatingAuth || isSavingAuthEvent || actionBusy) {
+      throw new Error("Follow-up updates are unavailable.");
+    }
+    const request = {};
+    followUpMutation.current = request;
+    try {
+      const updated = await updateAuthRequest(id, payload);
+      if (!isCurrentSession() || updated.id !== id || updated.isVoided) {
+        throw new Error("Unexpected authorization response.");
+      }
+      setAuthRequests((current) => current.map((auth) => auth.id === id && !auth.isVoided ? updated : auth));
+      return updated;
+    } finally {
+      if (followUpMutation.current === request) followUpMutation.current = null;
+    }
+  };
+
+  const handleCreateAuth = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (
+      !canWriteAuthorization(editingAuthId) ||
+      isSavingAuthEvent ||
+      isCreatingAuth ||
+      newAuthForm.payerReviewRequired
+    )
+      return;
     setAuthsError(null);
 
     try {
@@ -504,6 +664,7 @@ function App() {
         form: newAuthForm,
       });
 
+      if (!isCurrentSession()) return;
       setAuthRequests((currentAuths) => {
         if (editingAuthId) {
           return currentAuths.map((auth) =>
@@ -516,6 +677,7 @@ function App() {
 
       handleAuthSaved();
     } catch (error) {
+      if (!isCurrentSession()) return;
       const message =
         error instanceof Error
           ? error.message
@@ -525,7 +687,10 @@ function App() {
   };
 
   const handleLogin = (authSession: AuthSession) => {
+    sessionGeneration.current += 1;
     setCurrentUser(authSession.user);
+    setNotesClosing(false);
+    setInitialNoteId(null);
     setSessionExpiresAt(authSession.session.expires_at);
     setSessionWarningVisible(false);
     setGovernanceStatus(null);
@@ -534,16 +699,31 @@ function App() {
   };
 
   const clearAuthenticatedState = useCallback(() => {
+    sessionGeneration.current += 1;
+    followUpMutation.current = null;
+    followUpHasChanges.current = false;
+    notesDraftState.current = { dirty: false, busy: false };
+    setInitialNoteId(null);
+    setNotesClosing(false);
+    setIsCheckingSession(false);
+    setPendingAction(null);
+    setActionReason("");
+    setActionMfaCode("");
+    setActionBusy(false);
+    setActionError(null);
+    resetAuthorizationMutations();
+    setAuthsError(null);
     setCurrentUser(null);
     setSessionExpiresAt(null);
     setSessionWarningVisible(false);
     setGovernanceStatus(null);
     setGovernanceError(null);
     setAuthRequests([]);
+    setWorkflowFocus(null);
     setSelectedDenialFollowUpAuthId(null);
     clearAuthorizationSelection();
     setActivePage("dashboard");
-  }, [clearAuthorizationSelection]);
+  }, [clearAuthorizationSelection, resetAuthorizationMutations, setActivePage]);
 
   useEffect(() => {
     return subscribeToSessionLogout(() => {
@@ -555,23 +735,44 @@ function App() {
     try {
       await logoutUser();
     } finally {
-      broadcastSessionLogout();
-      clearAuthenticatedState();
+      if (isCurrentSession()) {
+        broadcastSessionLogout();
+        clearAuthenticatedState();
+      }
     }
   };
 
   const handleLogout = async () => {
+    setNotesClosing(true);
     try {
       await logoutUser();
     } finally {
-      broadcastSessionLogout();
-      clearAuthenticatedState();
+      if (isCurrentSession()) {
+        broadcastSessionLogout();
+        clearAuthenticatedState();
+      }
     }
   };
 
   const handleSessionExpired = useCallback(() => {
-    clearAuthenticatedState();
-  }, [clearAuthenticatedState]);
+    if (sessionGeneration.current === generation) clearAuthenticatedState();
+  }, [clearAuthenticatedState, generation]);
+
+  const handleSessionRenewed = useCallback(
+    (expiresAt: string) => {
+      if (sessionGeneration.current === generation)
+        setSessionExpiresAt(expiresAt);
+    },
+    [generation]
+  );
+
+  const handleSessionWarningChange = useCallback(
+    (visible: boolean) => {
+      if (sessionGeneration.current === generation)
+        setSessionWarningVisible(visible);
+    },
+    [generation]
+  );
 
   const handleMfaEnabledChange = useCallback((enabled: boolean) => {
     setCurrentUser((currentValue) =>
@@ -710,9 +911,9 @@ function App() {
             darkMode={darkMode}
             expiresAt={sessionExpiresAt}
             showTimer={showSessionTimer}
-            onSessionRenewed={setSessionExpiresAt}
+            onSessionRenewed={handleSessionRenewed}
             onSessionExpired={handleSessionExpired}
-            onWarningVisibilityChange={setSessionWarningVisible}
+            onWarningVisibilityChange={handleSessionWarningChange}
             onLogout={() => {
               void handleLogout();
             }}
@@ -726,8 +927,10 @@ function App() {
     try {
       await logoutUser();
     } finally {
-      broadcastSessionLogout();
-      clearAuthenticatedState();
+      if (isCurrentSession()) {
+        broadcastSessionLogout();
+        clearAuthenticatedState();
+      }
     }
   };
 
@@ -747,63 +950,91 @@ function App() {
         darkMode={darkMode}
         currentUser={currentUser}
         canManageUsers={canManageUsers}
-        onPageChange={setActivePage}
+        hasSystemAlerts={systemAlerts.pending}
+        onPageChange={handleWorkspaceNavigation}
+        workspaceRef={workspaceRef}
         onToggleDarkMode={() => setDarkMode((currentValue) => !currentValue)}
+        onReplayWalkthrough={
+          canReplay && !isReplaying ? startReplay : undefined
+        }
         onLogout={handleLogout}
+        sessionControl={
+          sessionExpiresAt ? (
+            <SessionTimeoutManager
+              darkMode={darkMode}
+              expiresAt={sessionExpiresAt}
+              showTimer={showSessionTimer}
+              placement="header"
+              onSessionRenewed={handleSessionRenewed}
+              onSessionExpired={handleSessionExpired}
+              onWarningVisibilityChange={handleSessionWarningChange}
+              onLogout={() => {
+                void handleLogout();
+              }}
+            />
+          ) : null
+        }
       >
-        {activePage === "dashboard" && (
-          <DashboardPage
-            darkMode={darkMode}
-            workflowViewMode={workflowViewMode}
-            isLoadingAuths={isLoadingAuths}
-            authsError={authsError}
-            dateRange={dateRange}
-            setDateRange={setDateRange}
-            selectedFacility={selectedFacility}
-            setSelectedFacility={setSelectedFacility}
-            facilities={facilityOptions}
-            selectedInsurance={selectedInsurance}
-            setSelectedInsurance={setSelectedInsurance}
-            insurances={insuranceOptions}
-            selectedLoc={selectedLoc}
-            setSelectedLoc={setSelectedLoc}
-            selectedWorkQueue={selectedWorkQueue}
-            setSelectedWorkQueue={setSelectedWorkQueue}
-            onClearFilters={handleClearFilters}
-            dashboardCardSettings={dashboardCardSettings}
-            filteredData={filteredData}
-            comparisonFilteredData={comparisonFilteredData}
-            comparisonPeriodLabel={comparisonPeriodLabel}
-            onViewAuth={handleOpenAuthDetails}
-          />
+        {shouldMountWorkspace("dashboard", viewingAuth !== null) && (
+          <div hidden={activePage !== "dashboard"} className="space-y-4">
+            <WorkspaceLoadBoundary>
+              <DashboardPage
+                darkMode={darkMode}
+                workflowViewMode={workflowViewMode}
+                isLoadingAuths={isLoadingAuths}
+                authsError={authsError}
+                dateRange={dateRange}
+                setDateRange={setDateRange}
+                selectedFacility={selectedFacility}
+                setSelectedFacility={setSelectedFacility}
+                facilities={facilityOptions}
+                selectedInsurance={selectedInsurance}
+                setSelectedInsurance={setSelectedInsurance}
+                insurances={insuranceOptions}
+                selectedLoc={selectedLoc}
+                setSelectedLoc={setSelectedLoc}
+                selectedWorkQueue={selectedWorkQueue}
+                setSelectedWorkQueue={setSelectedWorkQueue}
+                onClearFilters={handleClearFilters}
+                dashboardCardSettings={dashboardCardSettings}
+                filteredData={filteredData}
+                comparisonFilteredData={comparisonFilteredData}
+                comparisonPeriodLabel={comparisonPeriodLabel}
+                onViewAuth={handleOpenAuthDetails}
+                onOpenWorkflowFocus={handleOpenWorkflowFocus}
+              />
+            </WorkspaceLoadBoundary>
+          </div>
         )}
 
-        {activePage === "calendar" && (
-          <CalendarRoutePage
-            darkMode={darkMode}
-            isLoadingAuths={isLoadingAuths}
-            authsError={authsError}
-            dateRange={dateRange}
-            setDateRange={setDateRange}
-            selectedFacility={selectedFacility}
-            setSelectedFacility={setSelectedFacility}
-            facilities={facilityOptions}
-            selectedInsurance={selectedInsurance}
-            setSelectedInsurance={setSelectedInsurance}
-            insurances={insuranceOptions}
-            selectedLoc={selectedLoc}
-            setSelectedLoc={setSelectedLoc}
-            selectedWorkQueue={selectedWorkQueue}
-            setSelectedWorkQueue={setSelectedWorkQueue}
-            onClearFilters={handleClearFilters}
-            filteredData={filteredData}
-            onSelectAuth={handleOpenAuthDetails}
-          />
+        {shouldMountWorkspace("calendar", viewingAuth !== null) && (
+          <div hidden={activePage !== "calendar"} className="space-y-4">
+            <CalendarRoutePage
+              key={`${generation}:${currentUser.id}:${currentUser.role}`}
+              notesEnabled={activePage === "calendar" && !sessionWarningVisible && !notesClosing}
+              darkMode={darkMode}
+              isLoadingAuths={isLoadingAuths}
+              authsError={authsError}
+              selectedFacility={selectedFacility}
+              setSelectedFacility={setSelectedFacility}
+              facilities={facilityOptions}
+              selectedInsurance={selectedInsurance}
+              setSelectedInsurance={setSelectedInsurance}
+              insurances={insuranceOptions}
+              selectedLoc={selectedLoc}
+              setSelectedLoc={setSelectedLoc}
+              selectedWorkQueue={selectedWorkQueue}
+              setSelectedWorkQueue={setSelectedWorkQueue}
+              filteredData={calendarData}
+              onSelectAuth={handleOpenAuthDetails}
+            />
+          </div>
         )}
 
         {activePage === "authorizations" && (
           <AuthorizationsPage
             darkMode={darkMode}
+            pdfViewingAllowed={!sessionWarningVisible}
             isLoadingAuths={isLoadingAuths}
             authsError={authsError}
             dateRange={dateRange}
@@ -818,8 +1049,13 @@ function App() {
             setSelectedLoc={setSelectedLoc}
             selectedWorkQueue={selectedWorkQueue}
             setSelectedWorkQueue={setSelectedWorkQueue}
-            onClearFilters={handleClearFilters}
+            onClearFilters={() => {
+              handleClearFilters();
+              setWorkflowFocus(null);
+            }}
             filteredData={filteredData}
+            workflowFocus={workflowFocus}
+            onClearWorkflowFocus={() => setWorkflowFocus(null)}
             showAddAuthForm={showAddAuthForm}
             viewingAuth={viewingAuth}
             editingAuthId={editingAuthId}
@@ -838,67 +1074,89 @@ function App() {
             confirmingDeleteAuthEventId={confirmingDeleteAuthEventId}
             timelineEventForm={timelineEventForm}
             deletingAuthId={deletingAuthId}
-            onShowAddAuthForm={handleShowAddAuthForm}
+            onShowAddAuthForm={() => {
+              if (canWriteAuthorization()) handleShowAddAuthForm();
+            }}
             onCancelAuthForm={handleCancelAuthForm}
             onCloseViewAuth={handleBackFromAuthDetails}
-            onStartLocChangeAuthorization={handleStartLocChangeAuthorization}
+            detailsReturnPage={detailsReturnPage}
+            onOpenAuthorizationList={handleOpenAuthorizationList}
+            onStartLocChangeAuthorization={() => {
+              if (editingAuthId && canWriteAuthorization(editingAuthId)) {
+                handleStartLocChangeAuthorization();
+              }
+            }}
             onFieldChange={handleNewAuthFieldChange}
             onSubmitAuth={handleCreateAuth}
-            onViewAuth={(auth) => {
-              setDetailsReturnPage("authorizations");
-              void handleStartViewAuth(auth);
+            onViewAuth={handleOpenAuthDetails}
+            onEditAuth={(auth) => {
+              if (!auth.isVoided && canWriteAuthorization(auth.id)) {
+                void handleStartEditAuth(auth);
+              }
             }}
-            onEditAuth={handleStartEditAuth}
             onManageDenialFollowUp={handleOpenDenialFollowUp}
             onDeleteAuth={(auth) => openAuthorizationAction("delete", auth)}
             onVoidAuth={(auth) => openAuthorizationAction("void", auth)}
             canDeleteAuthorizations={canManageUsers}
             onTimelineEventFieldChange={handleTimelineEventFieldChange}
             onAddTimelineEvent={async () => {
-              if (!editingAuthId) {
+              if (!editingAuthId || !canWriteAuthorization(editingAuthId)) {
                 return;
               }
 
-              await handleAddTimelineEvent(editingAuthId);
-              await refreshAuthRequests();
+              await handleAddTimelineEvent(editingAuthId, refreshAuthRequests);
             }}
             onAddTimelineEventAndReturn={async () => {
-              if (!editingAuthId) {
+              if (!editingAuthId || !canWriteAuthorization(editingAuthId)) {
                 return;
               }
 
-              await handleAddTimelineEvent(editingAuthId);
-              await refreshAuthRequests();
-              handleCancelAuthForm();
+              await handleAddTimelineEvent(editingAuthId, async (isCurrent) => {
+                await refreshAuthRequests(isCurrent);
+                if (isCurrentSession() && isCurrent()) handleCancelAuthForm();
+              });
             }}
             onStartEditTimelineEvent={handleStartEditTimelineEvent}
             onCancelEditTimelineEvent={handleCancelEditTimelineEvent}
             onUpdateTimelineEvent={async (eventId, payload) => {
-              if (!editingAuthId) {
+              if (!editingAuthId || !canWriteAuthorization(editingAuthId)) {
                 return;
               }
 
-              await handleUpdateTimelineEvent(editingAuthId, eventId, payload);
-              await refreshAuthRequests();
+              await handleUpdateTimelineEvent(
+                editingAuthId,
+                eventId,
+                payload,
+                refreshAuthRequests
+              );
             }}
             onUpdateTimelineEventAndReturn={async (eventId, payload) => {
-              if (!editingAuthId) {
+              if (!editingAuthId || !canWriteAuthorization(editingAuthId)) {
                 return;
               }
 
-              await handleUpdateTimelineEvent(editingAuthId, eventId, payload);
-              await refreshAuthRequests();
-              handleCancelAuthForm();
+              await handleUpdateTimelineEvent(
+                editingAuthId,
+                eventId,
+                payload,
+                async (isCurrent) => {
+                  await refreshAuthRequests(isCurrent);
+                  if (isCurrentSession() && isCurrent()) handleCancelAuthForm();
+                }
+              );
             }}
             onStartDeleteTimelineEvent={handleStartDeleteTimelineEvent}
             onCancelDeleteTimelineEvent={handleCancelDeleteTimelineEvent}
             onConfirmDeleteTimelineEvent={async (eventId) => {
-              if (!editingAuthId) {
+              if (!editingAuthId || !canWriteAuthorization(editingAuthId)) {
                 return;
               }
 
-              await handleConfirmDeleteTimelineEvent(editingAuthId, eventId);
-              await refreshAuthRequests();
+              await handleConfirmDeleteTimelineEvent(
+                editingAuthId,
+                eventId,
+                refreshAuthRequests
+              );
             }}
             onStartContinuedStay={() =>
               handleStartContinuedStay({
@@ -916,34 +1174,54 @@ function App() {
             data={activeAuthRequests}
             darkMode={darkMode}
             selectedAuthId={selectedDenialFollowUpAuthId}
-            canManageAuthorizations={canManageAuthorizations}
+            canManageAuthorizations={canManageAuthorizations && !sessionWarningVisible}
             onSelectAuth={(auth) => {
               setSelectedDenialFollowUpAuthId(auth.id);
             }}
             onClearSelectedAuth={() => {
               setSelectedDenialFollowUpAuthId(null);
             }}
-            onAuthUpdated={(updatedAuth) => {
-              setAuthRequests((currentAuths) =>
-                currentAuths.map((auth) =>
-                  auth.id === updatedAuth.id ? updatedAuth : auth
-                )
-              );
-              setSelectedDenialFollowUpAuthId(null);
-            }}
+            saveFollowUp={saveFollowUp}
+            onDraftStateChange={(dirty) => { followUpHasChanges.current = dirty; }}
           />
+        )}
+
+        {activePage === "notes" && (
+          sessionWarningVisible || notesClosing
+            ? <Notice tone="warning">Notes are hidden while the session is closing or awaiting renewal. Unsaved drafts were cleared. A save already sent may have completed; reload to verify.</Notice>
+            : <NotesPage key={`${generation}:${currentUser.id}:${currentUser.role}`} user={currentUser}
+                initialNoteId={initialNoteId} onDraftStateChange={updateNotesDraftState} />
+        )}
+
+        {activePage === "adminAlerts" && canManageUsers && (
+          sessionWarningVisible || notesClosing
+            ? <Notice tone="warning">Alerts are hidden while the session is closing or awaiting renewal. Reload to verify any action already submitted.</Notice>
+            : <WorkspaceLoadBoundary>
+                <AlertsPage
+                  key={`${generation}:${currentUser.id}:${currentUser.role}`}
+                  user={currentUser}
+                  registeredInsurances={registeredInsurances}
+                  hasSystemAlerts={systemAlerts.pending}
+                  onDraftStateChange={updateNotesDraftState}
+                  onAlertsChanged={systemAlerts.refresh}
+                  onRegisteredOptionsChanged={reloadRegisteredOptions}
+                />
+              </WorkspaceLoadBoundary>
         )}
 
         {activePage === "denial-insights" && canManageAuthorizations && (
-          <DenialInsightsPage
-            darkMode={darkMode}
-            canShowEvidenceCalculation={currentUser.role === "Admin"}
-          />
+          <WorkspaceLoadBoundary>
+            <DenialInsightsPage
+              darkMode={darkMode}
+              canShowEvidenceCalculation={currentUser.role === "Admin"}
+            />
+          </WorkspaceLoadBoundary>
         )}
 
-        {(activePage === "voided-authorizations" ||
-          (activePage === "authorizations" &&
-            detailsReturnPage === "voided-authorizations")) && (
+        {shouldMountWorkspace(
+          "voided-authorizations",
+          viewingAuth !== null
+        ) && (
           <div hidden={activePage !== "voided-authorizations"}>
             <VoidedAuthorizationsPage
               records={authRequests}
@@ -958,52 +1236,60 @@ function App() {
           </div>
         )}
         {activePage === "settings" && (
-          <SettingsPage
-            darkMode={darkMode}
-            currentUser={currentUser}
-            onMfaEnabledChange={handleMfaEnabledChange}
-            showSessionTimer={showSessionTimer}
-            onShowSessionTimerChange={setShowSessionTimer}
-            newFacilityName={newFacilityName}
-            setNewFacilityName={setNewFacilityName}
-            registeredFacilities={registeredFacilities}
-            onAddFacility={handleAddFacility}
-            onRemoveFacility={handleRemoveFacility}
-            newInsuranceName={newInsuranceName}
-            setNewInsuranceName={setNewInsuranceName}
-            registeredInsurances={registeredInsurances}
-            onAddInsurance={handleAddInsurance}
-            onRemoveInsurance={handleRemoveInsurance}
-            newWebPortalName={newWebPortalName}
-            setNewWebPortalName={setNewWebPortalName}
-            registeredWebPortals={registeredWebPortals}
-            onAddWebPortal={handleAddWebPortal}
-            onRemoveWebPortal={handleRemoveWebPortal}
-            dashboardCardSettings={dashboardCardSettings}
-            onToggleDashboardCard={handleToggleDashboardCard}
-            onResetDashboardCards={handleResetDashboardCards}
-            workflowViewMode={workflowViewMode}
-            onWorkflowViewModeChange={setWorkflowViewMode}
-            onPasswordChanged={handlePasswordChanged}
-            isLoadingRegisteredOptions={isLoadingRegisteredOptions}
-            registeredOptionsError={registeredOptionsError}
-            savingCategory={savingCategory}
-            deletingOptionId={deletingOptionId}
-            isProtectedOption={isProtectedOption}
-            canManageRegisteredOptions={canManageUsers}
-          />
+          <WorkspaceLoadBoundary>
+            <SettingsPage
+              darkMode={darkMode}
+              currentUser={currentUser}
+              onMfaEnabledChange={handleMfaEnabledChange}
+              showSessionTimer={showSessionTimer}
+              onShowSessionTimerChange={setShowSessionTimer}
+              newFacilityName={newFacilityName}
+              setNewFacilityName={setNewFacilityName}
+              registeredFacilities={registeredFacilities}
+              onAddFacility={handleAddFacility}
+              onRemoveFacility={handleRemoveFacility}
+              newInsuranceName={newInsuranceName}
+              setNewInsuranceName={setNewInsuranceName}
+              registeredInsurances={registeredInsurances}
+              onAddInsurance={handleAddInsurance}
+              onRemoveInsurance={handleRemoveInsurance}
+              newWebPortalName={newWebPortalName}
+              setNewWebPortalName={setNewWebPortalName}
+              registeredWebPortals={registeredWebPortals}
+              onAddWebPortal={handleAddWebPortal}
+              onRemoveWebPortal={handleRemoveWebPortal}
+              dashboardCardSettings={dashboardCardSettings}
+              onToggleDashboardCard={handleToggleDashboardCard}
+              onResetDashboardCards={handleResetDashboardCards}
+              workflowViewMode={workflowViewMode}
+              onWorkflowViewModeChange={setWorkflowViewMode}
+              onPasswordChanged={handlePasswordChanged}
+              isLoadingRegisteredOptions={isLoadingRegisteredOptions}
+              registeredOptionsError={registeredOptionsError}
+              savingCategory={savingCategory}
+              deletingOptionId={deletingOptionId}
+              isProtectedOption={isProtectedOption}
+              canManageRegisteredOptions={canManageUsers}
+            />
+          </WorkspaceLoadBoundary>
         )}
 
         {activePage === "adminUsers" && canManageUsers && (
-          <AdminUsersPage darkMode={darkMode} currentUser={currentUser} />
+          <WorkspaceLoadBoundary>
+            <AdminUsersPage darkMode={darkMode} currentUser={currentUser} />
+          </WorkspaceLoadBoundary>
         )}
 
         {activePage === "adminAudit" && canManageUsers && (
-          <AdminAuditPage darkMode={darkMode} />
+          <WorkspaceLoadBoundary>
+            <AdminAuditPage darkMode={darkMode} />
+          </WorkspaceLoadBoundary>
         )}
 
         {activePage === "adminSystem" && canManageUsers && (
-          <AdminSystemPage darkMode={darkMode} />
+          <WorkspaceLoadBoundary>
+            <AdminSystemPage darkMode={darkMode} />
+          </WorkspaceLoadBoundary>
         )}
       </AppShell>
 
@@ -1046,6 +1332,7 @@ function App() {
                 minLength={3}
                 maxLength={500}
                 value={actionReason}
+                disabled={actionBusy}
                 onChange={(event) => setActionReason(event.target.value)}
                 className="w-full rounded border border-gray-400 bg-transparent p-2"
                 rows={3}
@@ -1061,6 +1348,7 @@ function App() {
                   pattern="[0-9]{6}"
                   maxLength={6}
                   value={actionMfaCode}
+                  disabled={actionBusy}
                   onChange={(event) => setActionMfaCode(event.target.value)}
                   className="w-full rounded border border-gray-400 bg-transparent p-2"
                 />
@@ -1076,7 +1364,12 @@ function App() {
                 type="button"
                 disabled={actionBusy}
                 className="rounded border px-4 py-2"
-                onClick={() => setPendingAction(null)}
+                onClick={() => {
+                  setPendingAction(null);
+                  setActionReason("");
+                  setActionMfaCode("");
+                  setActionError(null);
+                }}
               >
                 Cancel
               </button>
@@ -1102,24 +1395,22 @@ function App() {
           role={currentUser.role}
           activePage={activePage}
           initialStepId={currentUser.walkthrough_step}
-          onPageChange={setActivePage}
+          onPageChange={handleWalkthroughPageChange}
           onStepChange={handleWalkthroughStepChange}
           onComplete={handleWalkthroughComplete}
           onSkip={handleWalkthroughSkip}
         />
       )}
 
-      {sessionExpiresAt && (
-        <SessionTimeoutManager
+      {isReplaying && (
+        <Walkthrough
+          isReplay
           darkMode={darkMode}
-          expiresAt={sessionExpiresAt}
-          showTimer={showSessionTimer}
-          onSessionRenewed={setSessionExpiresAt}
-          onSessionExpired={handleSessionExpired}
-          onWarningVisibilityChange={setSessionWarningVisible}
-          onLogout={() => {
-            void handleLogout();
-          }}
+          role={currentUser.role}
+          activePage={activePage}
+          onPageChange={handleWalkthroughPageChange}
+          onComplete={closeReplay}
+          onSkip={closeReplay}
         />
       )}
     </>

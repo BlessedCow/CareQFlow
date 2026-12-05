@@ -1,5 +1,43 @@
 # Local Development
 
+<details>
+<summary>On this page</summary>
+
+- [Development Stack](#development-stack)
+- [Development Architecture](#development-architecture)
+- [Prerequisites](#prerequisites)
+- [Clone the Repository](#clone-the-repository)
+- [Repository Layout](#repository-layout)
+- [Backend Setup](#backend-setup)
+- [Install Backend Dependencies](#install-backend-dependencies)
+- [Development Environment File](#development-environment-file)
+- [Required Development Keys](#required-development-keys)
+- [Recommended Development Configuration](#recommended-development-configuration)
+- [Frontend Environment](#frontend-environment)
+- [Start the Backend](#start-the-backend)
+- [Start the Frontend](#start-the-frontend)
+- [Create the First Development User](#create-the-first-development-user)
+- [Development Database Initialization](#development-database-initialization)
+- [Seed Synthetic Data](#seed-synthetic-data)
+- [PDF Intake Development](#pdf-intake-development)
+- [Automated Validation](#automated-validation)
+- [Packaged Deployment Development Checks](#packaged-deployment-development-checks)
+- [Dependency and Build Hardening](#dependency-and-build-hardening)
+- [Optional Security Checks](#optional-security-checks)
+- [Release Version During Development](#release-version-during-development)
+- [API Documentation](#api-documentation)
+- [Development CORS](#development-cors)
+- [Development Cookies and Sessions](#development-cookies-and-sessions)
+- [Stop Development Servers](#stop-development-servers)
+- [Reset Local Development Data](#reset-local-development-data)
+- [Recreate the Backend Environment](#recreate-the-backend-environment)
+- [Recreate Frontend Dependencies](#recreate-frontend-dependencies)
+- [Common Problems](#common-problems)
+- [Files That Must Remain Local](#files-that-must-remain-local)
+- [Before Committing](#before-committing)
+
+</details>
+
 This guide covers setting up and running CareQFlow locally for development and testing.
 
 Development is separate from packaged Windows and Linux deployment. Use this guide when working on source code, running tests, or testing the application with the backend and frontend development servers.
@@ -350,21 +388,16 @@ Deleting or changing the local database may remove development accounts.
 
 ## Seed Synthetic Data
 
-CareQFlow includes:
-
-```text
-backend/scripts/seed_dev_auths.py
-```
-
-Run only against a confirmed development database:
+The Faker-based `backend/scripts/seed_dev_auths.py` utility creates synthetic authorization episodes, including review and follow-up scenarios. Install `backend/requirements-dev.txt`, initialize the development database, and confirm the configured database path before running from the repository root:
 
 ```powershell
-python backend\scripts\seed_dev_auths.py
+python backend/scripts/seed_dev_auths.py --count 100 --seed 42
 ```
 
-Review the script before running it.
+`--count` sets the maximum number of records; `--seed` controls the random generation. Repeated runs append records. The built-in sample date range is defined in the script and may be historical relative to the current dashboard date filters.
 
-Do not seed production.
+> [!WARNING]
+> Use a disposable development or demonstration database only. The `--installed` switch targets the Windows installed environment and must not be used on a live production instance.
 
 ## PDF Intake Development
 
@@ -393,91 +426,28 @@ Do not place real output in public issues, documentation, or screenshots.
 
 See [PDF Intake](../workflows/pdf-intake.md).
 
-## Backend Tests
+## Automated Validation
 
-From `backend`:
-
-```powershell
-pytest tests -n auto -q
-```
-
-## Ruff
-
-From `backend`:
+From the repository root, with the backend virtual environment active:
 
 ```powershell
-ruff check . --fix
+pytest backend/tests -n auto -q; if ($LASTEXITCODE -eq 0) { ruff check backend/authstatus_api backend/scripts backend/tests --fix } else { throw "Backend tests failed." }
 ```
 
-Ruff configuration is in:
-
-```text
-backend/pyproject.toml
-```
-
-## Targeted Backend Tests
-
-Run the smallest relevant suite while developing.
-
-Examples:
+Frontend (after installing locked dependencies):
 
 ```powershell
-pytest tests\security -q
-pytest tests\governance -q
-pytest tests\pdf_intake -q
-pytest tests\backups -q
-pytest tests\authorizations -q
+Push-Location frontend; try { & .\node_modules\.bin\tsc.cmd --noEmit; if ($LASTEXITCODE -ne 0) { throw "TypeScript validation failed." }; & .\node_modules\.bin\vitest.cmd run; if ($LASTEXITCODE -ne 0) { throw "Frontend tests failed." }; & .\node_modules\.bin\vite.cmd build; if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." } } finally { Pop-Location }
 ```
 
-After targeted checks pass, run the full backend suite.
+For Linux, use the equivalent commands from the repository root:
 
-## Frontend Tests
-
-From `frontend`:
-
-```powershell
-npm test
+```bash
+pytest backend/tests -n auto -q && ruff check backend/authstatus_api backend/scripts backend/tests --fix
+(cd frontend && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/vitest run && ./node_modules/.bin/vite build)
 ```
 
-Watch mode:
-
-```powershell
-npm run test:watch
-```
-
-## Frontend Build
-
-From `frontend`:
-
-```powershell
-npm run build
-```
-
-Build output:
-
-```text
-frontend/dist/
-```
-
-Do not commit generated output unless the release process explicitly requires it.
-
-## Full Development Check
-
-Backend:
-
-```powershell
-pytest tests -n auto -q
-ruff check . --fix
-```
-
-Frontend:
-
-```powershell
-npm test
-npm run build
-```
-
-Then manually test the workflow affected by the change.
+Run focused tests during development and full validation before release. Review the working tree after automated fixes.
 
 ## Packaged Deployment Development Checks
 
@@ -499,10 +469,10 @@ Compile the installer:
     ".\deployment\windows\installer\CareQueue.iss"
 ```
 
-For CareQFlow `0.7.1`, run:
+For CareQFlow `0.7.2`, run:
 
 ```powershell
-.\build\windows\installer\CareQFlow-Setup-0.7.1.exe
+.\build\windows\installer\CareQFlow-Setup-0.7.2.exe
 ```
 
 Validate the package:
@@ -535,13 +505,13 @@ npm --prefix frontend run build
 Build the Linux release archive:
 
 ```powershell
-.\deployment\linux\installer\build-payload.ps1 -Version 0.7.1
+.\deployment\linux\installer\build-payload.ps1 -Version 0.7.2
 ```
 
-For CareQFlow `0.7.1`, the resulting archive is:
+For CareQFlow `0.7.2`, the resulting archive is:
 
 ```text
-build\linux\installer\CareQFlow-Linux-Setup-0.7.1.tar.gz
+build\linux\installer\CareQFlow-Linux-Setup-0.7.2.tar.gz
 ```
 
 Local package creation is not sufficient release validation. Test the exact release artifact on clean supported virtual machines before publishing it.
@@ -559,47 +529,13 @@ When deployment changes affect Upgrade or Rollback behavior, release validation 
 
 Use synthetic data for failed-upgrade and rollback testing.
 
-## Version 0.7.1 Dependency and Build Hardening
+## Dependency and Build Hardening
 
-The 0.7.1 development cycle includes security and dependency maintenance across the backend, frontend, and Windows packaging toolchain.
+Use the pinned dependency declarations, frontend lockfile and release-build workflow as the authoritative source for current package and tool versions. The frontend separates lazy-loaded workspaces, React runtime and PDF worker assets. Validate the final build rather than relying on previous benchmark results.
 
-### Backend and Python
+For Windows packaging, preserve the verified vendor metadata and SHA-256 checks. Review the Go vulnerability scan for the exact Caddy executable included in the package. The release workflow currently allows `GO-2026-5932` (the unmaintained OpenPGP dependency); this exception is not evidence that the finding is resolved or unreachable. A successful build or configuration check does not prove that every dependency finding is resolved.
 
-- Windows embedded Python runtime: 3.14.10, 64-bit.
-- Production Python dependencies are packaged in a private runtime and offline wheelhouse.
-- Dependency maintenance includes updates to `dnspython`, `cryptography`, `pypdf`, and other packages resolved from `backend/requirements.txt`.
-- The assembled Windows payload removes Python `__pycache__` directories and `.pyc`/`.pyo` files before generating its SHA-256 manifest.
-- Verify backend dependency vulnerabilities with `pip-audit` and run the appropriate pytest and Ruff suites after changes.
-
-### Frontend and Node.js
-
-The validated Windows development environment used:
-
-- Node.js 26.13.0.
-- npm 12.0.1.
-- Vite 7.3.7.
-
-The production frontend build completed successfully, and the npm audit reported zero vulnerabilities at the time of validation. Nonfatal build warnings included deprecated transitive packages, a blocked optional `libxmljs2` installation script, and a large JavaScript chunk. These warnings should not be confused with confirmed runtime security findings.
-
-### Windows Caddy
-
-The security-updated Windows Caddy candidate uses:
-
-- Caddy 2.11.7.
-- Go 1.27.3.
-- xcaddy 0.4.7.
-- A `golang.org/x/net` replacement at version 0.62.0.
-- `golang.org/x/crypto` 0.58.0 as resolved by the Go build.
-
-The candidate was checked with `govulncheck`, which reported one remaining finding, `GO-2026-5932`, involving the unmaintained OpenPGP package. The finding remains unresolved; configuration validation alone does not establish that the affected code is unreachable.
-
-The Windows build workflow compiles Caddy, verifies that the patched dependency is present, scans the executable, and passes its calculated SHA-256 into payload assembly. CI execution must still be validated independently of local YAML parsing.
-
-The vendor metadata includes the Caddy source, SHA-256, and Go build information when a custom executable is supplied.
-
-### Release validation
-
-Successful local packaging does not establish production readiness. Validate the final installer on clean supported systems, confirm HTTPS and service startup, and test upgrade and rollback behavior using synthetic data. Repeat the security scans against the binaries and dependencies actually included in each release.
+See [command reference](command-reference.md) and [upgrade validation](../operations/upgrades.md#release-validation-before-deployment).
 
 ## Optional Security Checks
 
@@ -623,10 +559,10 @@ Review findings before changing dependencies.
 When preparing a new release, use the repository version helper:
 
 ```powershell
-.\deployment\bump-version.ps1 -Version 0.7.1
+.\deployment\bump-version.ps1 -Version 0.7.2
 ```
 
-Replace `0.7.1` with the intended application release version when preparing a later release.
+Replace `0.7.2` with the intended application release version when preparing a later release.
 
 The helper updates controlled backend and deployment version declarations without blindly replacing matching strings in tests, dependency versions, documentation examples, or historical governance fixtures.
 

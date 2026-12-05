@@ -39,10 +39,12 @@ interface AuthDecisionSnapshotListResponse {
 }
 
 export async function fetchAuthDecisionSnapshots(
-  authId: string
+  authId: string,
+  signal?: AbortSignal
 ): Promise<AuthDecisionSnapshot[]> {
   const response = await authenticatedFetch(
-    `${API_BASE_URL}/api/auths/${authId}/decision-snapshots`
+    `${API_BASE_URL}/api/auths/${encodeURIComponent(authId)}/decision-snapshots`,
+    { signal, cache: "no-store" }
   );
 
   if (!response.ok) {
@@ -53,7 +55,7 @@ export async function fetchAuthDecisionSnapshots(
         detail?: string;
       };
 
-      if (data.detail) {
+      if (typeof data?.detail === "string" && data.detail) {
         message = data.detail;
       }
     } catch {
@@ -65,5 +67,21 @@ export async function fetchAuthDecisionSnapshots(
 
   const data = (await response.json()) as AuthDecisionSnapshotListResponse;
 
+  const seenIds = new Set<number>();
+  if (!Array.isArray(data?.snapshots)) {
+    throw new Error("Invalid decision history response.");
+  }
+  for (const snapshot of data.snapshots) {
+    if (
+      !snapshot ||
+      String(snapshot.auth_id) !== authId ||
+      !Number.isSafeInteger(snapshot.id) ||
+      snapshot.id <= 0 ||
+      seenIds.has(snapshot.id)
+    ) {
+      throw new Error("Invalid decision history response.");
+    }
+    seenIds.add(snapshot.id);
+  }
   return data.snapshots;
 }

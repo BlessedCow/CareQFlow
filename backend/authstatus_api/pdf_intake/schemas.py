@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 PdfCandidateSource = Literal["form_field", "embedded_text"]
+MAX_CANDIDATE_CHARACTERS = 4096
 
 
 class PdfIntakeCandidate(BaseModel):
-    value: str
+    value: str = Field(min_length=1, max_length=MAX_CANDIDATE_CHARACTERS)
     source: PdfCandidateSource
     confidence: Literal["high", "medium", "low"]
     needs_review: bool

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type SubmitEvent } from "react";
 
 import {
   fetchAuditEvents,
@@ -80,7 +80,7 @@ export function AdminAuditPage({ darkMode }: AdminAuditPageProps) {
     void loadAuditEvents(1);
   }, [loadAuditEvents]);
 
-  const handleFilterSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleFilterSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setActionFilter(actionInput.trim());
     setUsernameFilter(usernameInput.trim());

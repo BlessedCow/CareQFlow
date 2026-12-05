@@ -1,7 +1,11 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import type { AuthRequest } from "../types/auth";
-import { calculateAuthEndDate } from "../utils/authSchedule";
+import { calculateAuthEndDate, parseDayCount } from "../utils/authSchedule";
+import {
+  parseCareManagerDetails,
+  parseInsurancePhone,
+} from "../utils/authorizationContacts";
 
 export interface NewAuthFormState {
   clientName: string;
@@ -25,14 +29,16 @@ export interface NewAuthFormState {
   phoneNumber: string;
   phoneExtension: string;
   faxNumber: string;
+  faxNumbers: string;
   webPortal: string;
-  webPortalUrl: string;
+  payerReviewRequired: boolean;
   hasCareManager: boolean;
   careManagerName: string;
   careManagerContactType: string;
   careManagerPhone: string;
   careManagerFax: string;
   careManagerNotes: string;
+  legacyCareManagerDetails: string | null;
   denialReasonCategory: string;
   denialReasonNotes: string;
   denialPreventionNotes: string;
@@ -79,14 +85,16 @@ export const DEFAULT_AUTH_FORM: NewAuthFormState = {
   phoneNumber: "",
   phoneExtension: "",
   faxNumber: "",
+  faxNumbers: "",
   webPortal: "",
-  webPortalUrl: "",
+  payerReviewRequired: false,
   hasCareManager: false,
   careManagerName: "",
   careManagerContactType: "",
   careManagerPhone: "",
   careManagerFax: "",
   careManagerNotes: "",
+  legacyCareManagerDetails: null,
   denialReasonCategory: "",
   denialReasonNotes: "",
   denialPreventionNotes: "",
@@ -155,17 +163,13 @@ export function getAuthFormFromAuth(auth: AuthRequest): NewAuthFormState {
     insurancePlan: auth.insurancePlan ?? "",
     authType: auth.authType ?? "Initial",
     submissionMethod: auth.submissionMethods ?? "",
-    phoneNumber: "",
-    phoneExtension: "",
-    faxNumber: "",
-    webPortal: "",
-    webPortalUrl: "",
-    hasCareManager: false,
-    careManagerName: "",
-    careManagerContactType: "",
-    careManagerPhone: "",
-    careManagerFax: "",
-    careManagerNotes: "",
+    ...parseInsurancePhone(auth.insurancePhone ?? ""),
+    faxNumber: auth.insuranceFax ?? "",
+    faxNumbers: auth.faxNumbers ?? "",
+    webPortal: auth.portalName ?? "",
+    payerReviewRequired: false,
+    hasCareManager: auth.careManagerEnabled ?? false,
+    ...parseCareManagerDetails(auth.careManagerDetails ?? ""),
     denialReasonCategory: auth.denialReasonCategory ?? "",
     denialReasonNotes: auth.denialReasonNotes ?? "",
     denialPreventionNotes: auth.denialPreventionNotes ?? "",
@@ -205,84 +209,75 @@ export function getLocChangeAuthFormFromCurrentForm(
   };
 }
 
-export function useAuthorizationForm() {
-  const [newAuthForm, setNewAuthForm] =
-    useState<NewAuthFormState>(DEFAULT_AUTH_FORM);
+interface AuthorizationDraft {
+  form: NewAuthFormState;
+  reviewDueDateWasEdited: boolean;
+  endDateCalculated: boolean;
+}
 
-  const resetNewAuthForm = () => {
-    setReviewDueDateWasEdited(false);
-    setNewAuthForm(DEFAULT_AUTH_FORM);
+function initialDraft(form: NewAuthFormState = DEFAULT_AUTH_FORM): AuthorizationDraft {
+  return {
+    form,
+    reviewDueDateWasEdited: form.reviewDueDate !== form.endDate,
+    endDateCalculated: false,
   };
+}
 
-  const [reviewDueDateWasEdited, setReviewDueDateWasEdited] = useState(false);
+export function useAuthorizationForm() {
+  const [draft, setDraft] = useState(() => initialDraft());
+
+  const resetNewAuthForm = () => setDraft(initialDraft());
 
   const handleNewAuthFieldChange = (
     field: keyof NewAuthFormState,
     value: string | boolean
   ) => {
-    if (field === "reviewDueDate") {
-      setReviewDueDateWasEdited(true);
-    }
+    setDraft((current) => {
+      if (current.form[field] === value) return current;
+      const form = { ...current.form, [field]: value };
 
-    setNewAuthForm((currentForm) => ({
-      ...currentForm,
-      [field]: value,
-    }));
-  };
-
-  useEffect(() => {
-    const approvedDays = Number(newAuthForm.approvedDays);
-
-    const coveredDays =
-      Number.isFinite(approvedDays) && approvedDays > 0
-        ? newAuthForm.approvedDays.trim()
-        : newAuthForm.requestedDays.trim();
-
-    const calculatedAuthEndDate = calculateAuthEndDate(
-      newAuthForm.startDate,
-      coveredDays,
-      newAuthForm.programmingDays || "7 days/week"
-    );
-    if (!calculatedAuthEndDate) {
-      return;
-    }
-
-    setNewAuthForm((currentForm) => {
-      if (currentForm.endDate === calculatedAuthEndDate) {
-        return currentForm;
+      if (field === "reviewDueDate") {
+        return { ...current, form, reviewDueDateWasEdited: true };
       }
 
-      return {
-        ...currentForm,
-        endDate: calculatedAuthEndDate,
-        reviewDueDate: reviewDueDateWasEdited
-          ? currentForm.reviewDueDate
-          : calculatedAuthEndDate,
-      };
+      if (field === "endDate") {
+        if (!current.reviewDueDateWasEdited) form.reviewDueDate = form.endDate;
+        return { ...current, form, endDateCalculated: false };
+      }
+
+      if (!["startDate", "requestedDays", "approvedDays", "programmingDays"].includes(field)) {
+        return { ...current, form };
+      }
+
+      const approved = parseDayCount(form.approvedDays);
+      const requested = parseDayCount(form.requestedDays);
+      const calculatedEnd = approved === null || requested === null
+        ? ""
+        : calculateAuthEndDate(
+            form.startDate,
+            approved > 0 ? form.approvedDays : form.requestedDays,
+            form.programmingDays || "7 days/week"
+          );
+
+      if (calculatedEnd || current.endDateCalculated) {
+        form.endDate = calculatedEnd;
+        if (!current.reviewDueDateWasEdited) form.reviewDueDate = calculatedEnd;
+      }
+
+      return { ...current, form, endDateCalculated: !!calculatedEnd };
     });
-  }, [
-    newAuthForm.startDate,
-    newAuthForm.requestedDays,
-    newAuthForm.approvedDays,
-    newAuthForm.programmingDays,
-    reviewDueDateWasEdited,
-  ]);
+  };
 
   const loadAuthIntoForm = (auth: AuthRequest) => {
-    setReviewDueDateWasEdited(false);
-    setNewAuthForm(getAuthFormFromAuth(auth));
+    setDraft(initialDraft(getAuthFormFromAuth(auth)));
   };
 
   const loadLocChangeAuthForm = () => {
-    setReviewDueDateWasEdited(false);
-    setNewAuthForm((currentForm) =>
-      getLocChangeAuthFormFromCurrentForm(currentForm)
-    );
+    setDraft((current) => initialDraft(getLocChangeAuthFormFromCurrentForm(current.form)));
   };
 
   return {
-    newAuthForm,
-    setNewAuthForm,
+    newAuthForm: draft.form,
     resetNewAuthForm,
     handleNewAuthFieldChange,
     loadAuthIntoForm,

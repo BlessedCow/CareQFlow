@@ -1,5 +1,21 @@
 # Database Migrations
 
+<details>
+<summary>On this page</summary>
+
+- [Migration Architecture](#migration-architecture)
+- [How Migrations Run](#how-migrations-run)
+- [Migration IDs](#migration-ids)
+- [Adding a Migration](#adding-a-migration)
+- [Migration Design Rules](#migration-design-rules)
+- [Idempotency](#idempotency)
+- [Testing Requirements](#testing-requirements)
+- [Example Workflow](#example-workflow)
+- [Reviewing Migration Changes](#reviewing-migration-changes)
+- [Validation Commands](#validation-commands)
+
+</details>
+
 This guide explains how CareQFlow database schema migrations are structured, registered, tested, and maintained.
 
 Use this guide when changing an existing database schema in a way that must be applied safely to installations created by an earlier CareQFlow release.
@@ -35,6 +51,18 @@ The current registered migration sequence is:
 0005_governance_append_only_history
 0006_audit_event_columns
 0007_governance_document_revision
+0008_authorization_analytics_columns
+0009_authorization_loc_episodes
+0010_clinical_assessments
+0011_authorization_decision_snapshots
+0012_security_mfa_challenge_failed_attempts
+0013_decision_provenance_foundation
+0014_retro_review_context
+0015_authorization_void_columns
+0016_assessment_document_link
+0017_personal_notes
+0018_registered_name_reviews
+0019_authorization_query_indexes
 ```
 
 Applied migrations are recorded in:

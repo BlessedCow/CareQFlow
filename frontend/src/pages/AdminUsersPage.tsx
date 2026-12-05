@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 import {
   createUser,
   fetchUsers,
@@ -71,7 +71,7 @@ export function AdminUsersPage({ darkMode, currentUser }: AdminUsersPageProps) {
     void loadUsers();
   }, []);
 
-  const handleCreateUser = async (event: FormEvent<HTMLFormElement>) => {
+  const handleCreateUser = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setIsSavingUser(true);
     setUsersError(null);

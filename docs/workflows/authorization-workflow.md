@@ -1,5 +1,34 @@
 # Authorization Workflow
 
+<details>
+<summary>On this page</summary>
+
+- [Roles](#roles)
+- [Governance Requirement](#governance-requirement)
+- [Authorization Record](#authorization-record)
+- [Create an Authorization](#create-an-authorization)
+- [Core Fields](#core-fields)
+- [Save the Record](#save-the-record)
+- [View and Edit](#view-and-edit)
+- [Editing Dates](#editing-dates)
+- [Editing Level of Care](#editing-level-of-care)
+- [Delete an Authorization](#delete-an-authorization)
+- [Duplicate Records](#duplicate-records)
+- [Authorization Queue](#authorization-queue)
+- [Filters](#filters)
+- [Dashboard Interaction](#dashboard-interaction)
+- [Calendar Interaction](#calendar-interaction)
+- [Follow-up Decisions and Clinical History](#follow-up-decisions-and-clinical-history)
+- [Timeline Events](#timeline-events)
+- [Current Record Versus Timeline](#current-record-versus-timeline)
+- [PDF-Assisted Intake](#pdf-assisted-intake)
+- [Session Behavior During Authorization Work](#session-behavior-during-authorization-work)
+- [Sensitive Fields](#sensitive-fields)
+- [Audit Events](#audit-events)
+- [Common Problems](#common-problems)
+
+</details>
+
 CareQFlow’s primary workflow is the creation, tracking, review, and completion of authorization records.
 
 This guide covers the authorization record itself, the queue, filters, dashboard and calendar behavior, editing, deletion, and the relationship between the current record and its timeline.
@@ -265,22 +294,12 @@ When correcting a legacy record:
 
 ## Delete an Authorization
 
-Delete a record only when:
+Prefer voiding an incorrectly entered record when history needs to be preserved. Admin and UR users can void an authorization with a reason; voided records leave the active workflow and appear in the voided workspace. Admins can restore a voided record.
 
-- It was created in error
-- It is a duplicate
-- Removal is approved
-- Retention requirements allow deletion
+Permanent deletion is Admin-only and requires MFA verification and a deletion reason. It is not routine workflow completion. The corresponding audit actions are `auth.void`, `auth.restore` and `auth.delete`.
 
-Deletion records:
-
-```text
-auth.delete
-```
-
-Authorization deletion is a protected, role-restricted, CSRF-protected operation.
-
-Do not delete a valid completed authorization merely because the workflow is finished.
+> [!CAUTION]
+> Permanent deletion is destructive. Follow retention requirements and verify the correct record before confirming.
 
 ## Duplicate Records
 
@@ -344,6 +363,8 @@ A filtered dashboard count is not the total database count.
 
 ## Calendar Interaction
 
+Calendar also displays personal note reminders. See [notes and alerts](notes-and-alerts.md).
+
 The calendar presents authorization workflow dates.
 
 Use it to review:
@@ -354,6 +375,10 @@ Use it to review:
 - Daily workload
 
 The calendar is a view of authorization data, not a separate master record.
+
+## Follow-up Decisions and Clinical History
+
+Use the Denials and follow-up workspace for denied authorizations, peer-to-peer reviews, appeals and retro authorization work. Decision history preserves the decision context and links follow-up snapshots to their originating decision. Review the captured context rather than treating the latest editable record as historical evidence. Clinical assessments and attached PDFs can be reviewed within the authorization detail workspace. Denial Insights summarizes decision outcomes and patterns; it is not a clinical recommendation engine.
 
 ## Timeline Events
 

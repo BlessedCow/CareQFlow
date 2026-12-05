@@ -1,5 +1,38 @@
 # Troubleshooting
 
+<details>
+<summary>On this page</summary>
+
+- [Start Here](#start-here)
+- [Windows Installer Does Not Show Upgrade, Repair, Rollback, or Uninstall](#windows-installer-does-not-show-upgrade-repair-rollback-or-uninstall)
+- [Windows Installer Fails During Install, Upgrade, Repair, Rollback, or Uninstall](#windows-installer-fails-during-install-upgrade-repair-rollback-or-uninstall)
+- [Linux Package or Installer Problems](#linux-package-or-installer-problems)
+- [First-Time Admin Setup Problems](#first-time-admin-setup-problems)
+- [Governance Attestation Problems](#governance-attestation-problems)
+- [Application Will Not Start](#application-will-not-start)
+- [HTTPS, Caddy, or Certificate Problems](#https-caddy-or-certificate-problems)
+- [Login or Password Problems](#login-or-password-problems)
+- [MFA Problems](#mfa-problems)
+- [Remembered Device Problems](#remembered-device-problems)
+- [Session Timeout, Renewal, or Cross-Tab Problems](#session-timeout-renewal-or-cross-tab-problems)
+- [Production Frontend Calls `localhost:8000`](#production-frontend-calls-localhost8000)
+- [Database Problems](#database-problems)
+- [Backup Problems](#backup-problems)
+- [Recovery Problems](#recovery-problems)
+- [Upgrade, Repair, Rollback, or Uninstall Problems](#upgrade-repair-rollback-or-uninstall-problems)
+- [Release Version or Artifact Problems](#release-version-or-artifact-problems)
+- [PDF Intake Problems](#pdf-intake-problems)
+- [Registered Option Problems](#registered-option-problems)
+- [Audit Log or Integrity Problems](#audit-log-or-integrity-problems)
+- [Local Development Problems](#local-development-problems)
+- [Authorization Workflow Problems](#authorization-workflow-problems)
+- [Where to Find Logs](#where-to-find-logs)
+- [Safe Troubleshooting Rules](#safe-troubleshooting-rules)
+- [What to Include in a Bug Report](#what-to-include-in-a-bug-report)
+- [Escalation Conditions](#escalation-conditions)
+
+</details>
+
 This page is a symptom-based index for common CareQFlow problems.
 
 Detailed procedures live in the documents that own each workflow. Use this page to identify the correct guide without duplicating complete recovery procedures in several places.
@@ -638,10 +671,10 @@ docs/operations/upgrades.md
 Use the controlled release-version helper:
 
 ```powershell
-.\deployment\bump-version.ps1 -Version 0.7.1
+.\deployment\bump-version.ps1 -Version 0.7.2
 ```
 
-Replace `0.7.1` with the intended version when preparing a later release.
+Replace `0.7.2` with the intended version when preparing a later release.
 
 Review the resulting changes:
 

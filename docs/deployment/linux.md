@@ -1,5 +1,49 @@
 # Linux Deployment
 
+<details>
+<summary>On this page</summary>
+
+- [Current Status](#current-status)
+- [Graphical installer for Ubuntu and Debian](#graphical-installer-for-ubuntu-and-debian)
+- [Architecture](#architecture)
+- [Default Filesystem Layout](#default-filesystem-layout)
+- [Service Account](#service-account)
+- [Build the Linux Release Archive](#build-the-linux-release-archive)
+- [Install the Release Package](#install-the-release-package)
+- [Supported Linux Distributions](#supported-linux-distributions)
+- [What the Installer Does](#what-the-installer-does)
+- [Network Access Modes and Application Origin](#network-access-modes-and-application-origin)
+- [Production Environment File](#production-environment-file)
+- [Environment File Permissions](#environment-file-permissions)
+- [Upgrade and Repair Configuration Preservation](#upgrade-and-repair-configuration-preservation)
+- [Database Encryption](#database-encryption)
+- [CareQFlow API Service](#careqflow-api-service)
+- [CareQFlow Caddy Service](#careqflow-caddy-service)
+- [Caddy Configuration](#caddy-configuration)
+- [Local Hostname](#local-hostname)
+- [Certificate Trust](#certificate-trust)
+- [Health Checks](#health-checks)
+- [First-Time Admin Setup](#first-time-admin-setup)
+- [Governance Attestation](#governance-attestation)
+- [Browser Smoke Test](#browser-smoke-test)
+- [Encrypted Backup Service](#encrypted-backup-service)
+- [Backup Timer](#backup-timer)
+- [Run a Manual Backup](#run-a-manual-backup)
+- [File Permissions](#file-permissions)
+- [Firewall and Network Exposure](#firewall-and-network-exposure)
+- [Logs](#logs)
+- [Upgrade](#upgrade)
+- [Repair](#repair)
+- [Uninstall](#uninstall)
+- [Rollback](#rollback)
+- [Troubleshooting](#troubleshooting)
+- [Security Checklist](#security-checklist)
+- [Remaining Linux Work](#remaining-linux-work)
+- [Screenshots](#screenshots)
+- [Graphical Debian Setup Package](#graphical-debian-setup-package)
+
+</details>
+
 CareQFlow includes a packaged Linux installation workflow for supported Debian-based systems.
 
 The Linux release is distributed as a versioned tar archive containing the production backend, prebuilt frontend, Linux installer scripts, Caddy configuration, and systemd service definitions.
@@ -57,11 +101,11 @@ Implemented Linux deployment capabilities include:
 - Automatic Caddy installation when it is not already available
 - Same-origin HTTPS through Caddy
 - Local `careqflow.local` hostname configuration
-- Local Only and Secure LAN network modes
+- Local Only, Secure LAN and Tailscale network modes
 - Secure LAN access through an administrator-selected RFC1918 private IPv4 address
 - Dual HTTPS access through `careqflow.local` and the selected private IPv4 address in Secure LAN mode
 - UFW and firewalld integration for subnet-scoped TCP 443 access
-- Preservation of the loopback-only FastAPI listener in both network modes
+- Preservation of the loopback-only FastAPI listener in all network modes
 - Caddy internal certificate-authority trust setup on the Linux host
 - Secure LAN client trust-package generation
 - SHA-256 certificate fingerprint verification during client onboarding
@@ -115,10 +159,10 @@ built and verified. `dpkg-deb` and system Python 3 are required for building:
 
 ```bash
 python3 deployment/linux/installer/gui/build-gui-deb.py \
-  build/linux/installer/CareQFlow-Linux-Setup-0.7.1.tar.gz \
+  build/linux/installer/CareQFlow-Linux-Setup-0.7.2.tar.gz \
   --output-dir build/linux/installer
 
-sudo apt install ./build/linux/installer/CareQFlow-Setup-GUI_0.7.1_all.deb
+sudo apt install ./build/linux/installer/CareQFlow-Setup-GUI_0.7.2_all.deb
 ```
 
 Launch **CareQFlow Setup** from the desktop application menu or run
@@ -260,7 +304,7 @@ Then build the Linux release archive:
 A specific version may also be supplied:
 
 ```powershell
-.\deployment\linux\installer\build-payload.ps1 -Version 0.7.1
+.\deployment\linux\installer\build-payload.ps1 -Version 0.7.2
 ```
 
 The package is written under:
@@ -269,10 +313,10 @@ The package is written under:
 build/linux/installer/
 ```
 
-For CareQFlow v0.7.1, the expected release filename is:
+For CareQFlow v0.7.2, the expected release filename is:
 
 ```text
-CareQFlow-Linux-Setup-0.7.1.tar.gz
+CareQFlow-Linux-Setup-0.7.2.tar.gz
 ```
 
 The build script validates required payload sources, requires an existing production frontend build, stages the production files, normalizes Linux deployment text files to LF line endings, and creates the compressed tar archive.
@@ -286,7 +330,7 @@ For example:
 ```bash
 mkdir carequeue-installer
 
-tar -xzf CareQFlow-Linux-Setup-0.7.1.tar.gz \
+tar -xzf CareQFlow-Linux-Setup-0.7.2.tar.gz \
   -C carequeue-installer
 
 cd carequeue-installer
@@ -358,11 +402,16 @@ If a required step fails, the installer stops with an error rather than continui
 
 ## Network Access Modes and Application Origin
 
-CareQFlow supports two Linux network modes:
+### Tailscale access
+
+The installer also supports Tailscale mode. Install and connect Tailscale on the host before choosing this mode. Use an HTTPS application origin containing the host's actual Tailscale IPv4 address; setup validates that the selected address belongs to the host. Configure tailnet access policy separately and establish trust in the CareQFlow HTTPS certificate on approved clients. CareQFlow does not administer the tailnet or grant access to arbitrary devices. Do not expose the loopback API or forward public internet ports.
+
+CareQFlow supports three Linux network modes:
 
 ```text
 LocalOnly
 SecureLan
+Tailscale
 ```
 
 ### Local Only
@@ -957,7 +1006,7 @@ The installer uses restrictive ownership and permissions for production configur
 
 ## Firewall and Network Exposure
 
-The FastAPI backend remains loopback-only in both network modes:
+The FastAPI backend remains loopback-only in all network modes:
 
 ```text
 127.0.0.1:8000

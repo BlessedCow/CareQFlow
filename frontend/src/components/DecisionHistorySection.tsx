@@ -4,370 +4,288 @@ import {
   fetchAuthDecisionSnapshots,
   type AuthDecisionSnapshot,
 } from "../api/authDecisionSnapshots";
-import { cn } from "../utils/cn";
+import { formatDateOnly, formatDateTime, formatValue } from "./authorizations/recordFormatting";
+import { Button } from "./ui/Button";
+import { Notice } from "./ui/Notice";
+import { StatusIndicator, type StatusTone } from "./ui/StatusIndicator";
 
 interface DecisionHistorySectionProps {
+  workflowViewMode?: "relaxed" | "detailed";
   authId: string;
   darkMode: boolean;
 }
 
-function formatDateTime(value: string | null) {
-  if (!value) {
-    return "Not recorded";
-  }
+const reviewLabels: Record<string, string> = {
+  initial: "Initial",
+  concurrent: "Concurrent",
+  loc_change: "LOC Change",
+  p2p: "Peer to Peer",
+  appeal: "Appeal",
+  retro: "Retro",
+  unknown: "Historical",
+};
 
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return date.toLocaleString();
-}
-
-function formatDateOnly(value: string | null) {
-  if (!value) {
-    return "Not recorded";
-  }
-
-  const date = new Date(`${value}T00:00:00`);
-
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return date.toLocaleDateString();
-}
-
-function reviewLabel(snapshot: AuthDecisionSnapshot) {
-  switch (snapshot.review_type) {
-    case "initial":
-      return "Initial";
-    case "concurrent":
-      return "Concurrent";
-    case "loc_change":
-      return "LOC Change";
-    case "p2p":
-      return "Peer to Peer";
-    case "appeal":
-      return "Appeal";
-    case "retro":
-      return "Retro";
-    default:
-      return snapshot.review_type === "unknown"
-        ? "Historical"
-        : snapshot.review_type;
-  }
-}
+const provenanceLabels: Record<string, string> = {
+  loc_episode: "Recorded LOC episode",
+  auth_loc_fallback: "Authorization LOC fallback",
+  retro_review_context: "Reviewed service context",
+  inherited_root: "Inherited from root decision",
+  legacy: "Historical context",
+};
 
 function effectiveDecisionDate(snapshot: AuthDecisionSnapshot) {
-  return snapshot.follow_up_decision_at ?? snapshot.decision_at;
+  return snapshot.snapshot_role === "follow_up"
+    ? snapshot.follow_up_decision_at
+    : snapshot.decision_at;
 }
 
-function buildDecisionChains(
-  snapshots: AuthDecisionSnapshot[]
-): AuthDecisionSnapshot[][] {
-  const roots = snapshots.filter(
-    (snapshot) =>
-      snapshot.snapshot_role === "root" || snapshot.snapshot_role === "legacy"
-  );
+function compareDecisions(left: AuthDecisionSnapshot, right: AuthDecisionSnapshot, newestFirst = false) {
+  const time = (snapshot: AuthDecisionSnapshot) => {
+    const date = effectiveDecisionDate(snapshot);
+    return date ? Date.parse(date) : NaN;
+  };
+  const a = time(left);
+  const b = time(right);
+  if (!Number.isFinite(a)) return Number.isFinite(b) ? 1 : left.id - right.id;
+  if (!Number.isFinite(b)) return -1;
+  return (newestFirst ? b - a : a - b) || left.id - right.id;
+}
 
-  const assignedIds = new Set<number>();
-  const chains = roots.map((root) => {
-    assignedIds.add(root.id);
+function outcomeTone(outcome: string): StatusTone {
+  switch (outcome) {
+    case "Approved":
+    case "P2P Approved":
+    case "P2P Overturned":
+    case "Appeal Approved":
+    case "Appeal Overturned":
+    case "Retro Approved":
+      return "success";
+    case "Denied":
+    case "P2P Denied":
+    case "P2P Upheld":
+    case "Appeal Denied":
+    case "Appeal Upheld":
+    case "Retro Denied":
+      return "danger";
+    case "Partial":
+    case "Retro Partially Approved":
+      return "warning";
+    default:
+      return "neutral";
+  }
+}
 
-    const children = snapshots.filter((snapshot) => {
-      if (snapshot.snapshot_role !== "follow_up") {
-        return false;
-      }
+interface DecisionGroup {
+  anchor: AuthDecisionSnapshot;
+  members: AuthDecisionSnapshot[];
+  unlinked: boolean;
+}
 
-      if (snapshot.root_snapshot_id !== root.id) {
-        return false;
-      }
-
-      assignedIds.add(snapshot.id);
-      return true;
-    });
-
-    return [root, ...children].sort((left, right) => {
-      return (
-        new Date(effectiveDecisionDate(left)).getTime() -
-        new Date(effectiveDecisionDate(right)).getTime()
-      );
-    });
-  });
-
+function buildDecisionGroups(snapshots: AuthDecisionSnapshot[]): DecisionGroup[] {
+  const roots = new Map<number, DecisionGroup>();
+  const groups: DecisionGroup[] = [];
   for (const snapshot of snapshots) {
-    if (!assignedIds.has(snapshot.id)) {
-      chains.push([snapshot]);
+    if (snapshot.snapshot_role === "root" || snapshot.snapshot_role === "legacy") {
+      const group = { anchor: snapshot, members: [], unlinked: false };
+      roots.set(snapshot.id, group);
+      groups.push(group);
     }
   }
-
-  return chains;
+  for (const snapshot of snapshots) {
+    if (roots.has(snapshot.id)) continue;
+    const group = snapshot.snapshot_role === "follow_up" && snapshot.root_snapshot_id !== null
+      ? roots.get(snapshot.root_snapshot_id)
+      : undefined;
+    if (group) {
+      group.members.push(snapshot);
+    } else {
+      groups.push({ anchor: snapshot, members: [], unlinked: true });
+    }
+  }
+  groups.sort((a, b) => compareDecisions(a.anchor, b.anchor, true));
+  for (const group of groups) group.members.sort(compareDecisions);
+  return groups;
 }
 
-function DecisionCard({
-  snapshot,
-  darkMode,
-}: {
-  snapshot: AuthDecisionSnapshot;
-  darkMode: boolean;
-}) {
-  const isFollowUp = snapshot.snapshot_role === "follow_up";
-
+function FieldList({ fields }: { fields: Array<[string, string | number]> }) {
   return (
-    <article
-      className={cn(
-        "rounded-xl border p-4",
-        isFollowUp && "ml-4 border-l-4 sm:ml-8",
-        darkMode ? "border-gray-700 bg-gray-950" : "border-gray-200 bg-gray-50"
-      )}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold">{reviewLabel(snapshot)}</span>
-
-            <span
-              className={cn(
-                "rounded-full px-2 py-0.5 text-xs font-medium",
-                isFollowUp
-                  ? darkMode
-                    ? "bg-blue-950 text-blue-200"
-                    : "bg-blue-100 text-blue-700"
-                  : darkMode
-                  ? "bg-gray-800 text-gray-200"
-                  : "bg-gray-200 text-gray-700"
-              )}
-            >
-              {isFollowUp ? "Follow-up" : "Root"}
-            </span>
-          </div>
-
-          <div className="mt-1 text-sm font-medium">{snapshot.outcome}</div>
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3 xl:grid-cols-4">
+      {fields.map(([label, value]) => (
+        <div key={label} className="min-w-0">
+          <dt className="text-xs text-[color:var(--cqf-text-secondary)]">{label}</dt>
+          <dd className="mt-0.5 whitespace-pre-wrap break-words text-[13px] font-medium tabular-nums">{value}</dd>
         </div>
-
-        <div
-          className={cn(
-            "text-right text-xs",
-            darkMode ? "text-gray-400" : "text-gray-500"
-          )}
-        >
-          {formatDateTime(effectiveDecisionDate(snapshot))}
-        </div>
-      </div>
-
-      <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-        <div>
-          <div
-            className={cn(
-              "text-xs uppercase tracking-wide",
-              darkMode ? "text-gray-500" : "text-gray-500"
-            )}
-          >
-            Level of Care
-          </div>
-          <div className="mt-1 font-medium">{snapshot.loc}</div>
-        </div>
-
-        <div>
-          <div
-            className={cn(
-              "text-xs uppercase tracking-wide",
-              darkMode ? "text-gray-500" : "text-gray-500"
-            )}
-          >
-            Requested
-          </div>
-          <div className="mt-1 font-medium">{snapshot.requested_days}</div>
-        </div>
-
-        <div>
-          <div
-            className={cn(
-              "text-xs uppercase tracking-wide",
-              darkMode ? "text-gray-500" : "text-gray-500"
-            )}
-          >
-            Approved
-          </div>
-          <div className="mt-1 font-medium">{snapshot.approved_days}</div>
-        </div>
-
-        <div>
-          <div
-            className={cn(
-              "text-xs uppercase tracking-wide",
-              darkMode ? "text-gray-500" : "text-gray-500"
-            )}
-          >
-            Denied
-          </div>
-          <div className="mt-1 font-medium">{snapshot.denied_days}</div>
-        </div>
-      </div>
-
-      {(snapshot.reviewed_from ||
-        snapshot.reviewed_to ||
-        snapshot.reviewed_loc ||
-        snapshot.retro_reason) && (
-        <div
-          className={cn(
-            "mt-4 rounded-lg border p-3 text-sm",
-            darkMode
-              ? "border-gray-800 bg-gray-900"
-              : "border-gray-200 bg-white"
-          )}
-        >
-          <div className="font-medium">Reviewed service context</div>
-
-          <div
-            className={cn(
-              "mt-2 text-xs",
-              darkMode ? "text-gray-400" : "text-gray-600"
-            )}
-          >
-            {formatDateOnly(snapshot.reviewed_from)}
-            {" to "}
-            {formatDateOnly(snapshot.reviewed_to)}
-            {snapshot.reviewed_loc ? ` · ${snapshot.reviewed_loc}` : ""}
-          </div>
-
-          {snapshot.retro_reason && (
-            <p className="mt-2 whitespace-pre-wrap">{snapshot.retro_reason}</p>
-          )}
-        </div>
-      )}
-
-      <div
-        className={cn(
-          "mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs",
-          darkMode ? "text-gray-500" : "text-gray-500"
-        )}
-      >
-        {snapshot.parent_snapshot_id !== null && (
-          <span>Parent decision #{snapshot.parent_snapshot_id}</span>
-        )}
-
-        {snapshot.root_snapshot_id !== null && (
-          <span>Root decision #{snapshot.root_snapshot_id}</span>
-        )}
-
-        <span>Context: {snapshot.context_provenance}</span>
-      </div>
-    </article>
+      ))}
+    </dl>
   );
 }
 
-export function DecisionHistorySection({
-  authId,
-  darkMode,
-}: DecisionHistorySectionProps) {
+function DecisionDetails({ snapshot }: { snapshot: AuthDecisionSnapshot }) {
+  const inherited = snapshot.snapshot_role === "follow_up";
+  const reviewed = snapshot.reviewed_from || snapshot.reviewed_to || snapshot.reviewed_loc || snapshot.retro_reason;
+  return (
+    <details className="mt-2 border-t border-[var(--cqf-border)] pt-2">
+      <summary className="w-fit cursor-pointer text-xs font-medium text-[color:var(--cqf-accent)] focus-visible:outline-2 focus-visible:outline-[color:var(--cqf-focus)]">
+        Recorded context for decision #{snapshot.id}
+      </summary>
+      <div className="mt-3 space-y-3">
+        {inherited && (
+          <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+            Day counts, coverage and treatment context are inherited from the original decision, not newly determined by this follow-up outcome.
+          </p>
+        )}
+        <FieldList fields={[
+          ["Facility", formatValue(snapshot.facility)],
+          ["Payer", formatValue(snapshot.insurance)],
+          ["Insurance plan", formatValue(snapshot.insurance_plan)],
+          ["Authorization type", formatValue(snapshot.auth_type)],
+          [inherited ? "Original decision date" : "Decision date", formatDateTime(snapshot.decision_at)],
+          ["Level of care", formatValue(snapshot.loc)],
+          ["Days at LOC", formatValue(snapshot.days_at_current_loc)],
+          ["Total treatment days", formatValue(snapshot.total_treatment_days)],
+          [inherited ? "Original requested days" : "Requested days", snapshot.requested_days],
+          [inherited ? "Original approved days" : "Approved days", snapshot.approved_days],
+          [inherited ? "Original denied days" : "Denied days", snapshot.denied_days],
+          ["Denial category", formatValue(snapshot.denial_reason_category)],
+          ["Denial source", formatValue(snapshot.denial_source)],
+          ["Timeline event", snapshot.auth_event_id === null ? "Not linked" : `#${snapshot.auth_event_id}`],
+          ["Context provenance", Object.prototype.hasOwnProperty.call(provenanceLabels, snapshot.context_provenance) ? provenanceLabels[snapshot.context_provenance] : formatValue(snapshot.context_provenance)],
+          ["Context version", snapshot.context_derivation_version],
+          ["Snapshot source", formatValue(snapshot.source)],
+          ["Recorded at", formatDateTime(snapshot.created_at)],
+        ]} />
+        {reviewed && (
+          <div className="border-t border-[var(--cqf-border)] pt-2">
+            <h5 className="mb-2 text-xs font-semibold">Reviewed service context</h5>
+            <FieldList fields={[
+              ["Reviewed from", formatDateOnly(snapshot.reviewed_from)],
+              ["Reviewed to", formatDateOnly(snapshot.reviewed_to)],
+              ["Reviewed LOC", formatValue(snapshot.reviewed_loc)],
+              ["Retro reason", formatValue(snapshot.retro_reason)],
+            ]} />
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function DecisionRow({ snapshot, group, detailed }: { snapshot: AuthDecisionSnapshot; group: DecisionGroup; detailed: boolean }) {
+  const followUp = snapshot.snapshot_role === "follow_up";
+  const parentId = snapshot.parent_snapshot_id;
+  const parent = parentId === null ? undefined : [group.anchor, ...group.members].find(
+    (candidate) => candidate.id === parentId && candidate.id !== snapshot.id
+  );
+  const missingParent = followUp && (!parent || group.unlinked);
+  return (
+    <li className="min-w-0 px-3 py-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h5 className="break-words text-sm font-semibold">
+              {Object.prototype.hasOwnProperty.call(reviewLabels, snapshot.review_type) ? reviewLabels[snapshot.review_type] : formatValue(snapshot.review_type)}
+            </h5>
+            <StatusIndicator label={snapshot.outcome} tone={outcomeTone(snapshot.outcome)} />
+          </div>
+          <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+            Decision #{snapshot.id} · {followUp ? "Follow-up" : snapshot.snapshot_role === "root" ? "Root" : snapshot.snapshot_role === "legacy" ? "Historical" : "Unclassified"}
+          </p>
+        </div>
+        <p className="text-xs text-[color:var(--cqf-text-secondary)]">{formatDateTime(effectiveDecisionDate(snapshot))}</p>
+      </div>
+      {followUp ? (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+          <span>{parentId === null ? "Parent decision not recorded" : `Parent decision #${parentId}`}</span>
+          <span>{snapshot.root_snapshot_id === null ? "Root decision not recorded" : `Root decision #${snapshot.root_snapshot_id}`}</span>
+          {missingParent && <span className="text-[color:var(--cqf-warning)]">Recorded lineage is incomplete</span>}
+          <span className="text-[color:var(--cqf-text-secondary)]">Inherited root context</span>
+        </div>
+      ) : (
+        <div className="mt-2 rounded-[var(--cqf-radius-sm)] bg-[var(--cqf-surface-subtle)] p-2">
+          <FieldList fields={[
+            ["Level of care", formatValue(snapshot.loc)],
+            ["Requested days", snapshot.requested_days],
+            ["Approved days", snapshot.approved_days],
+            ["Denied days", snapshot.denied_days],
+          ]} />
+        </div>
+      )}
+      {!followUp && (snapshot.reviewed_from || snapshot.reviewed_to || snapshot.reviewed_loc) && (
+        <p className="mt-2 break-words text-xs text-[color:var(--cqf-text-secondary)]">
+          Reviewed services: {formatDateOnly(snapshot.reviewed_from)} to {formatDateOnly(snapshot.reviewed_to)} · {formatValue(snapshot.reviewed_loc)}
+        </p>
+      )}
+      {detailed && <DecisionDetails snapshot={snapshot} />}
+    </li>
+  );
+}
+
+function DecisionHistoryRecord({ authId, detailed }: { authId: string; detailed: boolean }) {
   const [snapshots, setSnapshots] = useState<AuthDecisionSnapshot[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
-
+    const controller = new AbortController();
     setIsLoading(true);
     setError(null);
-
-    void fetchAuthDecisionSnapshots(authId)
+    setSnapshots([]);
+    void fetchAuthDecisionSnapshots(authId, controller.signal)
       .then((records) => {
-        if (!cancelled) {
-          setSnapshots(records);
-        }
+        if (!controller.signal.aborted) setSnapshots(records);
       })
-      .catch((loadError: unknown) => {
-        if (!cancelled) {
-          setSnapshots([]);
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : "Unable to load decision history."
-          );
-        }
+      .catch(() => {
+        if (!controller.signal.aborted) setError("Unable to load decision history. Refresh to retry.");
       })
       .finally(() => {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
+        if (!controller.signal.aborted) setIsLoading(false);
       });
+    return () => controller.abort();
+  }, [authId, revision]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [authId]);
-
-  const chains = useMemo(() => buildDecisionChains(snapshots), [snapshots]);
+  const groups = useMemo(() => buildDecisionGroups(snapshots), [snapshots]);
 
   return (
-    <div
-      className={cn(
-        "mt-5 rounded-xl border p-4",
-        darkMode ? "border-gray-700 bg-gray-900" : "border-gray-200 bg-white"
-      )}
-    >
-      <div>
-        <h3 className="text-sm font-semibold">Decision History</h3>
-        <p
-          className={cn(
-            "mt-1 text-xs",
-            darkMode ? "text-gray-400" : "text-gray-500"
-          )}
-        >
-          Immutable authorization decisions and their P2P, appeal, and Retro
-          lineage. This is separate from the operational timeline below.
-        </p>
+    <section aria-label="Decision history" className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold">Decision History</h3>
+          <p className="mt-1 text-xs text-[color:var(--cqf-text-secondary)]">
+            Immutable recorded decisions, separate from operational timeline events. Newest root decisions first; follow-ups in recorded decision order.
+          </p>
+        </div>
+        <Button disabled={isLoading} onClick={() => setRevision((value) => value + 1)}>
+          Refresh decisions
+        </Button>
       </div>
-
-      {error && (
-        <div
-          className={cn(
-            "mt-4 rounded-lg border px-4 py-3 text-sm",
-            darkMode
-              ? "border-red-900/60 bg-red-950/40 text-red-200"
-              : "border-red-200 bg-red-50 text-red-700"
-          )}
-        >
-          {error}
-        </div>
-      )}
-
       {isLoading ? (
-        <p
-          className={cn(
-            "mt-4 text-sm",
-            darkMode ? "text-gray-400" : "text-gray-500"
-          )}
-        >
-          Loading decision history...
-        </p>
+        <Notice>Loading decision history...</Notice>
+      ) : error ? (
+        <Notice tone="danger">{error}</Notice>
       ) : snapshots.length === 0 ? (
-        <p
-          className={cn(
-            "mt-4 text-sm",
-            darkMode ? "text-gray-400" : "text-gray-500"
-          )}
-        >
-          No immutable decision snapshots recorded yet.
-        </p>
+        <p className="text-sm text-[color:var(--cqf-text-secondary)]">No immutable decision snapshots recorded yet.</p>
       ) : (
-        <div className="mt-4 space-y-5">
-          {chains.map((chain) => (
-            <div key={chain[0].id} className="space-y-3">
-              {chain.map((snapshot) => (
-                <DecisionCard
-                  key={snapshot.id}
-                  snapshot={snapshot}
-                  darkMode={darkMode}
-                />
-              ))}
-            </div>
+        <>
+          <p className="text-xs text-[color:var(--cqf-text-secondary)]">{snapshots.length} recorded {snapshots.length === 1 ? "decision" : "decisions"}</p>
+          {groups.map((group) => (
+            <section key={group.anchor.id} aria-label={`Decision group #${group.anchor.id}`} className="min-w-0 rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border)]">
+              <h4 className="border-b border-[var(--cqf-border)] bg-[var(--cqf-surface-subtle)] px-3 py-2 text-[13px] font-semibold">
+                {group.unlinked ? `Unlinked decision #${group.anchor.id}` : group.anchor.snapshot_role === "legacy" ? `Historical decision #${group.anchor.id}` : `Decision chain #${group.anchor.id}`}
+              </h4>
+              <ol className="divide-y divide-[var(--cqf-border)]">
+                {[group.anchor, ...group.members].map((snapshot) => (
+                  <DecisionRow key={snapshot.id} snapshot={snapshot} group={group} detailed={detailed} />
+                ))}
+              </ol>
+            </section>
           ))}
-        </div>
+        </>
       )}
-    </div>
+    </section>
   );
+}
+
+export function DecisionHistorySection({ authId, workflowViewMode = "detailed" }: DecisionHistorySectionProps) {
+  return <DecisionHistoryRecord key={authId} authId={authId} detailed={workflowViewMode === "detailed"} />;
 }

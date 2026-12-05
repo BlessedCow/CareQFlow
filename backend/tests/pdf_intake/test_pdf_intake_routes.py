@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
@@ -21,6 +22,7 @@ from authstatus_api.pdf_intake.templates.models import (
 )
 from authstatus_api.pdf_intake.worker import PdfExtractionTimeoutError
 from authstatus_api.persistence.connections import get_conn
+from authstatus_api.security.sessions import revoke_session
 from authstatus_api.security.users import create_user
 from authstatus_api.settings import get_settings
 
@@ -287,6 +289,7 @@ def test_pdf_preview_requires_authentication(client):
     )
 
     assert response.status_code == 401
+    assert response.headers["cache-control"] == "no-store, private"
 
 
 def test_read_only_user_cannot_preview_pdf(client):
@@ -307,6 +310,7 @@ def test_read_only_user_cannot_preview_pdf(client):
     )
 
     assert response.status_code == 403
+    assert response.headers["cache-control"] == "no-store, private"
 
 
 def test_pdf_preview_requires_pdf_content_type(client):
@@ -487,3 +491,92 @@ def test_pdf_preview_audit_metadata_contains_no_phi(client):
         "sensitive full PDF text",
     ):
         assert sensitive_value not in serialized_metadata
+
+
+
+def test_pdf_preview_rejects_missing_csrf_before_reading_upload(client):
+    create_user("user@example.com", "password value", role="UR")
+    headers = auth_headers_for(client, "user@example.com", "password value")
+    del headers["X-CSRF-Token"]
+    with patch("authstatus_api.pdf_intake.router.read_pdf_request_body") as read_mock:
+        response = client.post("/api/pdf-intake/preview", content=b"%PDF-1.7", headers=headers)
+    assert response.status_code == 403
+    assert response.headers["cache-control"] == "no-store, private"
+    read_mock.assert_not_called()
+
+
+def test_pdf_preview_releases_capacity_after_upload_timeout(client):
+    create_user("user@example.com", "password value", role="UR")
+    headers = auth_headers_for(client, "user@example.com", "password value")
+    with (
+        patch("authstatus_api.pdf_intake.router.read_pdf_request_body", side_effect=TimeoutError),
+        patch("authstatus_api.pdf_intake.router.extract_pdf_text_isolated") as extract_mock,
+    ):
+        response = client.post("/api/pdf-intake/preview", content=b"%PDF-1.7", headers=headers)
+    assert response.status_code == 408
+    assert response.headers["cache-control"] == "no-store, private"
+    extract_mock.assert_not_called()
+
+    from authstatus_api.pdf_intake import router as pdf_router
+
+    acquired = 0
+    try:
+        for _ in range(pdf_router.MAX_CONCURRENT_PDF_PREVIEWS):
+            assert pdf_router._pdf_preview_slots.acquire(blocking=False)
+            acquired += 1
+    finally:
+        for _ in range(acquired):
+            pdf_router._pdf_preview_slots.release()
+
+
+def test_pdf_preview_does_not_return_phi_after_session_revocation(client):
+    create_user("user@example.com", "password value", role="UR")
+    headers = auth_headers_for(client, "user@example.com", "password value")
+    token = client.cookies.get("carequeue_session")
+    assert token is not None
+
+    def revoke_during_extraction(_pdf_bytes):
+        assert revoke_session(token)
+        return extraction_result()
+
+    with (
+        patch(
+            "authstatus_api.pdf_intake.router.extract_pdf_text_isolated",
+            side_effect=revoke_during_extraction,
+        ),
+        patch("authstatus_api.pdf_intake.router.parse_pdf_intake", return_value=parsed_result()),
+    ):
+        response = client.post("/api/pdf-intake/preview", content=b"%PDF-1.7", headers=headers)
+    assert response.status_code == 401
+    assert response.headers["cache-control"] == "no-store, private"
+    assert "Test Patient" not in response.text
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS count FROM audit_events WHERE action = 'pdf_intake.preview'"
+        ).fetchone()
+    assert row["count"] == 0
+
+
+def test_pdf_preview_rejects_oversized_candidate_without_disclosing_value(client):
+    create_user("user@example.com", "password value", role="UR")
+    headers = auth_headers_for(client, "user@example.com", "password value")
+    parsed = replace(
+        parsed_result(),
+        patient_name=ExtractedValue(
+            value="Private synthetic value " * 250,
+            source=ExtractionSource.FORM_FIELD,
+            confidence=ExtractionConfidence.HIGH,
+            needs_review=True,
+        ),
+    )
+    with (
+        patch(
+            "authstatus_api.pdf_intake.router.extract_pdf_text_isolated",
+            return_value=extraction_result(),
+        ),
+        patch("authstatus_api.pdf_intake.router.parse_pdf_intake", return_value=parsed),
+    ):
+        response = client.post("/api/pdf-intake/preview", content=b"%PDF-1.7", headers=headers)
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == "no-store, private"
+    assert "Private synthetic value" not in response.text

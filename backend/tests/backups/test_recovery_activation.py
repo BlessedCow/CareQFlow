@@ -1335,8 +1335,8 @@ def test_verify_windows_service_stopped():
 
     with (
         patch(
-            "authstatus_api.backups.recovery_activation.os.name",
-            "nt",
+            "authstatus_api.backups.recovery_activation.platform.system",
+            return_value="Windows",
         ),
         patch(
             "authstatus_api.backups.recovery_activation.subprocess.run",
@@ -1482,8 +1482,8 @@ def test_verify_windows_service_rejects_running_service():
 
     with (
         patch(
-            "authstatus_api.backups.recovery_activation.os.name",
-            "nt",
+            "authstatus_api.backups.recovery_activation.platform.system",
+            return_value="Windows",
         ),
         patch(
             "authstatus_api.backups.recovery_activation.subprocess.run",

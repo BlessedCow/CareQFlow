@@ -35,6 +35,12 @@ function mapApiAuthToAuthRequest(item: any): AuthRequest {
     loc: item.loc ?? "",
     authType: item.auth_type ?? "",
     submissionMethods: item.submission_methods ?? "",
+    portalName: item.portal_name ?? "",
+    insurancePhone: item.insurance_phone ?? "",
+    insuranceFax: item.insurance_fax ?? "",
+    faxNumbers: item.fax_numbers ?? "",
+    careManagerEnabled: Boolean(item.care_manager_enabled),
+    careManagerDetails: item.care_manager_details ?? "",
     reviewDueDate: item.review_due_date ?? "",
     authEndDate: item.auth_end_date ?? "",
     programmingDays: item.programming_days ?? "",
@@ -51,17 +57,24 @@ function mapApiAuthToAuthRequest(item: any): AuthRequest {
     p2pRequested: Boolean(item.p2p_requested),
     p2pScheduledAt: item.p2p_scheduled_at ?? "",
     p2pDeadline: item.p2p_deadline ?? "",
+    p2pDecidedAt: item.p2p_decided_at ?? "",
     p2pOutcome: item.p2p_outcome ?? "",
     p2pReviewer: item.p2p_reviewer ?? "",
     p2pNotes: item.p2p_notes ?? "",
     appealSubmitted: Boolean(item.appeal_submitted),
     appealDeadline: item.appeal_deadline ?? "",
+    appealDecidedAt: item.appeal_decided_at ?? "",
     appealOutcome: item.appeal_outcome ?? "",
     appealNotes: item.appeal_notes ?? "",
     retroRequested: Boolean(item.retro_requested),
     retroDeadline: item.retro_deadline ?? "",
+    retroDecidedAt: item.retro_decided_at ?? "",
     retroOutcome: item.retro_outcome ?? "",
     retroNotes: item.retro_notes ?? "",
+    retroReviewedFrom: item.retro_reviewed_from ?? "",
+    retroReviewedTo: item.retro_reviewed_to ?? "",
+    retroReviewedLoc: item.retro_reviewed_loc ?? "",
+    retroReason: item.retro_reason ?? "",
   };
 }
 
@@ -166,17 +179,24 @@ export interface CreateAuthRequestPayload {
   p2p_requested?: boolean;
   p2p_scheduled_at?: string;
   p2p_deadline?: string;
+  p2p_decided_at?: string;
   p2p_outcome?: string;
   p2p_reviewer?: string;
   p2p_notes?: string;
   appeal_submitted?: boolean;
   appeal_deadline?: string;
+  appeal_decided_at?: string;
   appeal_outcome?: string;
   appeal_notes?: string;
   retro_requested?: boolean;
   retro_deadline?: string;
+  retro_decided_at?: string;
   retro_outcome?: string;
   retro_notes?: string;
+  retro_reviewed_from?: string;
+  retro_reviewed_to?: string;
+  retro_reviewed_loc?: string;
+  retro_reason?: string;
 }
 
 export type UpdateAuthRequestPayload = Partial<CreateAuthRequestPayload>;

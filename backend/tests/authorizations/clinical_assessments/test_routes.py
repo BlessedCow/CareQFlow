@@ -606,3 +606,347 @@ def test_read_only_user_cannot_create_clinical_assessment(
     )
 
     assert response.status_code == 403
+
+
+def test_assessment_delete_with_supporting_document_returns_conflict(
+    client, auth_headers
+):
+    from authstatus_api.authorizations.documents import (
+        ASSESSMENT_DOCUMENT_TYPE,
+        create_auth_document,
+    )
+
+    auth_id = _create_auth(client, auth_headers)
+    response = client.post(
+        f"/api/auths/{auth_id}/clinical-assessments",
+        json=_assessment_payload(),
+        headers=auth_headers,
+    )
+    assert response.status_code == 201
+    assessment_id = response.json()["id"]
+    attachment = create_auth_document(
+        auth_id,
+        assessment_id=assessment_id,
+        document_type=ASSESSMENT_DOCUMENT_TYPE,
+        original_filename="evidence.pdf",
+        pdf_bytes=b"%PDF-1.7\nsynthetic evidence",
+    )
+    assert attachment is not None
+
+    response = client.delete(
+        f"/api/auths/{auth_id}/clinical-assessments/{assessment_id}",
+        headers=auth_headers,
+    )
+    assert response.status_code == 409
+    assert "Remove supporting documents" in response.json()["detail"]
+    response = client.get(f"/api/auths/{auth_id}/documents", headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json()["documents"] == []
+    response = client.get(
+        f"/api/auths/{auth_id}/documents/{attachment['id']}/pdf",
+        headers=auth_headers,
+    )
+    assert response.status_code == 404
+    response = client.delete(
+        f"/api/auths/{auth_id}/documents/{attachment['id']}",
+        headers=auth_headers,
+    )
+    assert response.status_code == 404
+
+
+@pytest.fixture
+def assessment_document_path(client, auth_headers):
+    auth_id = _create_auth(client, auth_headers)
+    response = client.post(
+        f"/api/auths/{auth_id}/clinical-assessments",
+        json=_assessment_payload(),
+        headers=auth_headers,
+    )
+    assert response.status_code == 201
+    assessment_id = response.json()["id"]
+    return (
+        auth_id,
+        assessment_id,
+        (f"/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents"),
+    )
+
+
+def _upload_assessment_document(client, headers, path, *, filename="evidence.pdf"):
+    return client.post(
+        path,
+        params={"filename": filename},
+        content=b"%PDF-1.7\nsynthetic evidence",
+        headers={**headers, "Content-Type": "application/pdf"},
+    )
+
+
+def test_assessment_document_lifecycle_and_audit(
+    client, auth_headers, assessment_document_path
+):
+    auth_id, assessment_id, path = assessment_document_path
+    empty = client.get(path, headers=auth_headers)
+    assert empty.status_code == 200
+    assert empty.json() == {"documents": []}
+    assert empty.headers["cache-control"] == "no-store, private"
+
+    created = _upload_assessment_document(client, auth_headers, path)
+    assert created.status_code == 201
+    document = created.json()
+    document_id = document["id"]
+    assert document["auth_id"] == auth_id
+    assert document["assessment_id"] == assessment_id
+    assert document["document_type"] == "clinical_assessment"
+    assert document["original_filename"] == "evidence.pdf"
+    assert document["file_size_bytes"] == len(b"%PDF-1.7\nsynthetic evidence")
+    assert created.headers["cache-control"] == "no-store, private"
+    listed = client.get(path, headers=auth_headers)
+    assert listed.json() == {"documents": [document]}
+    downloaded = client.get(f"{path}/{document_id}/pdf", headers=auth_headers)
+    assert downloaded.status_code == 200
+    assert downloaded.content == b"%PDF-1.7\nsynthetic evidence"
+    assert downloaded.headers["content-type"] == "application/pdf"
+    assert downloaded.headers["content-disposition"].startswith("attachment;")
+    assert downloaded.headers["cache-control"] == "no-store, private"
+    deleted = client.delete(f"{path}/{document_id}", headers=auth_headers)
+    assert deleted.status_code == 200
+    assert deleted.json() == {"deleted": True, "id": document_id}
+    assert client.get(path, headers=auth_headers).json() == {"documents": []}
+    assert (
+        client.delete(
+            f"/api/auths/{auth_id}/clinical-assessments/{assessment_id}",
+            headers=auth_headers,
+        ).status_code
+        == 200
+    )
+
+    with get_conn() as conn:
+        rows = conn.execute("""
+            SELECT action, resource_id, metadata FROM audit_events
+            WHERE resource_type = 'clinical_assessment_document'
+            ORDER BY id
+            """).fetchall()
+    assert [row["action"] for row in rows] == [
+        "clinical_assessment_document.list",
+        "clinical_assessment_document.create",
+        "clinical_assessment_document.list",
+        "clinical_assessment_document.download",
+        "clinical_assessment_document.delete",
+        "clinical_assessment_document.list",
+    ]
+    for row in rows:
+        metadata = json.loads(row["metadata"])
+        assert metadata["auth_id"] == auth_id
+        assert metadata["assessment_id"] == assessment_id
+        assert "evidence.pdf" not in row["metadata"]
+        assert "synthetic evidence" not in row["metadata"]
+        if row["action"] != "clinical_assessment_document.list":
+            assert row["resource_id"] == document_id
+
+
+def test_assessment_document_routes_isolate_owners_and_categories(
+    client, auth_headers, assessment_document_path
+):
+    auth_id, assessment_id, path = assessment_document_path
+    uploaded = _upload_assessment_document(client, auth_headers, path)
+    assert uploaded.status_code == 201
+    document_id = uploaded.json()["id"]
+    second_auth_id = _create_auth(client, auth_headers)
+    second = client.post(
+        f"/api/auths/{auth_id}/clinical-assessments",
+        json=_assessment_payload(),
+        headers=auth_headers,
+    )
+    assert second.status_code == 201
+    second_id = second.json()["id"]
+    wrong_owner = (
+        f"/api/auths/{second_auth_id}/clinical-assessments/{assessment_id}/documents"
+    )
+    wrong_assessment = (
+        f"/api/auths/{auth_id}/clinical-assessments/{second_id}/documents"
+    )
+    assert client.get(wrong_owner, headers=auth_headers).status_code == 404
+    assert (
+        _upload_assessment_document(client, auth_headers, wrong_owner).status_code
+        == 404
+    )
+    assert client.get(wrong_assessment, headers=auth_headers).json() == {
+        "documents": []
+    }
+    for base in (wrong_owner, wrong_assessment, f"/api/auths/{auth_id}/documents"):
+        assert (
+            client.get(f"{base}/{document_id}/pdf", headers=auth_headers).status_code
+            == 404
+        )
+        assert (
+            client.delete(f"{base}/{document_id}", headers=auth_headers).status_code
+            == 404
+        )
+    ordinary = client.post(
+        f"/api/auths/{auth_id}/documents",
+        params={"document_type": "other", "filename": "ordinary.pdf"},
+        content=b"%PDF-1.7\nordinary",
+        headers={**auth_headers, "Content-Type": "application/pdf"},
+    )
+    assert ordinary.status_code == 201
+    ordinary_id = ordinary.json()["id"]
+    assert (
+        client.get(f"{path}/{ordinary_id}/pdf", headers=auth_headers).status_code == 404
+    )
+    assert (
+        client.delete(f"{path}/{ordinary_id}", headers=auth_headers).status_code == 404
+    )
+    assert client.get(path, headers=auth_headers).json()["documents"] == [
+        uploaded.json()
+    ]
+    assert client.get(f"/api/auths/{auth_id}/documents", headers=auth_headers).json()[
+        "documents"
+    ] == [ordinary.json()]
+
+
+@pytest.mark.parametrize(
+    ("content_type", "body", "expected_status"),
+    [
+        ("text/plain", b"%PDF-1.7\nsynthetic", 415),
+        ("application/pdf", b"not a pdf", 422),
+        ("application/pdf", b"", 422),
+        ("application/pdf", b"%PDF" + b"0" * (10 * 1024 * 1024), 413),
+    ],
+    ids=[
+        "unsupported-content-type",
+        "invalid-pdf",
+        "empty-pdf",
+        "oversized-pdf",
+    ],
+)
+def test_assessment_document_upload_validation(
+    client, auth_headers, assessment_document_path, content_type, body, expected_status
+):
+    _, _, path = assessment_document_path
+    response = client.post(
+        path,
+        content=body,
+        headers={**auth_headers, "Content-Type": content_type},
+    )
+    assert response.status_code == expected_status
+    assert response.headers["cache-control"] == "no-store, private"
+    assert client.get(path, headers=auth_headers).json() == {"documents": []}
+
+
+def test_assessment_document_upload_shares_storage_limit(
+    client, auth_headers, assessment_document_path, monkeypatch
+):
+    auth_id, _, path = assessment_document_path
+    monkeypatch.setattr(
+        "authstatus_api.authorizations.documents.MAX_AUTH_DOCUMENTS_PER_AUTH", 1
+    )
+    ordinary = client.post(
+        f"/api/auths/{auth_id}/documents",
+        params={"document_type": "other"},
+        content=b"%PDF-1.7\nordinary",
+        headers={**auth_headers, "Content-Type": "application/pdf"},
+    )
+    assert ordinary.status_code == 201
+    assert _upload_assessment_document(client, auth_headers, path).status_code == 413
+    assert client.get(path, headers=auth_headers).json() == {"documents": []}
+
+
+def test_assessment_document_read_only_permissions(
+    client, auth_headers, assessment_document_path
+):
+    _, _, path = assessment_document_path
+    created = _upload_assessment_document(client, auth_headers, path)
+    assert created.status_code == 201
+    document_id = created.json()["id"]
+    assert client.post("/api/security/logout", headers=auth_headers).status_code == 200
+    create_user(
+        "readonly@example.com", "correct horse battery staple", role="Read Only"
+    )
+    login = client.post(
+        "/api/security/login",
+        json={
+            "username": "readonly@example.com",
+            "password": "correct horse battery staple",
+        },
+    )
+    assert login.status_code == 200
+    csrf_token = client.cookies.get("carequeue_csrf")
+    assert csrf_token
+    headers = {"X-CSRF-Token": csrf_token}
+    assert client.get(path).json() == {"documents": [created.json()]}
+    assert client.get(f"{path}/{document_id}/pdf").status_code == 200
+    assert _upload_assessment_document(client, headers, path).status_code == 403
+    assert client.delete(f"{path}/{document_id}", headers=headers).status_code == 403
+
+
+def test_assessment_document_requires_authentication_and_csrf(
+    client, auth_headers, assessment_document_path
+):
+    _, _, path = assessment_document_path
+    created = _upload_assessment_document(client, auth_headers, path)
+    assert created.status_code == 201
+    document_id = created.json()["id"]
+    assert _upload_assessment_document(client, {}, path).status_code == 403
+    assert client.delete(f"{path}/{document_id}").status_code == 403
+    assert client.post("/api/security/logout", headers=auth_headers).status_code == 200
+    assert client.get(path).status_code == 401
+    assert client.get(f"{path}/{document_id}/pdf").status_code == 401
+    assert _upload_assessment_document(client, {}, path).status_code == 401
+    assert client.delete(f"{path}/{document_id}").status_code == 401
+
+
+def test_voided_assessment_documents_remain_readable_but_not_writable(
+    client, auth_headers, assessment_document_path
+):
+    auth_id, _, path = assessment_document_path
+    created = _upload_assessment_document(client, auth_headers, path)
+    assert created.status_code == 201
+    document_id = created.json()["id"]
+    assert (
+        client.post(
+            f"/api/auths/{auth_id}/void",
+            json={"reason": "Duplicate authorization"},
+            headers=auth_headers,
+        ).status_code
+        == 200
+    )
+    assert client.get(path, headers=auth_headers).json() == {
+        "documents": [created.json()]
+    }
+    assert (
+        client.get(f"{path}/{document_id}/pdf", headers=auth_headers).status_code == 200
+    )
+    assert _upload_assessment_document(client, auth_headers, path).status_code == 409
+    assert (
+        client.delete(f"{path}/{document_id}", headers=auth_headers).status_code == 409
+    )
+
+
+@pytest.mark.parametrize("operation", ["create", "delete"])
+def test_assessment_document_mutations_roll_back_on_audit_failure(
+    client, auth_headers, assessment_document_path, monkeypatch, operation
+):
+    auth_id, assessment_id, path = assessment_document_path
+    initial = _upload_assessment_document(client, auth_headers, path)
+    assert initial.status_code == 201
+    document_id = initial.json()["id"]
+
+    def fail_audit_write(**kwargs):
+        raise RuntimeError("Synthetic audit write failure.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(auths_router, "record_audit_event", fail_audit_write)
+        with pytest.raises(RuntimeError, match="Synthetic audit write failure"):
+            if operation == "create":
+                _upload_assessment_document(client, auth_headers, path)
+            else:
+                client.delete(f"{path}/{document_id}", headers=auth_headers)
+
+    assert client.get(path, headers=auth_headers).json() == {
+        "documents": [initial.json()]
+    }
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id FROM auth_documents WHERE auth_id = ? AND assessment_id = ?",
+            (auth_id, assessment_id),
+        ).fetchall()
+    assert [row["id"] for row in rows] == [document_id]

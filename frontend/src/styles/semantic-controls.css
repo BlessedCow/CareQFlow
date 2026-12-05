@@ -1,0 +1,136 @@
+:root {
+  /* Categorical chart series */
+  --cqf-chart-dtx: #8a6133;
+  --cqf-chart-rtc: #536a9a;
+  --cqf-chart-php: #80639a;
+  --cqf-chart-iop: #34796e;
+  --cqf-chart-op: #995b68;
+  --cqf-chart-unknown: #64717c;
+}
+
+[data-cqf-theme="dark"] {
+  --cqf-chart-dtx: #d4ab77;
+  --cqf-chart-rtc: #9caedc;
+  --cqf-chart-php: #c1a1d6;
+  --cqf-chart-iop: #77bdb0;
+  --cqf-chart-op: #e0a4ad;
+  --cqf-chart-unknown: #a4b0b9;
+}
+
+.cqf-tone-neutral {
+  --cqf-tone-color: var(--cqf-text-secondary);
+  --cqf-tone-surface: var(--cqf-surface-subtle);
+}
+
+.cqf-tone-accent {
+  --cqf-tone-color: var(--cqf-accent);
+  --cqf-tone-surface: var(--cqf-accent-subtle);
+}
+
+.cqf-tone-info {
+  --cqf-tone-color: var(--cqf-info);
+  --cqf-tone-surface: var(--cqf-info-surface);
+}
+
+.cqf-tone-success {
+  --cqf-tone-color: var(--cqf-success);
+  --cqf-tone-surface: var(--cqf-success-surface);
+}
+
+.cqf-tone-warning {
+  --cqf-tone-color: var(--cqf-warning);
+  --cqf-tone-surface: var(--cqf-warning-surface);
+}
+
+.cqf-tone-danger {
+  --cqf-tone-color: var(--cqf-danger);
+  --cqf-tone-surface: var(--cqf-danger-surface);
+}
+
+.cqf-action {
+  color: var(--cqf-tone-color, var(--cqf-text-secondary));
+  border-radius: var(--cqf-radius-sm);
+}
+
+.cqf-action:not(:disabled):hover {
+  color: var(--cqf-tone-color, var(--cqf-text-secondary));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.cqf-action:focus-visible,
+.cqf-app input:is([type="checkbox"], [type="radio"]):focus-visible {
+  outline: 2px solid var(--cqf-focus);
+  outline-offset: 2px;
+}
+
+.cqf-tone-panel {
+  color: var(--cqf-tone-color, var(--cqf-text));
+  background-color: var(--cqf-tone-surface, var(--cqf-surface));
+  border-color: var(--cqf-border);
+  border-color: color-mix(
+    in srgb,
+    var(--cqf-tone-color, var(--cqf-text)) 32%,
+    var(--cqf-border)
+  );
+}
+
+button.cqf-tone-panel:not(:disabled):hover {
+  background-color: color-mix(
+    in srgb,
+    var(--cqf-tone-color, var(--cqf-text)) 8%,
+    var(--cqf-tone-surface, var(--cqf-surface))
+  );
+}
+
+button.cqf-tone-panel:focus-visible {
+  outline: 2px solid var(--cqf-focus);
+  outline-offset: 2px;
+}
+
+.cqf-selected-option {
+  color: var(--cqf-text);
+  background-color: var(--cqf-accent-subtle);
+  border-color: var(--cqf-accent);
+}
+
+.cqf-app input:is([type="checkbox"], [type="radio"]) {
+  accent-color: var(--cqf-accent);
+}
+
+.cqf-app[data-cqf-theme="dark"] input:is([type="checkbox"], [type="radio"]) {
+  color-scheme: dark;
+}
+
+.cqf-app input[type="file"] {
+  max-width: 100%;
+  min-width: 0;
+  color: var(--cqf-text);
+}
+
+.cqf-app input[type="file"]::file-selector-button {
+  margin-inline-end: 8px;
+  min-height: var(--cqf-control-height);
+  padding: 6px 12px;
+  border: 1px solid var(--cqf-border-strong);
+  border-radius: var(--cqf-radius-sm);
+  background-color: var(--cqf-surface);
+  color: var(--cqf-text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cqf-app input[type="file"]:not(:disabled)::file-selector-button:hover {
+  background-color: var(--cqf-surface-hover);
+}
+
+.cqf-app input[type="file"]:focus-visible {
+  outline: 2px solid var(--cqf-focus);
+  outline-offset: 2px;
+}
+
+.cqf-app input[type="file"]:disabled::file-selector-button {
+  cursor: not-allowed;
+  opacity: 0.6;
+}

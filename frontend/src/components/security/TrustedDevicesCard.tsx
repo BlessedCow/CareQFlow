@@ -2,7 +2,12 @@ import { MonitorSmartphone } from "lucide-react";
 import { useState } from "react";
 
 import { revokeTrustedDevices } from "../../api/security";
-import { cn } from "../../utils/cn";
+import { Button } from "../ui/Button";
+import { Notice } from "../ui/Notice";
+import {
+  securityCardClassName,
+  securityIconClassName,
+} from "./securityStyles";
 
 interface TrustedDevicesCardProps {
   darkMode: boolean;
@@ -39,31 +44,21 @@ export function TrustedDevicesCard({ darkMode }: TrustedDevicesCardProps) {
 
   return (
     <section
-      className={cn(
-        "rounded-xl border p-5 shadow-sm",
-        darkMode ? "border-gray-800 bg-gray-900" : "border-gray-200 bg-white"
-      )}
+      data-cqf-theme={darkMode ? "dark" : "light"}
+      className={securityCardClassName}
     >
       <div className="mb-4 flex items-start gap-3">
         <div
-          className={cn(
-            "rounded-lg p-2",
-            darkMode
-              ? "bg-blue-950/50 text-blue-400"
-              : "bg-blue-50 text-blue-600"
-          )}
+          className={securityIconClassName}
         >
-          <MonitorSmartphone className="h-5 w-5" />
+          <MonitorSmartphone aria-hidden="true" className="h-4 w-4" />
         </div>
 
         <div>
-          <h3 className="text-lg font-semibold">Remembered Devices</h3>
+          <h3 className="text-base font-semibold">Remembered Devices</h3>
 
           <p
-            className={cn(
-              "mt-1 text-sm",
-              darkMode ? "text-gray-400" : "text-gray-600"
-            )}
+            className="mt-1 text-[13px] text-[color:var(--cqf-text-secondary)]"
           >
             Devices remembered during MFA can skip the authentication code for
             30 days after your password is verified.
@@ -72,50 +67,32 @@ export function TrustedDevicesCard({ darkMode }: TrustedDevicesCardProps) {
       </div>
 
       <p
-        className={cn(
-          "mb-4 text-sm",
-          darkMode ? "text-gray-300" : "text-gray-700"
-        )}
+        className="mb-4 text-[13px] text-[color:var(--cqf-text)]"
       >
         Revoke all remembered devices if you no longer recognize or trust a
         device. Your current CareQFlow session will remain signed in.
       </p>
 
       {message && (
-        <p
-          className={cn(
-            "mb-4 rounded-lg border px-3 py-2 text-sm",
-            darkMode
-              ? "border-green-900/70 bg-green-950/30 text-green-200"
-              : "border-green-200 bg-green-50 text-green-700"
-          )}
-        >
-          {message}
-        </p>
+        <div className="mb-4">
+          <Notice tone="success">{message}</Notice>
+        </div>
       )}
 
       {error && (
-        <p
-          role="alert"
-          className="mb-4 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500"
-        >
-          {error}
-        </p>
+        <div className="mb-4">
+          <Notice tone="danger">{error}</Notice>
+        </div>
       )}
 
-      <button
+      <Button
         type="button"
         onClick={() => void handleRevoke()}
         disabled={isRevoking}
-        className={cn(
-          "rounded-lg border px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-          darkMode
-            ? "border-red-900 text-red-300 hover:bg-red-950/40"
-            : "border-red-300 text-red-700 hover:bg-red-50"
-        )}
+        variant="danger"
       >
         {isRevoking ? "Revoking..." : "Revoke remembered devices"}
-      </button>
+      </Button>
     </section>
   );
 }

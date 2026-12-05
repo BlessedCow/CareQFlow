@@ -4,6 +4,7 @@ from datetime import datetime
 
 import pytest
 
+from authstatus_api.authorizations.tables import initialize_authorization_tables
 from authstatus_api.database_encryption.sqlcipher_probe import (
     apply_sqlcipher_key,
     import_sqlcipher,
@@ -311,6 +312,7 @@ def test_registered_migrations_apply_registered_registry(conn):
         )
         """)
 
+    initialize_authorization_tables(conn)
     applied = run_registered_migrations(conn)
 
     assert applied == [
@@ -329,6 +331,10 @@ def test_registered_migrations_apply_registered_registry(conn):
         "0013_decision_provenance_foundation",
         "0014_retro_review_context",
         "0015_authorization_void_columns",
+        "0016_assessment_document_link",
+        "0017_personal_notes",
+        "0018_registered_name_reviews",
+        "0019_authorization_query_indexes",
     ]
     assert get_applied_migration_ids(conn) == {
         "0001_security_walkthrough_columns",
@@ -346,6 +352,10 @@ def test_registered_migrations_apply_registered_registry(conn):
         "0013_decision_provenance_foundation",
         "0014_retro_review_context",
         "0015_authorization_void_columns",
+        "0016_assessment_document_link",
+        "0017_personal_notes",
+        "0018_registered_name_reviews",
+        "0019_authorization_query_indexes",
     }
 
     governance_triggers = {row["name"] for row in conn.execute("""
@@ -736,6 +746,10 @@ def test_init_db_applies_registered_migrations_in_order(
         "0013_decision_provenance_foundation",
         "0014_retro_review_context",
         "0015_authorization_void_columns",
+        "0016_assessment_document_link",
+        "0017_personal_notes",
+        "0018_registered_name_reviews",
+        "0019_authorization_query_indexes",
     ]
 
     assert user_row is not None
@@ -1010,6 +1024,10 @@ def test_init_db_upgrades_legacy_database_through_all_registered_migrations(
         "0013_decision_provenance_foundation",
         "0014_retro_review_context",
         "0015_authorization_void_columns",
+        "0016_assessment_document_link",
+        "0017_personal_notes",
+        "0018_registered_name_reviews",
+        "0019_authorization_query_indexes",
     ]
 
     assert user_row is not None
@@ -2691,3 +2709,38 @@ def test_governance_document_revision_migration_is_idempotent(conn):
 
     assert run_migrations(conn, [migration]) == ["0007_governance_document_revision"]
     assert run_migrations(conn, [migration]) == []
+
+
+def test_authorization_query_indexes_upgrade_preserves_existing_rows(conn, monkeypatch):
+    from authstatus_api.persistence import migration_runner
+    from authstatus_api.persistence.schema import initialize_schema
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migration_runner, "MIGRATIONS", migration_runner.MIGRATIONS[:-1])
+        initialize_schema(conn)
+
+    conn.execute("""
+        INSERT INTO auths (
+            id, facility, client_name, loc, submission_methods, auth_type, status, created_at, updated_at
+        ) VALUES (1, 'Test Facility', 'enc:synthetic', 'RTC', 'Fax', 'Initial', 'Pending', '2026', '2026')
+        """)
+    conn.execute("""
+        INSERT INTO clinical_assessments (auth_id, instrument, score, assessed_at, created_at, updated_at)
+        VALUES (1, 'PHQ-9', 12, '2026-01-01', '2026', '2026')
+        """)
+    before = [tuple(row) for row in conn.execute("SELECT * FROM clinical_assessments")]
+
+    assert migration_runner.run_registered_migrations(conn) == ["0019_authorization_query_indexes"]
+    assert migration_runner.run_registered_migrations(conn) == []
+    assert [tuple(row) for row in conn.execute("SELECT * FROM clinical_assessments")] == before
+    assert conn.execute("SELECT client_name FROM auths WHERE id = 1").fetchone()[0] == "enc:synthetic"
+
+    indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    assert {
+        "idx_auth_events_auth_date",
+        "idx_auth_documents_auth_assessment",
+        "idx_clinical_assessments_auth_date",
+        "idx_auth_loc_episodes_auth_start",
+        "idx_auth_decision_snapshots_auth_date",
+        "idx_auth_decision_snapshots_follow_up_root",
+    } <= indexes

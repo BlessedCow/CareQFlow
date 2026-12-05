@@ -1,5 +1,31 @@
 # Architecture
 
+<details>
+<summary>On this page</summary>
+
+- [System Overview](#system-overview)
+- [Repository Layout](#repository-layout)
+- [Frontend Architecture](#frontend-architecture)
+- [Backend Architecture](#backend-architecture)
+- [API Organization](#api-organization)
+- [Authorization Domain](#authorization-domain)
+- [Persistence Layer](#persistence-layer)
+- [Database and Encryption Boundaries](#database-and-encryption-boundaries)
+- [Authentication, MFA, Sessions, and Governance](#authentication-mfa-sessions-and-governance)
+- [Audit and Logging](#audit-and-logging)
+- [Registered Options](#registered-options)
+- [PDF Intake](#pdf-intake)
+- [Backup and Recovery](#backup-and-recovery)
+- [System and Recovery Operations](#system-and-recovery-operations)
+- [Private Windows Deployment](#private-windows-deployment)
+- [Linux Deployment](#linux-deployment)
+- [Android Client](#android-client)
+- [Testing Structure](#testing-structure)
+- [Design Principles](#design-principles)
+- [Current Limitations](#current-limitations)
+
+</details>
+
 CareQFlow is a local-first utilization review and authorization tracking application. It uses a React and TypeScript frontend, a FastAPI backend, and SQLCipher-backed persistence.
 
 The application is organized around several separate concerns:
@@ -9,6 +35,8 @@ The application is organized around several separate concerns:
 - Authentication, MFA, sessions, roles, and CSRF protection
 - Versioned organization governance attestation
 - Registered facilities, insurers, and portal details
+- Personal notes, calendar reminders and Admin registered-name review alerts
+- Clinical assessments, attached documents, decision snapshots and follow-up lineage
 - PDF-assisted intake
 - Encrypted storage, backups, and staged recovery
 - Tamper-evident audit records and operational logging
@@ -21,25 +49,15 @@ CareQFlow is intended for private or controlled deployment. Its technical contro
 
 In private production use, requests follow this path:
 
-```text
-Browser
-  |
-  | HTTPS
-  v
-Caddy
-  |\
-  | \__ Serves the built React frontend
-  |
-  \____ Proxies /api requests
-          |
-          v
-      FastAPI on 127.0.0.1:8000
-          |
-          v
-      Application services and repositories
-          |
-          v
-      SQLCipher database
+```mermaid
+flowchart TD
+    Client[Browser or Android client] -->|HTTPS| Caddy[Caddy reverse proxy]
+    Caddy -->|Static assets| UI[React frontend]
+    Caddy -->|API on loopback| API[FastAPI]
+    API --> Domains[Domain services and repositories]
+    Domains --> DB[(SQLCipher database)]
+    Domains --> PDF[Isolated PDF extraction worker]
+    DB --> Backup[Encrypted backup files]
 ```
 
 The browser communicates only with the HTTPS application origin. The FastAPI server remains bound to the loopback interface and is not intended to be exposed directly.
@@ -84,6 +102,8 @@ CareQFlow/
 The repository avoids placing all backend behavior in one module. Most persistence and workflow logic lives in domain-specific packages.
 
 ## Frontend Architecture
+
+Workspace components are loaded on demand where appropriate. React runtime and PDF processing assets are split from the main application bundle. Filtering, sorting and event derivation reuse in-memory results until their input data changes; sensitive records are not persisted in browser storage by these optimizations.
 
 The frontend is located under:
 
@@ -314,6 +334,8 @@ Important responsibilities include:
 The authorization domain contains fixed SQL and controlled query construction rather than accepting arbitrary table or column input from requests.
 
 ## Persistence Layer
+
+Authorization history, clinical assessment, document and decision-snapshot retrieval use targeted indexes. Metadata reads exclude encrypted PDF contents; aggregate summaries select only required non-identity fields. See [database migrations](docs/development/database-migrations.md).
 
 Shared persistence code is under:
 
@@ -842,7 +864,7 @@ Uninstall removes Windows services and installed application files while preserv
 
 ### Private HTTPS and Secure LAN
 
-Packaged Windows and Linux deployment support two network modes: `LocalOnly` and `SecureLan`.
+Packaged Windows and Linux deployment support three network modes: `LocalOnly`, `SecureLan` and `Tailscale`. Tailscale mode uses an existing connected tailnet and the verified host Tailscale IPv4 HTTPS origin. Tailnet policy and client certificate trust remain operator responsibilities.
 
 Local-only installations use:
 
@@ -904,7 +926,7 @@ The installer supports:
 
 The production layout separates application files from configuration, data, logs, and recovery assets.
 
-The CareQFlow installer creates a dedicated `carequeue` service identity, installs the backend runtime and prebuilt frontend, preserves existing production configuration during Upgrade or Repair, installs systemd units, configures Caddy, applies Local Only or Secure LAN network access, enables encrypted backup scheduling, establishes private HTTPS trust, starts the services, and performs post-install health checks.
+The CareQFlow installer creates a dedicated `carequeue` service identity, installs the backend runtime and prebuilt frontend, preserves existing production configuration during Upgrade or Repair, installs systemd units, configures Caddy, applies the selected Local Only, Secure LAN or Tailscale network mode, enables encrypted backup scheduling, establishes private HTTPS trust, starts the services, and performs post-install health checks.
 
 Upgrade preserves a verified pre-upgrade encrypted database backup, a checksummed archive of the previous application, version metadata, and a durable recovery record before application replacement.
 

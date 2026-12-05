@@ -1,19 +1,23 @@
+import { useLayoutEffect, useState } from "react";
+import { fetchNoteReminders } from "../api/notes";
+import { useNotesResource } from "../hooks/useNotesResource";
+import { NoteReminderDialog } from "./notes/NoteReminderDialog";
+import { Button } from "../components/ui/Button";
+
+import { Notice } from "../components/ui/Notice";
 import { CalendarPage } from "../components/CalendarPage";
 import Filters, {
   type LocFilter,
   type WorkQueueFilter,
 } from "../components/Filters";
 import type { AuthRequest } from "../types/auth";
-import { cn } from "../utils/cn";
 
-type DateRange = "7d" | "30d" | "90d" | "all";
+import type { DateRange } from "../utils/dateRanges";
 
 interface CalendarRoutePageProps {
   darkMode: boolean;
   isLoadingAuths: boolean;
   authsError: string | null;
-  dateRange: DateRange;
-  setDateRange: (value: DateRange) => void;
   selectedFacility: string;
   setSelectedFacility: (value: string) => void;
   facilities: string[];
@@ -24,17 +28,15 @@ interface CalendarRoutePageProps {
   setSelectedLoc: (value: LocFilter) => void;
   selectedWorkQueue: WorkQueueFilter;
   setSelectedWorkQueue: (value: WorkQueueFilter) => void;
-  onClearFilters: () => void;
   filteredData: AuthRequest[];
   onSelectAuth: (auth: AuthRequest) => void;
+  notesEnabled?: boolean;
 }
 
 export function CalendarRoutePage({
   darkMode,
   isLoadingAuths,
   authsError,
-  dateRange,
-  setDateRange,
   selectedFacility,
   setSelectedFacility,
   facilities,
@@ -45,37 +47,18 @@ export function CalendarRoutePage({
   setSelectedLoc,
   selectedWorkQueue,
   setSelectedWorkQueue,
-  onClearFilters,
   filteredData,
   onSelectAuth,
+  notesEnabled = false,
 }: CalendarRoutePageProps) {
+  const [dateRange, setDateRange] = useState<DateRange>("all");
+  const reminders = useNotesResource(fetchNoteReminders, notesEnabled);
+  const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
+  useLayoutEffect(() => { if (!notesEnabled) setSelectedNoteId(null); }, [notesEnabled]);
   return (
     <>
-      {isLoadingAuths && (
-        <div
-          className={cn(
-            "rounded-lg border px-4 py-3 text-sm",
-            darkMode
-              ? "border-blue-900/60 bg-blue-950/30 text-blue-200"
-              : "border-blue-200 bg-blue-50 text-blue-700"
-          )}
-        >
-          Loading authorization records...
-        </div>
-      )}
-
-      {authsError && (
-        <div
-          className={cn(
-            "rounded-lg border px-4 py-3 text-sm",
-            darkMode
-              ? "border-red-900/60 bg-red-950/30 text-red-200"
-              : "border-red-200 bg-red-50 text-red-700"
-          )}
-        >
-          {authsError}
-        </div>
-      )}
+      {isLoadingAuths && <Notice>Loading authorization records...</Notice>}
+      {authsError && <Notice tone="danger">{authsError}</Notice>}
 
       <Filters
         dateRange={dateRange}
@@ -91,14 +74,29 @@ export function CalendarRoutePage({
         selectedWorkQueue={selectedWorkQueue}
         setSelectedWorkQueue={setSelectedWorkQueue}
         darkMode={darkMode}
-        onClearFilters={onClearFilters}
+        defaultDateRange="all"
+        dateLabel="Calendar event dates"
+        onClearFilters={() => {
+          setDateRange("all");
+          setSelectedFacility("All");
+          setSelectedInsurance("All");
+          setSelectedLoc("All");
+          setSelectedWorkQueue("All");
+        }}
       />
 
+      {notesEnabled && reminders.value && <div className="flex justify-end"><Button onClick={reminders.reload}>Refresh reminders</Button></div>}
+      {reminders.loading && <Notice>Loading personal reminders...</Notice>}
+      {reminders.error && <div className="flex flex-wrap items-center gap-2"><Notice tone="warning">Personal reminders could not be loaded. Authorization events remain available.</Notice><Button onClick={reminders.reload}>Retry reminders</Button></div>}
       <CalendarPage
         data={filteredData}
+        eventDateRange={dateRange}
         darkMode={darkMode}
         onSelectAuth={onSelectAuth}
+        reminders={reminders.value ?? undefined}
+        onSelectNote={notesEnabled ? setSelectedNoteId : undefined}
       />
+      {notesEnabled && selectedNoteId !== null && <NoteReminderDialog key={selectedNoteId} noteId={selectedNoteId} onClose={() => setSelectedNoteId(null)} />}
     </>
   );
 }

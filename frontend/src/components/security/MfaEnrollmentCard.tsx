@@ -1,6 +1,6 @@
 import { ShieldCheck } from "lucide-react";
 import QRCode from "qrcode";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 
 import {
   confirmMfaEnrollment,
@@ -8,6 +8,13 @@ import {
   startMfaEnrollment,
 } from "../../api/security";
 import { cn } from "../../utils/cn";
+import { Button } from "../ui/Button";
+import { Notice } from "../ui/Notice";
+import {
+  securityCardClassName,
+  securityIconClassName,
+  securityInputClassName,
+} from "./securityStyles";
 
 interface MfaEnrollmentCardProps {
   darkMode: boolean;
@@ -106,7 +113,7 @@ export function MfaEnrollmentCard({
     };
   }, [provisioningUri]);
 
-  const handleStartEnrollment = async (event: FormEvent<HTMLFormElement>) => {
+  const handleStartEnrollment = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
     setMessage(null);
@@ -136,7 +143,7 @@ export function MfaEnrollmentCard({
     }
   };
 
-  const handleConfirmEnrollment = async (event: FormEvent<HTMLFormElement>) => {
+  const handleConfirmEnrollment = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
     setMessage(null);
@@ -193,34 +200,24 @@ export function MfaEnrollmentCard({
 
   return (
     <section
-      className={cn(
-        "rounded-xl border p-5 shadow-sm",
-        darkMode ? "border-gray-800 bg-gray-900" : "border-gray-200 bg-white"
-      )}
+      data-cqf-theme={darkMode ? "dark" : "light"}
+      className={securityCardClassName}
     >
       <div className="mb-4 flex items-start gap-3">
         <div
           className={cn(
-            "rounded-lg p-2",
             mfaEnabled
-              ? darkMode
-                ? "bg-green-950/50 text-green-400"
-                : "bg-green-50 text-green-600"
-              : darkMode
-              ? "bg-blue-950/50 text-blue-400"
-              : "bg-blue-50 text-blue-600"
+              ? "shrink-0 rounded-[var(--cqf-radius-sm)] bg-[var(--cqf-success-surface)] p-2 text-[color:var(--cqf-success)]"
+              : securityIconClassName
           )}
         >
-          <ShieldCheck className="h-5 w-5" />
+          <ShieldCheck aria-hidden="true" className="h-4 w-4" />
         </div>
 
         <div>
-          <h3 className="text-lg font-semibold">Multi-factor authentication</h3>
+          <h3 className="text-base font-semibold">Multi-factor authentication</h3>
           <p
-            className={cn(
-              "mt-1 text-sm",
-              darkMode ? "text-gray-400" : "text-gray-600"
-            )}
+            className="mt-1 text-[13px] text-[color:var(--cqf-text-secondary)]"
           >
             Add an authenticator app code requirement when signing in.
           </p>
@@ -229,14 +226,10 @@ export function MfaEnrollmentCard({
 
       <div
         className={cn(
-          "mb-4 rounded-lg border px-3 py-2 text-sm",
+          "mb-4 rounded-[var(--cqf-radius-sm)] border px-3 py-2 text-[13px]",
           mfaEnabled
-            ? darkMode
-              ? "border-green-900/70 bg-green-950/30 text-green-200"
-              : "border-green-200 bg-green-50 text-green-700"
-            : darkMode
-            ? "border-gray-800 bg-gray-950 text-gray-300"
-            : "border-gray-200 bg-gray-50 text-gray-700"
+            ? "cqf-tone-success cqf-tone-panel"
+            : "cqf-tone-neutral cqf-tone-panel"
         )}
       >
         {isLoadingStatus
@@ -249,25 +242,15 @@ export function MfaEnrollmentCard({
       </div>
 
       {message && (
-        <p
-          className={cn(
-            "mb-4 rounded-lg border px-3 py-2 text-sm",
-            darkMode
-              ? "border-blue-900/70 bg-blue-950/30 text-blue-200"
-              : "border-blue-200 bg-blue-50 text-blue-700"
-          )}
-        >
-          {message}
-        </p>
+        <div className="mb-4">
+          <Notice>{message}</Notice>
+        </div>
       )}
 
       {error && (
-        <p
-          role="alert"
-          className="mb-4 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500"
-        >
-          {error}
-        </p>
+        <div className="mb-4">
+          <Notice tone="danger">{error}</Notice>
+        </div>
       )}
 
       {!mfaEnabled && !manualSecret && (
@@ -275,7 +258,7 @@ export function MfaEnrollmentCard({
           <div>
             <label
               htmlFor="mfa-current-password"
-              className="mb-1 block text-sm font-medium"
+              className="mb-1 block text-[13px] font-medium"
             >
               Current password
             </label>
@@ -288,54 +271,36 @@ export function MfaEnrollmentCard({
               onChange={(event) => setCurrentPassword(event.target.value)}
               disabled={isStartingEnrollment}
               required
-              className={cn(
-                "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60",
-                darkMode
-                  ? "border-gray-700 bg-gray-950 text-gray-100"
-                  : "border-gray-300 bg-white text-gray-900"
-              )}
+              className={`w-full ${securityInputClassName}`}
             />
           </div>
 
-          <button
+          <Button
             type="submit"
             disabled={isStartingEnrollment}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            variant="primary"
           >
             {isStartingEnrollment ? "Starting setup..." : "Enable MFA"}
-          </button>
+          </Button>
         </form>
       )}
 
       {!mfaEnabled && manualSecret && provisioningUri && (
         <div className="space-y-5">
           <div
-            className={cn(
-              "rounded-xl border p-4",
-              darkMode
-                ? "border-gray-800 bg-gray-950/60"
-                : "border-gray-200 bg-gray-50"
-            )}
+            className="rounded-[var(--cqf-radius-md)] border border-[var(--cqf-border)] bg-[var(--cqf-surface-subtle)] p-4"
           >
             <h4 className="text-sm font-semibold">
               Add CareQFlow to your authenticator app
             </h4>
 
             <div
-              className={cn(
-                "mt-4 rounded-xl border p-4 text-center",
-                darkMode
-                  ? "border-gray-800 bg-gray-900"
-                  : "border-gray-200 bg-white"
-              )}
+              className="mt-4 rounded-[var(--cqf-radius-md)] border border-[var(--cqf-border)] bg-[var(--cqf-surface)] p-4 text-center"
             >
               <p className="text-sm font-semibold">Scan QR code</p>
 
               <p
-                className={cn(
-                  "mt-1 text-xs",
-                  darkMode ? "text-gray-400" : "text-gray-600"
-                )}
+                className="mt-1 text-xs text-[color:var(--cqf-text-secondary)]"
               >
                 Open your authenticator app and scan this code to add CareQFlow.
               </p>
@@ -345,16 +310,11 @@ export function MfaEnrollmentCard({
                   <img
                     src={qrCodeDataUrl}
                     alt="CareQFlow MFA setup QR code"
-                    className="h-48 w-48 rounded-lg bg-white p-2"
+                    className="h-48 w-48 rounded-[var(--cqf-radius-sm)] bg-white p-2"
                   />
                 ) : (
                   <div
-                    className={cn(
-                      "flex h-48 w-48 items-center justify-center rounded-lg border text-sm",
-                      darkMode
-                        ? "border-gray-800 bg-gray-950 text-gray-400"
-                        : "border-gray-200 bg-gray-50 text-gray-500"
-                    )}
+                    className="flex h-48 w-48 items-center justify-center rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border)] bg-[var(--cqf-surface-subtle)] text-[13px] text-[color:var(--cqf-text-secondary)]"
                   >
                     Generating QR code...
                   </div>
@@ -363,10 +323,7 @@ export function MfaEnrollmentCard({
             </div>
 
             <ol
-              className={cn(
-                "mt-3 list-decimal space-y-2 pl-5 text-sm",
-                darkMode ? "text-gray-300" : "text-gray-700"
-              )}
+              className="mt-3 list-decimal space-y-2 pl-5 text-[13px] text-[color:var(--cqf-text)]"
             >
               <li>Choose the option to scan a QR code.</li>
               <li>Scan the CareQFlow QR code below.</li>
@@ -378,7 +335,7 @@ export function MfaEnrollmentCard({
               <div>
                 <label
                   htmlFor="mfa-manual-secret"
-                  className="mb-1 block text-sm font-medium"
+                  className="mb-1 block text-[13px] font-medium"
                 >
                   Manual secret
                 </label>
@@ -389,34 +346,23 @@ export function MfaEnrollmentCard({
                     type="text"
                     readOnly
                     value={manualSecret}
-                    className={cn(
-                      "min-w-0 flex-1 rounded-lg border px-3 py-2 font-mono text-xs",
-                      darkMode
-                        ? "border-gray-700 bg-gray-950 text-gray-100"
-                        : "border-gray-300 bg-white text-gray-900"
-                    )}
+                    className={`min-w-0 flex-1 font-mono ${securityInputClassName}`}
                     onFocus={(event) => event.currentTarget.select()}
                   />
 
-                  <button
+                  <Button
                     type="button"
                     onClick={() => void handleCopySecret()}
-                    className={cn(
-                      "rounded-lg border px-3 py-2 text-sm font-medium",
-                      darkMode
-                        ? "border-gray-700 text-gray-200 hover:bg-gray-800"
-                        : "border-gray-300 text-gray-700 hover:bg-gray-100"
-                    )}
                   >
                     {hasCopiedSecret ? "Copied" : "Copy secret"}
-                  </button>
+                  </Button>
                 </div>
               </div>
 
               <div>
                 <label
                   htmlFor="mfa-provisioning-uri"
-                  className="mb-1 block text-sm font-medium"
+                  className="mb-1 block text-[13px] font-medium"
                 >
                   Setup URI
                 </label>
@@ -427,27 +373,16 @@ export function MfaEnrollmentCard({
                     type="text"
                     readOnly
                     value={provisioningUri}
-                    className={cn(
-                      "min-w-0 flex-1 rounded-lg border px-3 py-2 font-mono text-xs",
-                      darkMode
-                        ? "border-gray-700 bg-gray-950 text-gray-100"
-                        : "border-gray-300 bg-white text-gray-900"
-                    )}
+                    className={`min-w-0 flex-1 font-mono ${securityInputClassName}`}
                     onFocus={(event) => event.currentTarget.select()}
                   />
 
-                  <button
+                  <Button
                     type="button"
                     onClick={() => void handleCopyUri()}
-                    className={cn(
-                      "rounded-lg border px-3 py-2 text-sm font-medium",
-                      darkMode
-                        ? "border-gray-700 text-gray-200 hover:bg-gray-800"
-                        : "border-gray-300 text-gray-700 hover:bg-gray-100"
-                    )}
                   >
                     {hasCopiedUri ? "Copied" : "Copy URI"}
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>
@@ -457,7 +392,7 @@ export function MfaEnrollmentCard({
             <div>
               <label
                 htmlFor="mfa-confirmation-code"
-                className="mb-1 block text-sm font-medium"
+                className="mb-1 block text-[13px] font-medium"
               >
                 Authentication code
               </label>
@@ -474,22 +409,17 @@ export function MfaEnrollmentCard({
                 disabled={isConfirmingEnrollment}
                 required
                 maxLength={6}
-                className={cn(
-                  "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60",
-                  darkMode
-                    ? "border-gray-700 bg-gray-950 text-gray-100"
-                    : "border-gray-300 bg-white text-gray-900"
-                )}
+                className={`w-full ${securityInputClassName}`}
               />
             </div>
 
-            <button
+            <Button
               type="submit"
               disabled={isConfirmingEnrollment}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+              variant="primary"
             >
               {isConfirmingEnrollment ? "Confirming..." : "Confirm MFA"}
-            </button>
+            </Button>
           </form>
         </div>
       )}

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 from sqlcipher3 import IntegrityError
 
+from authstatus_api.notes.registered_name_reviews import clear_registered_name_review
 from authstatus_api.persistence.connections import get_conn
 from authstatus_api.persistence.schema import init_db
 
@@ -114,6 +116,7 @@ def create_registered_option(
     *,
     category: str,
     name: str,
+    before_commit: Callable[[Any, int, int | None], None] | None = None,
 ) -> dict[str, Any]:
     init_db()
 
@@ -146,6 +149,9 @@ def create_registered_option(
             )
 
             option_id = int(cursor.lastrowid)
+            review_id = clear_registered_name_review(conn, validated_category, normalized_name)
+            if before_commit is not None:
+                before_commit(conn, option_id, review_id)
     except IntegrityError as error:
         raise RegisteredOptionAlreadyExistsError(
             "A registered option with this name already exists."

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import pytest
 from cryptography.fernet import Fernet, InvalidToken
 
 from authstatus_api import crypto
+from authstatus_api.authorizations import documents as documents_module
 from authstatus_api.authorizations.documents import (
     MAX_AUTH_DOCUMENT_BYTES_TOTAL,
     MAX_AUTH_DOCUMENTS_PER_AUTH,
@@ -302,6 +305,47 @@ def test_list_auth_documents_returns_auth_documents_only():
     documents = list_auth_documents(first_auth["id"])
 
     assert documents == [first_document]
+
+
+def test_metadata_reads_do_not_select_encrypted_pdf(monkeypatch):
+    auth = create_auth(make_auth_payload())
+    pdf_bytes = b"%PDF-1.7\nletter content"
+    document = create_auth_document(
+        auth["id"],
+        document_type="approval_letter",
+        original_filename="approval.pdf",
+        pdf_bytes=pdf_bytes,
+    )
+    assert document is not None
+    queries = []
+
+    class MetadataConnection:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def execute(self, query, parameters=()):
+            cursor = self.conn.execute(query, parameters)
+            columns = {column[0] for column in cursor.description}
+            queries.append(columns)
+            return cursor
+
+    @contextmanager
+    def metadata_connection():
+        conn = get_conn()
+        try:
+            with conn:
+                yield MetadataConnection(conn)
+        finally:
+            conn.close()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(documents_module, "get_conn", metadata_connection)
+        assert list_auth_documents(auth["id"]) == [document]
+        assert get_auth_document(auth["id"], document["id"]) == document
+
+    assert len(queries) == 2
+    assert all("encrypted_pdf" not in columns for columns in queries)
+    assert get_auth_document_pdf(auth["id"], document["id"]) == (document, pdf_bytes)
 
 
 def test_create_auth_document_returns_none_for_missing_auth():

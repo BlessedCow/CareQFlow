@@ -114,6 +114,29 @@ def test_list_decision_snapshots_filters_by_date():
     assert records[0]["outcome"] == "Denied"
 
 
+def test_date_only_bounds_include_the_entire_recorded_day():
+    for timestamp in (
+        "2026-09-09T23:59:59+00:00",
+        "2026-09-10T00:00:00+00:00",
+        "2026-09-10T23:59:59.999999+00:00",
+        "2026-09-11T00:00:00+00:00",
+    ):
+        _create_snapshot(
+            insurance="Payer A",
+            insurance_plan="Gold",
+            loc="RTC",
+            outcome="Approved",
+            decision_at=timestamp,
+        )
+
+    records = list_decision_snapshots(
+        start_at="2026-09-10", end_at="2026-09-10"
+    )
+
+    assert len(records) == 2
+    assert all(record["decision_at"].startswith("2026-09-10") for record in records)
+
+
 def test_list_decision_snapshots_filters_by_dimension():
     _create_snapshot(
         insurance="Payer A",

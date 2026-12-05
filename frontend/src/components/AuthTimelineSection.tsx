@@ -1,10 +1,9 @@
 import { useState } from "react";
 import type { AuthEvent, UpdateAuthEventPayload } from "../api/authEvents";
-import {
-  formatEventTimestamp,
-  sortAuthEventsNewestFirst,
-} from "../utils/authEvents";
-import { cn } from "../utils/cn";
+import { AuthorizationTimelineHistory } from "./authorizations/AuthorizationTimelineHistory";
+import { Button } from "./ui/Button";
+import { Notice } from "./ui/Notice";
+import { SelectField } from "./ui/SelectField";
 
 export interface TimelineEventFormState {
   eventDate: string;
@@ -22,6 +21,7 @@ export interface TimelineEventFormState {
 interface AuthTimelineSectionProps {
   darkMode: boolean;
   events: AuthEvent[];
+  authorizationLoc?: string;
   eventForm: TimelineEventFormState;
   isSavingEvent: boolean;
   editingEventId: number | null;
@@ -82,26 +82,9 @@ const OUTCOMES = [
   "Other",
 ];
 
-function isDeniedTimelineEvent(event: AuthEvent) {
-  return event.outcome === "Denied";
-}
-
-function getTimelineEventTitle(event: AuthEvent) {
-  const isInitialPendingAnchor =
-    event.eventType === "Initial Authorization" && event.outcome === "Pending";
-
-  if (isInitialPendingAnchor) {
-    return event.eventType;
-  }
-
-  return event.outcome
-    ? `${event.eventType} - ${event.outcome}`
-    : event.eventType;
-}
-
 export function AuthTimelineSection({
-  darkMode,
   events,
+  authorizationLoc,
   eventForm,
   isSavingEvent,
   editingEventId,
@@ -119,9 +102,8 @@ export function AuthTimelineSection({
   onStartContinuedStay,
   onManageDenialFollowUp,
 }: AuthTimelineSectionProps) {
-  const sortedEvents = sortAuthEventsNewestFirst(events);
   const [showTimelineNotes, setShowTimelineNotes] = useState(true);
-  const hasTimelineNotes = sortedEvents.some((event) => event.notes?.trim());
+  const hasTimelineNotes = events.some((event) => event.notes?.trim());
   const normalizedOutcome = eventForm.outcome.trim().toLowerCase();
 
   const isTerminalOutcome = [
@@ -130,7 +112,7 @@ export function AuthTimelineSection({
     "no pa required",
   ].includes(normalizedOutcome);
   const handleSubmitEvent = (returnToList = false) => {
-    if (!eventForm.eventDate.trim()) {
+    if (isSavingEvent || !eventForm.eventDate.trim()) {
       return;
     }
 
@@ -165,602 +147,211 @@ export function AuthTimelineSection({
     onAddEvent();
   };
 
+  const labelClass =
+    "mb-1 block text-xs font-medium text-[color:var(--cqf-text-secondary)]";
+  const inputClass =
+    "block min-h-[var(--cqf-control-height)] w-full min-w-0 rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border-strong)] bg-[var(--cqf-surface)] px-2 py-1 text-[13px] text-[color:var(--cqf-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--cqf-focus)] disabled:cursor-not-allowed disabled:opacity-60 [color-scheme:light] [[data-cqf-theme=dark]_&]:[color-scheme:dark]";
+  const saveDisabled = isSavingEvent || !eventForm.eventDate.trim();
+
   return (
-    <div
+    <section
       data-walkthrough="auth-timeline"
-      className={cn(
-        "rounded-2xl border p-4",
-        darkMode
-          ? "border-gray-700 bg-gray-900/50"
-          : "border-gray-200 bg-gray-50"
-      )}
+      className="space-y-4 rounded-[var(--cqf-radius-md)] border border-[var(--cqf-border)] bg-[var(--cqf-surface)] p-4"
     >
-      <div className="mb-4 flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3
-            className={cn(
-              "text-sm font-semibold",
-              darkMode ? "text-gray-100" : "text-gray-900"
-            )}
-          >
-            Auth Timeline
-          </h3>
-          <p
-            className={cn(
-              "mt-1 text-xs",
-              darkMode ? "text-gray-400" : "text-gray-500"
-            )}
-          >
+          <h3 className="text-sm font-semibold">Auth Timeline</h3>
+          <p className="mt-1 text-xs text-[color:var(--cqf-text-secondary)]">
             Track request dates, payer outcomes, peer reviews, appeals, and
             follow-up notes.
           </p>
-
-          {hasTimelineNotes && (
-            <button
-              type="button"
-              onClick={() =>
-                setShowTimelineNotes((currentValue) => !currentValue)
-              }
-              className={cn(
-                "rounded-lg border px-3 py-2 text-xs font-medium transition-colors",
-                darkMode
-                  ? "border-gray-700 bg-gray-950 text-gray-200 hover:bg-gray-800"
-                  : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
-              )}
-            >
-              {showTimelineNotes ? "Hide Notes" : "Show Notes"}
-            </button>
-          )}
         </div>
+        {!editingEventId && events.length > 0 && (
+          <Button
+            data-walkthrough="start-continued-stay"
+            disabled={isSavingEvent}
+            onClick={onStartContinuedStay}
+          >
+            Start Continued Stay
+          </Button>
+        )}
       </div>
 
-      <div
-        className={cn(
-          "mb-3 rounded-xl border px-4 py-3 text-sm",
-          editingEventId
-            ? darkMode
-              ? "border-blue-900/70 bg-blue-950/40 text-blue-200"
-              : "border-blue-200 bg-blue-50 text-blue-700"
-            : darkMode
-            ? "border-gray-800 bg-gray-950 text-gray-400"
-            : "border-gray-200 bg-white text-gray-600"
-        )}
-      >
+      <Notice>
         {editingEventId
           ? "Editing timeline event. Save changes or cancel edit before adding another event."
           : "Add a timeline event using the real request or outcome date, not necessarily today’s date."}
-      </div>
+      </Notice>
 
-      {!editingEventId && sortedEvents.length > 0 && (
-        <div className="mb-3 space-y-2">
-          <p
-            className={cn(
-              "text-xs",
-              darkMode ? "text-gray-400" : "text-gray-600"
-            )}
-          >
-            Quick actions can reuse the latest timeline event date for continued
-            stays or payer responses.
-          </p>
-
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              data-walkthrough="start-continued-stay"
-              onClick={onStartContinuedStay}
-              className={cn(
-                "rounded-lg border px-3 py-2 text-xs font-medium transition-colors",
-                darkMode
-                  ? "border-blue-800 bg-blue-950/40 text-blue-200 hover:bg-blue-900/50"
-                  : "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
-              )}
-            >
-              Start Continued Stay
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="grid gap-3 md:grid-cols-4">
-        <div>
-          <label
-            className={cn(
-              "mb-1 block text-xs font-medium",
-              darkMode ? "text-gray-300" : "text-gray-600"
-            )}
-          >
-            Event Date
+      <fieldset disabled={isSavingEvent} className="min-w-0 space-y-3">
+        <legend className="mb-2 text-sm font-semibold">
+          {editingEventId ? "Edit timeline event" : "New timeline event"}
+        </legend>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <label className="min-w-0">
+            <span className={labelClass}>Event Date</span>
+            <input
+              type="date"
+              className={inputClass}
+              value={eventForm.eventDate}
+              onChange={(event) =>
+                onEventFieldChange("eventDate", event.target.value)
+              }
+            />
           </label>
-          <input
-            type="date"
-            value={eventForm.eventDate}
-            onChange={(event) =>
-              onEventFieldChange("eventDate", event.target.value)
-            }
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none transition-colors",
-              darkMode
-                ? "border-gray-700 bg-gray-950 text-gray-100 focus:border-blue-500"
-                : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
-            )}
-          />
-        </div>
-
-        <div>
-          <label
-            className={cn(
-              "mb-1 block text-xs font-medium",
-              darkMode ? "text-gray-300" : "text-gray-600"
-            )}
-          >
-            Time Optional
+          <label className="min-w-0">
+            <span className={labelClass}>Time Optional</span>
+            <input
+              type="time"
+              className={inputClass}
+              value={eventForm.eventTime}
+              onChange={(event) =>
+                onEventFieldChange("eventTime", event.target.value)
+              }
+            />
           </label>
-          <input
-            type="time"
-            value={eventForm.eventTime}
-            onChange={(event) =>
-              onEventFieldChange("eventTime", event.target.value)
-            }
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none transition-colors",
-              darkMode
-                ? "border-gray-700 bg-gray-950 text-gray-100 focus:border-blue-500"
-                : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
-            )}
-          />
-        </div>
-
-        <div>
-          <label
-            className={cn(
-              "mb-1 block text-xs font-medium",
-              darkMode ? "text-gray-300" : "text-gray-600"
-            )}
-          >
-            Event Type
-          </label>
-          <select
+          <SelectField
+            label="Event Type"
             data-walkthrough="timeline-event-type"
             value={eventForm.eventType}
             onChange={(event) =>
               onEventFieldChange("eventType", event.target.value)
             }
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none transition-colors",
-              darkMode
-                ? "border-gray-700 bg-gray-950 text-gray-100 focus:border-blue-500"
-                : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
-            )}
           >
             {EVENT_TYPES.map((eventType) => (
               <option key={eventType} value={eventType}>
                 {eventType}
               </option>
             ))}
-          </select>
-        </div>
-
-        <div>
-          <label
-            className={cn(
-              "mb-1 block text-xs font-medium",
-              darkMode ? "text-gray-300" : "text-gray-600"
-            )}
-          >
-            Outcome / Result
-          </label>
-          <select
+          </SelectField>
+          <SelectField
+            label="Outcome / Result"
             value={eventForm.outcome}
             onChange={(event) =>
               onEventFieldChange("outcome", event.target.value)
             }
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none transition-colors",
-              darkMode
-                ? "border-gray-700 bg-gray-950 text-gray-100 focus:border-blue-500"
-                : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
-            )}
           >
             {OUTCOMES.map((outcome) => (
               <option key={outcome || "none"} value={outcome}>
                 {outcome || "None"}
               </option>
             ))}
-          </select>
+          </SelectField>
         </div>
-      </div>
-
-      <div className="mt-3 grid gap-3 md:grid-cols-5">
-        <div>
-          <label
-            className={cn(
-              "mb-1 block text-xs font-medium",
-              darkMode ? "text-gray-300" : "text-gray-600"
-            )}
-          >
-            Start Date
-          </label>
-          <input
-            type="date"
-            value={eventForm.authStartDate}
-            disabled={isTerminalOutcome}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          {(
+            [
+              ["Start Date", "authStartDate", "date"],
+              ["End Date", "authEndDate", "date"],
+              ["Next Review", "reviewDueDate", "date"],
+              ["Requested", "requestedDays", "number"],
+              ["Approved", "approvedDays", "number"],
+            ] as const
+          ).map(([label, field, type]) => (
+            <label key={field} className="min-w-0">
+              <span className={labelClass}>{label}</span>
+              <input
+                type={type}
+                min={type === "number" ? "0" : undefined}
+                className={inputClass}
+                value={eventForm[field]}
+                disabled={isTerminalOutcome}
+                onChange={(event) =>
+                  onEventFieldChange(field, event.target.value)
+                }
+              />
+            </label>
+          ))}
+        </div>
+        <label className="block">
+          <span className={labelClass}>Timeline Notes</span>
+          <textarea
+            className={inputClass}
+            rows={3}
+            value={eventForm.notes}
             onChange={(event) =>
-              onEventFieldChange("authStartDate", event.target.value)
+              onEventFieldChange("notes", event.target.value)
             }
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-              darkMode
-                ? "border-gray-700 bg-gray-950 text-gray-100 focus:border-blue-500"
-                : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
-            )}
           />
-        </div>
-
-        <div>
-          <label
-            className={cn(
-              "mb-1 block text-xs font-medium",
-              darkMode ? "text-gray-300" : "text-gray-600"
-            )}
-          >
-            End Date
-          </label>
-          <input
-            type="date"
-            value={eventForm.authEndDate}
-            disabled={isTerminalOutcome}
-            onChange={(event) =>
-              onEventFieldChange("authEndDate", event.target.value)
-            }
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-              darkMode
-                ? "border-gray-700 bg-gray-950 text-gray-100 focus:border-blue-500"
-                : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
-            )}
-          />
-        </div>
-
-        <div>
-          <label
-            className={cn(
-              "mb-1 block text-xs font-medium",
-              darkMode ? "text-gray-300" : "text-gray-600"
-            )}
-          >
-            Next Review
-          </label>
-          <input
-            type="date"
-            value={eventForm.reviewDueDate}
-            disabled={isTerminalOutcome}
-            onChange={(event) =>
-              onEventFieldChange("reviewDueDate", event.target.value)
-            }
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-              darkMode
-                ? "border-gray-700 bg-gray-950 text-gray-100 focus:border-blue-500"
-                : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
-            )}
-          />
-        </div>
-
-        <div>
-          <label
-            className={cn(
-              "mb-1 block text-xs font-medium",
-              darkMode ? "text-gray-300" : "text-gray-600"
-            )}
-          >
-            Requested
-          </label>
-          <input
-            type="number"
-            min="0"
-            value={eventForm.requestedDays}
-            disabled={isTerminalOutcome}
-            onChange={(event) =>
-              onEventFieldChange("requestedDays", event.target.value)
-            }
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-              darkMode
-                ? "border-gray-700 bg-gray-950 text-gray-100 focus:border-blue-500"
-                : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
-            )}
-          />
-        </div>
-
-        <div>
-          <label
-            className={cn(
-              "mb-1 block text-xs font-medium",
-              darkMode ? "text-gray-300" : "text-gray-600"
-            )}
-          >
-            Approved
-          </label>
-          <input
-            type="number"
-            min="0"
-            value={eventForm.approvedDays}
-            disabled={isTerminalOutcome}
-            onChange={(event) =>
-              onEventFieldChange("approvedDays", event.target.value)
-            }
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-              darkMode
-                ? "border-gray-700 bg-gray-950 text-gray-100 focus:border-blue-500"
-                : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
-            )}
-          />
-        </div>
-      </div>
-
-      <div className="mt-3">
-        <label
-          className={cn(
-            "mb-1 block text-xs font-medium",
-            darkMode ? "text-gray-300" : "text-gray-600"
-          )}
-        >
-          Timeline Notes
         </label>
-        <textarea
-          value={eventForm.notes}
-          onChange={(event) => onEventFieldChange("notes", event.target.value)}
-          placeholder="Example: Insurance denied auth as not medically necessary. Peer review available at 555-555-5555."
-          rows={3}
-          className={cn(
-            "w-full rounded-lg border px-3 py-2 text-sm outline-none transition-colors",
-            darkMode
-              ? "border-gray-700 bg-gray-950 text-gray-100 placeholder:text-gray-500 focus:border-blue-500"
-              : "border-gray-300 bg-white text-gray-900 placeholder:text-gray-400 focus:border-blue-500"
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            variant="primary"
+            data-walkthrough="save-timeline-event"
+            disabled={saveDisabled}
+            onClick={() => handleSubmitEvent()}
+          >
+            {isSavingEvent
+              ? "Saving Event..."
+              : editingEventId
+              ? "Save Timeline Event"
+              : "+ Add Timeline Event"}
+          </Button>
+          <Button
+            disabled={saveDisabled}
+            onClick={() => handleSubmitEvent(true)}
+          >
+            {isSavingEvent ? "Saving Event..." : "Save Event & Return"}
+          </Button>
+          {editingEventId && (
+            <Button onClick={onCancelEditEvent}>Cancel Edit</Button>
+          )}
+        </div>
+      </fieldset>
+
+      <div className="space-y-3 border-t border-[var(--cqf-border)] pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold">Timeline Events</h3>
+            <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+              Most recent events first.
+            </p>
+          </div>
+          {hasTimelineNotes && (
+            <Button onClick={() => setShowTimelineNotes((current) => !current)}>
+              {showTimelineNotes ? "Hide Notes" : "Show Notes"}
+            </Button>
+          )}
+        </div>
+        <AuthorizationTimelineHistory
+          events={events}
+          authorizationLoc={authorizationLoc}
+          showNotes={showTimelineNotes}
+          editingEventId={editingEventId}
+          emptyMessage="No timeline events added yet."
+          onManageDenialFollowUp={isSavingEvent ? undefined : onManageDenialFollowUp}
+          renderActions={(event) => (
+            <>
+              <Button disabled={isSavingEvent} onClick={() => onStartEditEvent(event)}>
+                {editingEventId === event.id ? "Editing" : "Edit"}
+              </Button>
+              {confirmingDeleteEventId === event.id ? (
+                <>
+                  <span className="text-xs text-[color:var(--cqf-text-secondary)]">
+                    Delete?
+                  </span>
+                  <Button
+                    variant="danger"
+                    disabled={isSavingEvent}
+                    onClick={() => onConfirmDeleteEvent(event.id)}
+                  >
+                    Yes
+                  </Button>
+                  <Button disabled={isSavingEvent} onClick={onCancelDeleteEvent}>No</Button>
+                </>
+              ) : (
+                <Button
+                  variant="danger"
+                  disabled={isSavingEvent}
+                  onClick={() => onStartDeleteEvent(event.id)}
+                >
+                  Delete
+                </Button>
+              )}
+            </>
           )}
         />
       </div>
-
-      <div className="mt-3 flex justify-end">
-        <button
-          type="button"
-          data-walkthrough="save-timeline-event"
-          onClick={() => handleSubmitEvent()}
-          disabled={isSavingEvent || !eventForm.eventDate.trim()}
-          className={cn(
-            "inline-flex items-center rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed",
-            darkMode
-              ? "bg-blue-600 text-white hover:bg-blue-500 disabled:bg-gray-700 disabled:text-gray-400"
-              : "bg-blue-600 text-white hover:bg-blue-700 disabled:bg-gray-300 disabled:text-gray-500"
-          )}
-        >
-          {isSavingEvent
-            ? "Saving Event..."
-            : editingEventId
-            ? "Save Timeline Event"
-            : "+ Add Timeline Event"}
-            
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleSubmitEvent(true)}
-          disabled={isSavingEvent || !eventForm.eventDate.trim()}
-          className={cn(
-            "ml-3 inline-flex items-center rounded-lg border px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-            darkMode
-              ? "border-blue-800 bg-blue-950/40 text-blue-200 hover:bg-blue-900/50"
-              : "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
-          )}
-        >
-          {isSavingEvent ? "Saving Event..." : "Save Event & Return"}
-        </button>
-
-        {editingEventId && (
-          <button
-            type="button"
-            onClick={onCancelEditEvent}
-            className={cn(
-              "ml-3 inline-flex items-center rounded-lg px-4 py-2 text-sm font-medium transition-colors",
-              darkMode
-                ? "text-gray-300 hover:bg-gray-800"
-                : "text-gray-700 hover:bg-gray-100"
-            )}
-          >
-            Cancel Edit
-          </button>
-        )}
-      </div>
-
-      <div className="mt-5 space-y-3">
-        {sortedEvents.length === 0 ? (
-          <p
-            className={cn(
-              "text-sm",
-              darkMode ? "text-gray-400" : "text-gray-500"
-            )}
-          >
-            No timeline events added yet.
-          </p>
-        ) : (
-          sortedEvents.map((event) => {
-            const eventIsTerminal = [
-              "Completed",
-              "Discharged",
-              "No PA Required",
-            ].includes(event.outcome);
-
-            return (
-              <div
-                key={event.id}
-                className={cn(
-                  "rounded-xl border p-3",
-                  editingEventId === event.id
-                    ? darkMode
-                      ? "border-blue-800 bg-blue-950/30"
-                      : "border-blue-300 bg-blue-50"
-                    : darkMode
-                    ? "border-gray-700 bg-gray-950"
-                    : "border-gray-200 bg-white"
-                )}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div
-                      className={cn(
-                        "text-sm font-semibold",
-                        darkMode ? "text-gray-100" : "text-gray-900"
-                      )}
-                    >
-                      {getTimelineEventTitle(event)}
-                    </div>
-                    <div
-                      className={cn(
-                        "mt-1 text-xs",
-                        darkMode ? "text-gray-400" : "text-gray-500"
-                      )}
-                    >
-                      {formatEventTimestamp(event.eventDate, event.eventTime)}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => onStartEditEvent(event)}
-                      className={cn(
-                        "text-xs font-medium transition-colors",
-                        darkMode
-                          ? "text-blue-400 hover:text-blue-300"
-                          : "text-blue-600 hover:text-blue-700"
-                      )}
-                    >
-                      {editingEventId === event.id ? "Editing" : "Edit"}
-                    </button>
-
-                    {confirmingDeleteEventId === event.id ? (
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={cn(
-                            "text-xs",
-                            darkMode ? "text-gray-400" : "text-gray-500"
-                          )}
-                        >
-                          Delete?
-                        </span>
-
-                        <button
-                          type="button"
-                          onClick={() => onConfirmDeleteEvent(event.id)}
-                          className={cn(
-                            "text-xs font-medium transition-colors",
-                            darkMode
-                              ? "text-red-400 hover:text-red-300"
-                              : "text-red-600 hover:text-red-700"
-                          )}
-                        >
-                          Yes
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={onCancelDeleteEvent}
-                          className={cn(
-                            "text-xs font-medium transition-colors",
-                            darkMode
-                              ? "text-gray-400 hover:text-gray-300"
-                              : "text-gray-600 hover:text-gray-800"
-                          )}
-                        >
-                          No
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onStartDeleteEvent(event.id)}
-                        className={cn(
-                          "text-xs font-medium transition-colors",
-                          darkMode
-                            ? "text-red-400 hover:text-red-300"
-                            : "text-red-600 hover:text-red-700"
-                        )}
-                      >
-                        Delete
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {!eventIsTerminal &&
-                  (event.authStartDate ||
-                    event.authEndDate ||
-                    event.reviewDueDate ||
-                    event.requestedDays > 0 ||
-                    event.approvedDays > 0) && (
-                    <div
-                      className={cn(
-                        "mt-3 grid gap-2 rounded-lg border p-3 text-xs md:grid-cols-5",
-                        darkMode
-                          ? "border-gray-800 bg-gray-900 text-gray-300"
-                          : "border-gray-200 bg-gray-50 text-gray-700"
-                      )}
-                    >
-                      <div>
-                        <span className="font-semibold">Start:</span>{" "}
-                        {event.authStartDate || "—"}
-                      </div>
-                      <div>
-                        <span className="font-semibold">End:</span>{" "}
-                        {event.authEndDate || "—"}
-                      </div>
-                      <div>
-                        <span className="font-semibold">Next Review:</span>{" "}
-                        {event.reviewDueDate || "—"}
-                      </div>
-                      <div>
-                        <span className="font-semibold">Requested:</span>{" "}
-                        {event.requestedDays || "—"}
-                      </div>
-                      <div>
-                        <span className="font-semibold">Approved:</span>{" "}
-                        {event.approvedDays || "—"}
-                      </div>
-                    </div>
-                  )}
-
-                {showTimelineNotes && event.notes ? (
-                  <p
-                    className={cn(
-                      "mt-2 whitespace-pre-wrap text-sm",
-                      darkMode ? "text-gray-300" : "text-gray-700"
-                    )}
-                  >
-                    {event.notes}
-                  </p>
-                ) : null}
-                {onManageDenialFollowUp && isDeniedTimelineEvent(event) && (
-                  <div className="mt-3">
-                    <button
-                      type="button"
-                      onClick={onManageDenialFollowUp}
-                      className={cn(
-                        "rounded-lg border px-3 py-2 text-xs font-medium transition-colors",
-                        darkMode
-                          ? "border-amber-800 bg-amber-950/30 text-amber-200 hover:bg-amber-900/40"
-                          : "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
-                      )}
-                    >
-                      Track Denial / P2P / Retro
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
-    </div>
+    </section>
   );
 }

@@ -250,3 +250,31 @@ def add_retro_review_context_columns(conn: Any) -> None:
                 f"ALTER TABLE auth_decision_snapshots "
                 f"ADD COLUMN {column_name} {definition}"
             )
+
+
+def add_authorization_query_indexes(conn: Any) -> None:
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_auth_events_auth_date
+        ON auth_events (auth_id, event_date)
+        """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_auth_documents_auth_assessment
+        ON auth_documents (auth_id, assessment_id)
+        """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_clinical_assessments_auth_date
+        ON clinical_assessments (auth_id, assessed_at)
+        """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_auth_loc_episodes_auth_start
+        ON auth_loc_episodes (auth_id, started_at)
+        """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_auth_decision_snapshots_auth_date
+        ON auth_decision_snapshots (auth_id, COALESCE(follow_up_decision_at, decision_at))
+        """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_auth_decision_snapshots_follow_up_root
+        ON auth_decision_snapshots (root_snapshot_id)
+        WHERE snapshot_role = 'follow_up'
+        """)

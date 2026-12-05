@@ -1,5 +1,54 @@
 # CareQFlow Command Reference
 
+<details>
+<summary>On this page</summary>
+
+- [Local Development](#local-development)
+- [Start the Backend Development Server](#start-the-backend-development-server)
+- [Start the Frontend Development Server](#start-the-frontend-development-server)
+- [Stop Local Development Servers](#stop-local-development-servers)
+- [Running Development and Installed Services](#running-development-and-installed-services)
+- [Create a Development Admin User](#create-a-development-admin-user)
+- [Backend Tests](#backend-tests)
+- [Ruff](#ruff)
+- [Backend Security Checks](#backend-security-checks)
+- [Frontend Tests and Build](#frontend-tests-and-build)
+- [Full Local Validation](#full-local-validation)
+- [Release Version](#release-version)
+- [Build the Frontend for Packaging](#build-the-frontend-for-packaging)
+- [Build the Windows Installer Payload](#build-the-windows-installer-payload)
+- [Compile the Windows Installer](#compile-the-windows-installer)
+- [Validate the Windows Release Package](#validate-the-windows-release-package)
+- [Run the Windows Installer](#run-the-windows-installer)
+- [Installed Windows Services](#installed-windows-services)
+- [Installed Windows Application](#installed-windows-application)
+- [First-Time Admin Setup on Windows](#first-time-admin-setup-on-windows)
+- [Windows Installer Logs](#windows-installer-logs)
+- [Verify Packaged Browser Security Headers](#verify-packaged-browser-security-headers)
+- [Generate a Windows Installer Checksum](#generate-a-windows-installer-checksum)
+- [Direct Windows Installer Engine Validation](#direct-windows-installer-engine-validation)
+- [Windows Upgrade Recovery Records](#windows-upgrade-recovery-records)
+- [Windows Backup Commands](#windows-backup-commands)
+- [Build the Linux Release Package](#build-the-linux-release-package)
+- [Extract a Linux Release Package](#extract-a-linux-release-package)
+- [Install CareQFlow on Linux](#install-careqflow-on-linux)
+- [Upgrade CareQFlow on Linux](#upgrade-careqflow-on-linux)
+- [Repair CareQFlow on Linux](#repair-careqflow-on-linux)
+- [Roll Back a Failed CareQFlow Upgrade on Linux](#roll-back-a-failed-careqflow-upgrade-on-linux)
+- [Uninstall CareQFlow on Linux](#uninstall-careqflow-on-linux)
+- [Linux Service Status](#linux-service-status)
+- [Linux Logs](#linux-logs)
+- [Linux Health Checks](#linux-health-checks)
+- [Linux First-Time Admin Setup](#linux-first-time-admin-setup)
+- [Common Development and Production URLs](#common-development-and-production-urls)
+- [Common Windows Paths](#common-windows-paths)
+- [Common Linux Paths](#common-linux-paths)
+- [Review Release Licensing](#review-release-licensing)
+- [Git Review Commands](#git-review-commands)
+- [Do Not Commit Local Artifacts](#do-not-commit-local-artifacts)
+
+</details>
+
 This reference collects commonly used commands for CareQFlow development, testing, packaging, release preparation, and installed-service validation.
 
 Run commands from the repository root unless a section says otherwise.
@@ -163,49 +212,17 @@ A user created against a development database does not automatically exist in a 
 From the repository root:
 
 ```powershell
-pytest backend\tests -n auto -q
+pytest backend/tests -n auto -q; if ($LASTEXITCODE -eq 0) { ruff check backend/authstatus_api backend/scripts backend/tests --fix } else { throw "Backend tests failed." }
 ```
 
-From the `backend` directory:
-
-```powershell
-pytest tests -n auto -q
-```
-
-Run a targeted test module:
-
-```powershell
-pytest tests\security\test_security_routes.py -q
-```
-
-Run a targeted test:
-
-```powershell
-pytest tests\security\test_security_routes.py::test_me_returns_current_user -q
-```
-
-Common targeted suites:
-
-```powershell
-pytest tests\security -q
-pytest tests\governance -q
-pytest tests\pdf_intake -q
-pytest tests\backups -q
-pytest tests\authorizations -q
-```
+For focused tests, substitute the relevant `backend/tests` subdirectory or test file.
 
 ## Ruff
 
-From the repository root:
+The combined command runs Ruff only after pytest succeeds. For a lint-only check:
 
 ```powershell
-ruff check backend\authstatus_api backend\tests --fix
-```
-
-From the `backend` directory:
-
-```powershell
-ruff check authstatus_api tests --fix
+ruff check backend/authstatus_api backend/scripts backend/tests --fix
 ```
 
 ## Backend Security Checks
@@ -227,54 +244,39 @@ python -m pip_audit -r backend\requirements.txt
 From the repository root:
 
 ```powershell
-npm --prefix frontend test
+Push-Location frontend; try { & .\node_modules\.bin\tsc.cmd --noEmit; if ($LASTEXITCODE -ne 0) { throw "TypeScript validation failed." }; & .\node_modules\.bin\vitest.cmd run; if ($LASTEXITCODE -ne 0) { throw "Frontend tests failed." }; & .\node_modules\.bin\vite.cmd build; if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." } } finally { Pop-Location }
 ```
 
-Run the frontend production build:
+Use `npm.cmd ci` from `frontend` to reproduce locked dependencies. For a registry that does not expose npm audit, the official advisory endpoint can be queried without changing the install registry:
 
 ```powershell
-npm --prefix frontend run build
-```
-
-Run the frontend dependency audit:
-
-```powershell
-npm --prefix frontend audit
-```
-
-From the `frontend` directory, the equivalent commands are:
-
-```powershell
-npm test
-npm run build
-npm audit
-```
-
-Watch tests during frontend development:
-
-```powershell
-npm run test:watch
+Push-Location frontend; try { npm.cmd audit --registry=https://registry.npmjs.org/ } finally { Pop-Location }
 ```
 
 ## Full Local Validation
 
-A typical source validation run is:
+From the repository root, with the backend virtual environment active:
 
 ```powershell
-pytest backend\tests -n auto -q
-ruff check backend\authstatus_api backend\tests --fix
-npm --prefix frontend test
-npm --prefix frontend run build
+pytest backend/tests -n auto -q; if ($LASTEXITCODE -eq 0) { ruff check backend/authstatus_api backend/scripts backend/tests --fix } else { throw "Backend tests failed." }
 ```
 
-For release work, also run the project's dependency and security checks as required by the release process.
-
-Review the working tree afterward:
+Frontend (after installing locked dependencies):
 
 ```powershell
-git status --short
-git diff
+Push-Location frontend; try { & .\node_modules\.bin\tsc.cmd --noEmit; if ($LASTEXITCODE -ne 0) { throw "TypeScript validation failed." }; & .\node_modules\.bin\vitest.cmd run; if ($LASTEXITCODE -ne 0) { throw "Frontend tests failed." }; & .\node_modules\.bin\vite.cmd build; if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." } } finally { Pop-Location }
 ```
+
+For Linux, use the equivalent commands from the repository root:
+
+```bash
+pytest backend/tests -n auto -q && ruff check backend/authstatus_api backend/scripts backend/tests --fix
+(cd frontend && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/vitest run && ./node_modules/.bin/vite build)
+```
+
+Run focused tests during development and full validation before release. Review the working tree after automated fixes.
+
+Run the relevant security scans and `git diff --check` before release.
 
 ## Release Version
 
@@ -283,10 +285,10 @@ CareQFlow keeps the application release version in several backend and deploymen
 Use the repository release-version helper rather than editing those locations individually:
 
 ```powershell
-.\deployment\bump-version.ps1 -Version 0.7.1
+.\deployment\bump-version.ps1 -Version 0.7.2
 ```
 
-Replace `0.7.1` with the intended release version when preparing a later release.
+Replace `0.7.2` with the intended release version when preparing a later release.
 
 The script updates the controlled release-version declarations used by:
 
@@ -351,10 +353,10 @@ After the Windows payload has been built:
     ".\deployment\windows\installer\CareQueue.iss"
 ```
 
-For CareQFlow `0.7.1`, the resulting installer is:
+For CareQFlow `0.7.2`, the resulting installer is:
 
 ```text
-build\windows\installer\CareQFlow-Setup-0.7.1.exe
+build\windows\installer\CareQFlow-Setup-0.7.2.exe
 ```
 
 Future releases use the version configured by the release-version tooling.
@@ -375,16 +377,16 @@ Use this validation before publishing the Windows release artifact.
 
 ## Run the Windows Installer
 
-For CareQFlow `0.7.1`:
+For CareQFlow `0.7.2`:
 
 ```powershell
-.\build\windows\installer\CareQFlow-Setup-0.7.1.exe
+.\build\windows\installer\CareQFlow-Setup-0.7.2.exe
 ```
 
 An explicit invocation path can also be used:
 
 ```powershell
-& ".\build\windows\installer\CareQFlow-Setup-0.7.1.exe"
+& ".\build\windows\installer\CareQFlow-Setup-0.7.2.exe"
 ```
 
 The installer requires administrator elevation because it installs Windows services and writes to protected locations.
@@ -536,31 +538,31 @@ Permissions-Policy
 
 ## Generate a Windows Installer Checksum
 
-For CareQFlow `0.7.1`:
+For CareQFlow `0.7.2`:
 
 ```powershell
 Get-FileHash `
     -Algorithm SHA256 `
-    ".\build\windows\installer\CareQFlow-Setup-0.7.1.exe" |
+    ".\build\windows\installer\CareQFlow-Setup-0.7.2.exe" |
 ForEach-Object {
-    "$($_.Hash)  CareQFlow-Setup-0.7.1.exe"
+    "$($_.Hash)  CareQFlow-Setup-0.7.2.exe"
 } |
 Set-Content `
     -Encoding ASCII `
-    ".\build\windows\installer\CareQFlow-Setup-0.7.1.exe.sha256"
+    ".\build\windows\installer\CareQFlow-Setup-0.7.2.exe.sha256"
 ```
 
 Verify it:
 
 ```powershell
 $expectedHash = (
-    Get-Content ".\build\windows\installer\CareQFlow-Setup-0.7.1.exe.sha256"
+    Get-Content ".\build\windows\installer\CareQFlow-Setup-0.7.2.exe.sha256"
 ).Split(" ")[0]
 
 $actualHash = (
     Get-FileHash `
         -Algorithm SHA256 `
-        ".\build\windows\installer\CareQFlow-Setup-0.7.1.exe"
+        ".\build\windows\installer\CareQFlow-Setup-0.7.2.exe"
 ).Hash
 
 $actualHash -eq $expectedHash
@@ -668,7 +670,7 @@ npm --prefix frontend run build
 Then build the Linux archive:
 
 ```powershell
-.\deployment\linux\installer\build-payload.ps1 -Version 0.7.1
+.\deployment\linux\installer\build-payload.ps1 -Version 0.7.2
 ```
 
 Because the release script also has a version default, after the repository has been bumped to the intended version this can be shortened to:
@@ -677,10 +679,10 @@ Because the release script also has a version default, after the repository has 
 .\deployment\linux\installer\build-payload.ps1
 ```
 
-For CareQFlow `0.7.1`, the artifact is:
+For CareQFlow `0.7.2`, the artifact is:
 
 ```text
-build\linux\installer\CareQFlow-Linux-Setup-0.7.1.tar.gz
+build\linux\installer\CareQFlow-Linux-Setup-0.7.2.tar.gz
 ```
 
 The build script reports the resulting package path, size, and SHA256 value.
@@ -691,7 +693,7 @@ On the Linux target:
 
 ```bash
 mkdir carequeue-installer
-tar -xzf CareQFlow-Linux-Setup-0.7.1.tar.gz \
+tar -xzf CareQFlow-Linux-Setup-0.7.2.tar.gz \
   -C carequeue-installer
 cd carequeue-installer
 ```

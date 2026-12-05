@@ -1,8 +1,14 @@
 import { KeyRound } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 
 import { changePassword } from "../../api/security";
-import { cn } from "../../utils/cn";
+import { Button } from "../ui/Button";
+import { Notice } from "../ui/Notice";
+import {
+  securityCardClassName,
+  securityIconClassName,
+  securityInputClassName,
+} from "./securityStyles";
 
 interface ChangePasswordCardProps {
   darkMode: boolean;
@@ -19,7 +25,7 @@ export function ChangePasswordCard({
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
 
@@ -54,30 +60,20 @@ export function ChangePasswordCard({
 
   return (
     <section
-      className={cn(
-        "rounded-xl border p-5 shadow-sm",
-        darkMode ? "border-gray-800 bg-gray-900" : "border-gray-200 bg-white"
-      )}
+      data-cqf-theme={darkMode ? "dark" : "light"}
+      className={securityCardClassName}
     >
       <div className="mb-4 flex items-start gap-3">
         <div
-          className={cn(
-            "rounded-lg p-2",
-            darkMode
-              ? "bg-blue-950/50 text-blue-400"
-              : "bg-blue-50 text-blue-600"
-          )}
+          className={securityIconClassName}
         >
-          <KeyRound className="h-5 w-5" />
+          <KeyRound aria-hidden="true" className="h-4 w-4" />
         </div>
 
         <div>
-          <h3 className="text-lg font-semibold">Change Password</h3>
+          <h3 className="text-base font-semibold">Change Password</h3>
           <p
-            className={cn(
-              "mt-1 text-sm",
-              darkMode ? "text-gray-400" : "text-gray-600"
-            )}
+            className="mt-1 text-[13px] text-[color:var(--cqf-text-secondary)]"
           >
             Changing your password signs you out of all active CareQFlow
             sessions.
@@ -89,7 +85,7 @@ export function ChangePasswordCard({
         <div>
           <label
             htmlFor="settings-current-password"
-            className="mb-1 block text-sm font-medium"
+            className="mb-1 block text-[13px] font-medium"
           >
             Current password
           </label>
@@ -102,19 +98,14 @@ export function ChangePasswordCard({
             onChange={(event) => setCurrentPassword(event.target.value)}
             disabled={isSubmitting}
             required
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60",
-              darkMode
-                ? "border-gray-700 bg-gray-950 text-gray-100"
-                : "border-gray-300 bg-white text-gray-900"
-            )}
+            className={`w-full ${securityInputClassName}`}
           />
         </div>
 
         <div>
           <label
             htmlFor="settings-new-password"
-            className="mb-1 block text-sm font-medium"
+            className="mb-1 block text-[13px] font-medium"
           >
             New password
           </label>
@@ -127,19 +118,14 @@ export function ChangePasswordCard({
             onChange={(event) => setNewPassword(event.target.value)}
             disabled={isSubmitting}
             required
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60",
-              darkMode
-                ? "border-gray-700 bg-gray-950 text-gray-100"
-                : "border-gray-300 bg-white text-gray-900"
-            )}
+            className={`w-full ${securityInputClassName}`}
           />
         </div>
 
         <div>
           <label
             htmlFor="settings-confirm-password"
-            className="mb-1 block text-sm font-medium"
+            className="mb-1 block text-[13px] font-medium"
           >
             Confirm new password
           </label>
@@ -152,31 +138,21 @@ export function ChangePasswordCard({
             onChange={(event) => setConfirmedPassword(event.target.value)}
             disabled={isSubmitting}
             required
-            className={cn(
-              "w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60",
-              darkMode
-                ? "border-gray-700 bg-gray-950 text-gray-100"
-                : "border-gray-300 bg-white text-gray-900"
-            )}
+            className={`w-full ${securityInputClassName}`}
           />
         </div>
 
         {error && (
-          <p
-            role="alert"
-            className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500"
-          >
-            {error}
-          </p>
+          <Notice tone="danger">{error}</Notice>
         )}
 
-        <button
+        <Button
           type="submit"
           disabled={isSubmitting}
-          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+          variant="primary"
         >
           {isSubmitting ? "Changing password..." : "Change password"}
-        </button>
+        </Button>
       </form>
     </section>
   );

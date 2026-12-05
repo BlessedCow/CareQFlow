@@ -1,21 +1,5 @@
-import {
-  Activity,
-  AlertTriangle,
-  BarChart3,
-  Bell,
-  CalendarDays,
-  FileText,
-  Archive,
-  LayoutDashboard,
-  LogOut,
-  Moon,
-  ScrollText,
-  ServerCog,
-  Settings,
-  Sun,
-  Users,
-} from "lucide-react";
-import type { ReactNode } from "react";
+import { Activity, BellRing, LogOut, Moon, Sun } from "lucide-react";
+import type { ReactNode, Ref } from "react";
 import type { AppPage } from "../../types/navigation";
 import { cn } from "../../utils/cn";
 import type { CurrentUser } from "../../api/security";
@@ -25,81 +9,44 @@ interface AppShellProps {
   darkMode: boolean;
   currentUser: CurrentUser;
   canManageUsers: boolean;
+  hasSystemAlerts?: boolean;
   children: ReactNode;
+  workspaceRef?: Ref<HTMLElement>;
+  sessionControl?: ReactNode;
   onPageChange: (page: AppPage) => void;
   onToggleDarkMode: () => void;
+  onReplayWalkthrough?: () => void;
   onLogout: () => void;
 }
 
-const navigationItems: {
+interface NavigationItem {
   page: AppPage;
   label: string;
-  icon: typeof LayoutDashboard;
-}[] = [
-  {
-    page: "dashboard",
-    label: "Dashboard",
-    icon: LayoutDashboard,
-  },
-  {
-    page: "authorizations",
-    label: "Authorizations",
-    icon: FileText,
-  },
-  {
-    page: "voided-authorizations",
-    label: "Voided Authorizations",
-    icon: Archive,
-  },
-  {
-    page: "denials-pipeline",
-    label: "Denials / P2P / Retro",
-    icon: AlertTriangle,
-  },
-  {
-    page: "calendar",
-    label: "Calendar",
-    icon: CalendarDays,
-  },
-  {
-    page: "settings",
-    label: "Settings",
-    icon: Settings,
-  },
+}
+
+const navigationItems: NavigationItem[] = [
+  { page: "dashboard", label: "Dashboard" },
+  { page: "authorizations", label: "Authorizations" },
+  { page: "voided-authorizations", label: "Voided Authorizations" },
+  { page: "denials-pipeline", label: "Denials / P2P / Retro" },
+  { page: "calendar", label: "Calendar" },
+  { page: "notes", label: "Notes" },
 ];
 
-const denialInsightsNavigationItems: {
-  page: AppPage;
-  label: string;
-  icon: typeof LayoutDashboard;
-}[] = [
-  {
-    page: "denial-insights",
-    label: "Denial Insights",
-    icon: BarChart3,
-  },
+const denialInsightsNavigationItems: NavigationItem[] = [
+  { page: "denial-insights", label: "Denial Insights" },
 ];
 
-const adminNavigationItems: {
-  page: AppPage;
-  label: string;
-  icon: typeof LayoutDashboard;
-}[] = [
-  {
-    page: "adminUsers",
-    label: "Users",
-    icon: Users,
-  },
-  {
-    page: "adminAudit",
-    label: "Audit Log",
-    icon: ScrollText,
-  },
-  {
-    page: "adminSystem",
-    label: "System",
-    icon: ServerCog,
-  },
+const settingsNavigationItem: NavigationItem = {
+  page: "settings",
+  label: "Settings",
+};
+
+const adminNavigationItems: NavigationItem[] = [
+  { page: "adminAlerts", label: "Alerts" },
+  { page: "adminUsers", label: "Users" },
+  { page: "adminAudit", label: "Audit Log" },
+  { page: "adminSystem", label: "System" },
 ];
 
 const PAGE_TITLES: Record<AppPage, string> = {
@@ -108,7 +55,9 @@ const PAGE_TITLES: Record<AppPage, string> = {
   "voided-authorizations": "Voided Authorizations",
   "denials-pipeline": "Denials / P2P / Retro",
   calendar: "Calendar",
+  notes: "Notes",
   settings: "Settings",
+  adminAlerts: "Alerts",
   adminUsers: "Users",
   adminAudit: "Audit Log",
   adminSystem: "System",
@@ -121,13 +70,15 @@ const PAGE_DESCRIPTIONS: Record<AppPage, string> = {
   "voided-authorizations": "Search voided records and review preserved history",
   "denials-pipeline":
     "Track denials, peer reviews, appeals, and retro auth follow-up",
-  calendar: "Track review dates and LCDs",
+  calendar: "Track review dates, coverage and personal reminders",
+  notes: "Manage working notes and personal reminders",
   settings: "Configure CareQFlow preferences",
+  adminAlerts: "Review and resolve administrative system alerts",
   adminUsers: "Manage local CareQFlow users and roles",
   adminAudit: "Review recorded security and workflow activity",
   adminSystem: "Monitor health and manage encrypted restore points",
   "denial-insights":
-  "Review observed authorization decision patterns and historical associations",
+    "Review observed authorization decision patterns and historical associations",
 };
 
 export function AppShell({
@@ -135,122 +86,84 @@ export function AppShell({
   darkMode,
   currentUser,
   canManageUsers,
+  hasSystemAlerts = false,
   children,
+  workspaceRef,
+  sessionControl,
   onPageChange,
   onToggleDarkMode,
+  onReplayWalkthrough,
   onLogout,
 }: AppShellProps) {
-  const userInitials = currentUser.username.slice(0, 2).toUpperCase();
-
   const canViewDenialInsights =
     currentUser.role === "Admin" || currentUser.role === "UR";
 
+  const visibleNavigationItems = [
+    ...navigationItems,
+    ...(canViewDenialInsights ? denialInsightsNavigationItems : []),
+    settingsNavigationItem,
+    ...(canManageUsers && currentUser.role === "Admin" ? adminNavigationItems : []),
+  ];
+
+  const headerControlClassName =
+    "inline-flex min-h-9 shrink-0 items-center justify-center gap-2 " +
+    "rounded-[var(--cqf-radius-sm)] px-3 text-sm " +
+    "text-[color:var(--cqf-nav-text)] " +
+    "hover:bg-[var(--cqf-nav-hover)] " +
+    "focus-visible:outline-2 " +
+    "focus-visible:outline-offset-[-2px] " +
+    "focus-visible:outline-[color:var(--cqf-nav-text)]";
+
   return (
     <div
+      data-cqf-theme={darkMode ? "dark" : "light"}
       className={cn(
-        "flex min-h-screen font-sans",
-        darkMode ? "dark bg-gray-900 text-gray-100" : "bg-gray-50 text-gray-900"
+        "cqf-app flex h-dvh min-h-0 flex-col overflow-hidden",
+        darkMode && "dark"
       )}
     >
-      <aside
-        className={cn(
-          "hidden w-64 flex-col border-r md:flex",
-          darkMode ? "border-gray-800 bg-gray-950" : "border-gray-200 bg-white"
-        )}
-      >
-        <div className="flex h-16 items-center border-b border-inherit px-6">
-          <Activity className="mr-2 h-6 w-6 text-blue-500" />
-          <span className="text-lg font-bold tracking-wide">CareQFlow</span>
-        </div>
-        <nav className="flex-1 space-y-2 px-4 py-6">
-          {[
-            ...navigationItems,
-            ...(canViewDenialInsights ? denialInsightsNavigationItems : []),
-            ...(canManageUsers ? adminNavigationItems : []),
-          ].map((item) => {
-            const Icon = item.icon;
-            const isActive = activePage === item.page;
-
-            return (
-              <button
-                key={item.page}
-                type="button"
-                data-walkthrough={`nav-${item.page}`}
-                onClick={() => onPageChange(item.page)}
-                className={cn(
-                  "flex w-full items-center rounded-lg px-3 py-2 text-left transition-colors",
-                  isActive
-                    ? darkMode
-                      ? "bg-blue-900/20 text-blue-400"
-                      : "bg-blue-50 text-blue-600"
-                    : darkMode
-                    ? "text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-                    : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
-                )}
-              >
-                <Icon className="mr-3 h-5 w-5" />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="border-t border-inherit p-4">
-          <button
-            type="button"
-            onClick={onLogout}
-            className={cn(
-              "flex w-full items-center rounded-lg px-3 py-2 text-left transition-colors",
-              darkMode
-                ? "text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-                : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
-            )}
-          >
-            <LogOut className="mr-3 h-5 w-5" />
-            Logout
-          </button>
-        </div>
-      </aside>
-
-      <main className="flex h-screen flex-1 flex-col overflow-hidden">
-        <header
+      <header className="shrink-0">
+        <div
           className={cn(
-            "flex h-16 shrink-0 items-center justify-between border-b px-6",
-            darkMode
-              ? "border-gray-800 bg-gray-950"
-              : "border-gray-200 bg-white"
+            "flex min-h-12 flex-wrap items-center justify-between",
+            "gap-x-4 gap-y-2 px-3 py-2 sm:px-6",
+            "bg-[var(--cqf-nav-primary)]",
+            "text-[color:var(--cqf-nav-text)]"
           )}
         >
-          <div className="flex items-center md:hidden">
-            <Activity className="mr-2 h-6 w-6 text-blue-500" />
-            <span className="text-lg font-bold tracking-wide">CareQFlow</span>
-          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Activity
+              aria-hidden="true"
+              className="h-6 w-6 text-[color:var(--cqf-nav-muted)]"
+            />
 
-          <div className="hidden md:block">
-            <h1 className="text-xl font-semibold">{PAGE_TITLES[activePage]}</h1>
-            <p
+            <span className="text-lg font-semibold">CareQFlow</span>
+
+            <span
               className={cn(
-                "text-sm",
-                darkMode ? "text-gray-400" : "text-gray-600"
+                "ml-2 hidden border-l pl-3 text-xs sm:inline",
+                "border-[var(--cqf-nav-hover)]",
+                "text-[color:var(--cqf-nav-muted)]"
               )}
             >
-              {PAGE_DESCRIPTIONS[activePage]}
-            </p>
+              Utilization Review
+            </span>
           </div>
 
-          <div className="flex items-center space-x-4">
-            <button
-              type="button"
-              className={cn(
-                "rounded-full p-2 transition-colors",
-                darkMode
-                  ? "text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
-              )}
-            >
-              <Bell className="h-5 w-5" />
-            </button>
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+            {sessionControl}
 
+            {onReplayWalkthrough &&
+              currentUser.walkthrough_status !== "pending" && (
+                <button
+                  type="button"
+                  aria-label="Replay walkthrough"
+                  onClick={onReplayWalkthrough}
+                  className={headerControlClassName}
+                >
+                  Walkthrough
+                </button>
+              )}
             <button
               type="button"
               data-walkthrough="theme-toggle"
@@ -258,38 +171,118 @@ export function AppShell({
                 darkMode ? "Switch to light mode" : "Switch to dark mode"
               }
               onClick={onToggleDarkMode}
-              className={cn(
-                "rounded-full p-2 transition-colors",
-                darkMode
-                  ? "text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
-              )}
+              className={headerControlClassName}
             >
               {darkMode ? (
-                <Sun className="h-5 w-5" />
+                <Sun aria-hidden="true" className="h-4 w-4" />
               ) : (
-                <Moon className="h-5 w-5" />
+                <Moon aria-hidden="true" className="h-4 w-4" />
               )}
             </button>
 
             <div
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-500 text-sm font-semibold text-white"
-              title={`${currentUser.username} (${currentUser.role})`}
+              className={cn(
+                "min-w-0 max-w-48 border-l px-3",
+                "border-[var(--cqf-nav-hover)]"
+              )}
             >
-              {userInitials}
-            </div>
-          </div>
-        </header>
+              <p
+                className="truncate text-xs font-medium"
+                title={currentUser.username}
+              >
+                {currentUser.username}
+              </p>
 
-        <div className="flex-1 overflow-auto p-6">
-          <div
-            className={cn(
-              "mx-auto space-y-6",
-              activePage === "adminAudit" ? "max-w-[1500px]" : "max-w-7xl"
-            )}
-          >
-            {children}
+              <p className="text-xs text-[color:var(--cqf-nav-muted)]">
+                {currentUser.role}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              className={headerControlClassName}
+            >
+              <LogOut aria-hidden="true" className="h-4 w-4" />
+              Logout
+            </button>
           </div>
+        </div>
+
+        <nav
+          aria-label="Main navigation"
+          className={cn(
+            "flex flex-wrap items-stretch px-2 sm:px-4",
+            "border-b border-[var(--cqf-nav-hover)]",
+            "bg-[var(--cqf-nav-secondary)]"
+          )}
+        >
+          {visibleNavigationItems.map((item) => {
+            const isActive = activePage === item.page;
+            const showAlertIndicator = item.page === "adminAlerts" &&
+              currentUser.role === "Admin" && hasSystemAlerts;
+
+            return (
+              <button
+                key={item.page}
+                type="button"
+                data-walkthrough={`nav-${item.page}`}
+                aria-current={isActive ? "page" : undefined}
+                aria-label={showAlertIndicator ? "Alerts Pending system alerts" : undefined}
+                onClick={() => onPageChange(item.page)}
+                className={cn(
+                  "flex min-h-10 shrink-0 items-center",
+                  "whitespace-nowrap border-b-[3px] px-3",
+                  "text-[13px]",
+                  "focus-visible:outline-2",
+                  "focus-visible:outline-offset-[-3px]",
+                  "focus-visible:outline-[color:var(--cqf-nav-text)]",
+                  isActive
+                    ? cn(
+                        "border-b-[color:var(--cqf-nav-muted)]",
+                        "bg-[var(--cqf-nav-active)]",
+                        "font-semibold",
+                        "text-[color:var(--cqf-nav-text)]"
+                      )
+                    : cn(
+                        "border-b-transparent",
+                        "font-medium",
+                        "text-[color:var(--cqf-nav-muted)]",
+                        "hover:bg-[var(--cqf-nav-hover)]",
+                        "hover:text-[color:var(--cqf-nav-text)]"
+                      )
+                )}
+              >
+                {item.label}
+                {showAlertIndicator && (
+                  <span aria-hidden="true" className="ml-2 inline-flex text-amber-300" title="Pending system alerts">
+                    <BellRing aria-hidden="true" className="h-4 w-4" />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
+
+      <main ref={workspaceRef} className="min-h-0 min-w-0 flex-1 overflow-auto">
+        <div className="w-full space-y-4 px-3 py-4 sm:px-4 lg:px-6">
+          <div className="min-w-0">
+            <h1 className="text-[22px] font-semibold leading-tight">
+              {PAGE_TITLES[activePage]}
+            </h1>
+
+            <p
+              className={cn(
+                "mt-1 text-[13px]",
+                "text-[color:var(--cqf-text-secondary)]"
+              )}
+            >
+              {PAGE_DESCRIPTIONS[activePage]}
+            </p>
+          </div>
+
+          {children}
         </div>
       </main>
     </div>

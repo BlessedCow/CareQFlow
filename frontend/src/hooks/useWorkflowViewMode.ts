@@ -25,10 +25,14 @@ export function useWorkflowViewMode() {
     useState<WorkflowViewMode>(loadWorkflowViewMode);
 
   useEffect(() => {
-    window.localStorage.setItem(
-      WORKFLOW_VIEW_MODE_STORAGE_KEY,
-      workflowViewMode
-    );
+    try {
+      window.localStorage.setItem(
+        WORKFLOW_VIEW_MODE_STORAGE_KEY,
+        workflowViewMode
+      );
+    } catch {
+      // Preference persistence is best effort.
+    }
   }, [workflowViewMode]);
 
   return {

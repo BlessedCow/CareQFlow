@@ -23,6 +23,11 @@ from authstatus_api.crypto import (
     get_previous_fernet,
     rotate_encrypted_text,
 )
+from authstatus_api.notes.encryption import (
+    rotate_note_content,
+    verify_note_content_current_key,
+)
+from authstatus_api.notes.registered_name_reviews import rotate_registered_name_reviews
 from authstatus_api.persistence.connections import get_conn
 from authstatus_api.persistence.schema import init_db
 
@@ -50,6 +55,8 @@ FIELD_ROTATION_COUNT_KEYS = (
     "event_notes",
     "mfa_secrets",
     "documents",
+    "personal_notes",
+    "registered_name_reviews",
 )
 
 
@@ -450,6 +457,10 @@ def rotate_field_encryption_data() -> dict[str, int]:
             )
             counts["documents"] += 1
 
+        counts["personal_notes"] = rotate_note_content(conn)
+        verify_note_content_current_key(conn)
+        counts["registered_name_reviews"] = rotate_registered_name_reviews(conn)
+
         _verify_field_encryption_uses_current_key(
             conn,
             fields=fields,
@@ -480,6 +491,8 @@ def back_up_and_rotate_field_encryption_data(
                 "event_notes": counts["event_notes"],
                 "mfa_secrets": counts["mfa_secrets"],
                 "documents": counts["documents"],
+                "personal_notes": counts["personal_notes"],
+                "registered_name_reviews": counts["registered_name_reviews"],
             },
         )
     except Exception as exc:

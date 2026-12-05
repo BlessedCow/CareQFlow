@@ -6,6 +6,7 @@ interface SessionTimeoutManagerProps {
   darkMode: boolean;
   expiresAt: string;
   showTimer: boolean;
+  placement?: "floating" | "header";
   onSessionRenewed: (expiresAt: string) => void;
   onSessionExpired: () => void;
   onLogout: () => void;
@@ -35,6 +36,7 @@ export function SessionTimeoutManager({
   darkMode,
   expiresAt,
   showTimer,
+  placement = "floating",
   onSessionRenewed,
   onSessionExpired,
   onLogout,
@@ -106,17 +108,25 @@ export function SessionTimeoutManager({
     <>
       {showTimer && remainingSeconds > 0 && (
         <div
-          className={[
-            "fixed bottom-4 right-4 z-40 rounded-lg border px-3 py-2",
-            "text-sm font-medium shadow-lg",
-            warningVisible
-              ? darkMode
-                ? "border-amber-700 bg-amber-950 text-amber-200"
-                : "border-amber-300 bg-amber-50 text-amber-900"
-              : darkMode
-              ? "border-gray-700 bg-gray-900 text-gray-200"
-              : "border-gray-200 bg-white text-gray-700",
-          ].join(" ")}
+          className={
+            placement === "header"
+              ? [
+                  "inline-flex shrink-0 items-center whitespace-nowrap",
+                  "rounded-[var(--cqf-radius-sm)] px-2 py-1",
+                  "text-xs font-medium tabular-nums",
+                  warningVisible
+                    ? "bg-[var(--cqf-warning-surface)] text-[color:var(--cqf-warning)]"
+                    : "text-[color:var(--cqf-nav-muted)]",
+                ].join(" ")
+              : [
+                  "pointer-events-none fixed bottom-4 right-4 z-40",
+                  "rounded-[var(--cqf-radius-sm)] border px-3 py-2",
+                  "text-sm font-medium tabular-nums",
+                  warningVisible
+                    ? "border-[var(--cqf-warning)] bg-[var(--cqf-warning-surface)] text-[color:var(--cqf-warning)]"
+                    : "border-[var(--cqf-border)] bg-[var(--cqf-surface)] text-[color:var(--cqf-text)]",
+                ].join(" ")
+          }
           aria-live="polite"
         >
           Session: {formattedRemainingTime}
@@ -125,7 +135,7 @@ export function SessionTimeoutManager({
 
       {warningVisible && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="session-warning-title"

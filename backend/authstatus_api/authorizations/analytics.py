@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from authstatus_api.authorizations.mappings import auth_row_to_dict
 from authstatus_api.persistence.connections import get_conn
 from authstatus_api.persistence.schema import init_db
 
@@ -47,12 +46,11 @@ def get_analytics_summary() -> dict[str, Any]:
 
     with get_conn() as conn:
         rows = conn.execute("""
-            SELECT *
+            SELECT status, loc, auth_type, no_pa_required, waiting_on_clinicals
             FROM auths
             WHERE is_voided = 0
-            ORDER BY auth_start_date, client_name
             """).fetchall()
 
-    records = [auth_row_to_dict(row) for row in rows]
+    records = [dict(row) for row in rows]
 
     return summarize_authorizations(records)

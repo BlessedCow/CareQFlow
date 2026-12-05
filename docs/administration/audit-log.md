@@ -1,5 +1,35 @@
 # Audit Log
 
+<details>
+<summary>On this page</summary>
+
+- [Access](#access)
+- [Audit Event Endpoint](#audit-event-endpoint)
+- [Integrity Verification Endpoint](#integrity-verification-endpoint)
+- [Event Structure](#event-structure)
+- [Storage](#storage)
+- [Tamper-Evident Audit Chain](#tamper-evident-audit-chain)
+- [What Tamper-Evident Means](#what-tamper-evident-means)
+- [Ordering and Pagination](#ordering-and-pagination)
+- [Time Display](#time-display)
+- [Filters](#filters)
+- [Current Action Names](#current-action-names)
+- [Notes, Registered-Name Reviews and Authorization History](#notes-registered-name-reviews-and-authorization-history)
+- [Metadata Rules](#metadata-rules)
+- [Event Details by Workflow](#event-details-by-workflow)
+- [Prohibited Audit Content](#prohibited-audit-content)
+- [IP Address and User Agent](#ip-address-and-user-agent)
+- [Audit Log Versus Service Logs](#audit-log-versus-service-logs)
+- [Review Workflow](#review-workflow)
+- [Useful Filters](#useful-filters)
+- [Retention](#retention)
+- [Integrity Scope and Limitations](#integrity-scope-and-limitations)
+- [Current Interface Limitations](#current-interface-limitations)
+- [Common Problems](#common-problems)
+- [Development Guidance](#development-guidance)
+
+</details>
+
 CareQFlow records selected security, governance, authorization, document, timeline, user-management, registered-option, PDF-intake, backup, and recovery activity in an application audit log.
 
 The audit log supports accountability, operational review, and investigation. It is application-managed evidence and should be used alongside operating-system logs, deployment records, organizational access records, and any external monitoring required by the deployment.
@@ -368,6 +398,10 @@ recovery.cancel
 ```
 
 This list reflects the current application implementation.
+
+## Notes, Registered-Name Reviews and Authorization History
+
+Additional actions include `personal_note.create`, `personal_note.update`, `personal_note.delete`, `personal_note.read`, `personal_note.list`, `personal_note.reminders`, `personal_note.admin_list`, `personal_note.admin_delete`, `registered_name_review.create`, `registered_name_review.list`, `registered_name_review.dismiss`, `auth.void` and `auth.restore`. Note bodies and encrypted review names must not be copied into audit records. Use the actual audit-event implementation for the complete current action set.
 
 ## Metadata Rules
 

@@ -114,7 +114,7 @@ if (-not $PayloadDirectory) {
 if (-not $InstallerPath) {
     $InstallerPath = Join-Path `
         $repositoryRoot `
-        "build\windows\installer\CareQFlow-Setup-0.7.1.exe"
+        "build\windows\installer\CareQFlow-Setup-0.7.2.exe"
 }
 
 $resolvedPayloadDirectory = (

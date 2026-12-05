@@ -2678,6 +2678,115 @@ def test_current_user_exposes_walkthrough_status(client):
     assert response.json()["user"]["walkthrough_step"] is None
 
 
+@pytest.mark.parametrize(
+    ("role", "step_id"),
+    [
+        ("Admin", "admin-security-monitoring"),
+        ("UR", "denial-insights"),
+        ("Read Only", "record-review"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("completion_action", "expected_status"),
+    [
+        ("complete", "completed"),
+        ("skip", "skipped"),
+    ],
+)
+def test_role_specific_walkthrough_progress(
+    client,
+    role,
+    step_id,
+    completion_action,
+    expected_status,
+):
+    user = create_user(
+        "walkthrough-user@example.com",
+        "correct horse battery staple",
+        role=role,
+    )
+
+    other_user = create_user(
+        "other-walkthrough-user@example.com",
+        "correct horse battery staple",
+        role="UR",
+    )
+
+    update_user_walkthrough_step(
+        other_user["id"],
+        "dashboard",
+    )
+
+    headers = auth_headers_for(
+        client,
+        user["username"],
+        "correct horse battery staple",
+    )
+
+    progress_response = client.put(
+        "/api/security/walkthrough/step",
+        json={"walkthrough_step": step_id},
+        headers=headers,
+    )
+
+    assert progress_response.status_code == 200
+    assert progress_response.json() == {
+        "walkthrough_status": "pending",
+        "walkthrough_step": step_id,
+    }
+
+    current_user_response = client.get(
+        "/api/security/me",
+        headers=headers,
+    )
+
+    assert current_user_response.status_code == 200
+
+    current_user = current_user_response.json()["user"]
+
+    assert current_user["role"] == role
+    assert current_user["walkthrough_status"] == "pending"
+    assert current_user["walkthrough_step"] == step_id
+
+    completion_response = client.post(
+        f"/api/security/walkthrough/{completion_action}",
+        headers=headers,
+    )
+
+    assert completion_response.status_code == 200
+    assert completion_response.json() == {
+        "walkthrough_status": expected_status,
+        "walkthrough_step": None,
+    }
+
+    with get_conn() as conn:
+        completed_user = conn.execute(
+            """
+            SELECT walkthrough_status, walkthrough_step
+            FROM users
+            WHERE id = ?
+            """,
+            (user["id"],),
+        ).fetchone()
+
+        unchanged_user = conn.execute(
+            """
+            SELECT walkthrough_status, walkthrough_step
+            FROM users
+            WHERE id = ?
+            """,
+            (other_user["id"],),
+        ).fetchone()
+
+    assert completed_user is not None
+    assert completed_user["walkthrough_status"] == expected_status
+    assert completed_user["walkthrough_step"] is None
+
+    assert unchanged_user is not None
+    assert unchanged_user["walkthrough_status"] == "pending"
+    assert unchanged_user["walkthrough_step"] == "dashboard"
+
+
 def test_user_can_update_walkthrough_step(client):
     user = create_user(
         "user@example.com",

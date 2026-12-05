@@ -32,6 +32,8 @@ def test_main_requires_confirmation(monkeypatch, capsys):
             "event_notes": 1,
             "mfa_secrets": 1,
             "documents": 1,
+            "personal_notes": 0,
+            "registered_name_reviews": 0,
         }
 
     monkeypatch.setattr(
@@ -70,6 +72,8 @@ def test_main_reports_backup_and_rotation_counts(
             "event_notes": 4,
             "mfa_secrets": 2,
             "documents": 3,
+            "personal_notes": 0,
+            "registered_name_reviews": 0,
         }
 
     monkeypatch.setattr(
@@ -157,6 +161,8 @@ def test_main_reports_completed_rotation_when_audit_recording_fails(
         "event_notes": 4,
         "mfa_secrets": 2,
         "documents": 3,
+        "personal_notes": 0,
+        "registered_name_reviews": 0,
     }
 
     def run_rotation(

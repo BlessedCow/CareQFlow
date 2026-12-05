@@ -9,6 +9,10 @@ from pypdf.errors import PdfReadError
 PDF_FILE_SIGNATURE = b"%PDF-"
 DEFAULT_MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024
 MINIMUM_USABLE_TEXT_CHARACTERS = 20
+MAX_PDF_PAGES = 500
+MAX_EXTRACTED_TEXT_CHARACTERS = 1_000_000
+MAX_FORM_FIELDS = 4096
+MAX_FORM_FIELD_CHARACTERS = 16_384
 
 
 class PdfExtractionError(ValueError):
@@ -153,6 +157,7 @@ def _rectangle_from_widget(
 
 def _extract_form_fields(reader: PdfReader) -> tuple[PdfFormField, ...]:
     extracted_fields: list[PdfFormField] = []
+    form_characters = 0
     seen_fields: set[
         tuple[
             str,
@@ -221,6 +226,14 @@ def _extract_form_fields(reader: PdfReader) -> tuple[PdfFormField, ...]:
             ):
                 continue
 
+            if len(extracted_fields) > MAX_FORM_FIELDS:
+                raise PdfExtractionError("PDF form field limit exceeded.")
+            if max(len(name), len(value), len(field_type)) > MAX_FORM_FIELD_CHARACTERS:
+                raise PdfExtractionError("PDF form field length limit exceeded.")
+            form_characters += len(name) + len(value) + len(field_type)
+            if form_characters > MAX_EXTRACTED_TEXT_CHARACTERS:
+                raise PdfExtractionError("PDF form text limit exceeded.")
+
     return tuple(extracted_fields)
 
 
@@ -256,13 +269,22 @@ def extract_pdf_text(
 
     if reader.is_encrypted:
         raise EncryptedPdfError("Encrypted PDFs are not supported.")
+    if len(reader.pages) > MAX_PDF_PAGES:
+        raise PdfExtractionError("PDF page limit exceeded.")
     form_fields = _extract_form_fields(reader)
 
     page_texts: list[str] = []
+    extracted_characters = 0
 
     try:
         for page in reader.pages:
-            page_texts.append(_normalize_page_text(page.extract_text()))
+            text = page.extract_text() or ""
+            extracted_characters += len(text)
+            if extracted_characters > MAX_EXTRACTED_TEXT_CHARACTERS:
+                raise PdfExtractionError("PDF extracted text limit exceeded.")
+            page_texts.append(_normalize_page_text(text))
+    except PdfExtractionError:
+        raise
     except (PdfReadError, OSError, ValueError, KeyError) as error:
         raise InvalidPdfError(
             "Text could not be extracted from the uploaded PDF."

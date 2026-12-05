@@ -407,7 +407,11 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
 
   if (isLoading) {
     return (
-      <div className={cn(cardClass, "flex items-center justify-center py-12")}>
+      <div
+        aria-busy="true"
+        data-walkthrough-loading="true"
+        className={cn(cardClass, "flex items-center justify-center py-12")}
+      >
         <RefreshCw className="mr-3 h-5 w-5 animate-spin" />
         <span>Loading system information...</span>
       </div>
@@ -460,9 +464,9 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
         >
           <div className="flex items-center gap-2">
             {retentionResult.failed.length > 0 ? (
-              <CircleAlert className="h-5 w-5 text-amber-500" />
+              <CircleAlert className="h-5 w-5 text-[color:var(--cqf-warning)]" />
             ) : (
-              <ShieldCheck className="h-5 w-5 text-blue-500" />
+              <ShieldCheck className="h-5 w-5 text-[color:var(--cqf-info)]" />
             )}
 
             <h2 id="backup-retention-result-heading" className="font-semibold">
@@ -558,10 +562,10 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
         </section>
       )}
 
-      <section className="grid gap-6 md:grid-cols-2">
+      <section className="grid gap-6 md:grid-cols-2" data-walkthrough="system-health">
         <div className={cardClass}>
           <div className="mb-4 flex items-center gap-3">
-            <Server className="h-6 w-6 text-blue-500" />
+            <Server className="h-6 w-6 text-[color:var(--cqf-info)]" />
             <div>
               <h2 className="text-lg font-semibold">Application Health</h2>
               <p
@@ -578,12 +582,12 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
           <div className="flex items-center gap-2">
             {applicationHealth?.status === "ok" ? (
               <>
-                <CheckCircle2 className="h-5 w-5 text-green-500" />
+                <CheckCircle2 className="h-5 w-5 text-[color:var(--cqf-success)]" />
                 <span className="font-medium">Operational</span>
               </>
             ) : (
               <>
-                <CircleAlert className="h-5 w-5 text-red-500" />
+                <CircleAlert className="h-5 w-5 text-[color:var(--cqf-danger)]" />
                 <span className="font-medium">Unavailable</span>
               </>
             )}
@@ -625,7 +629,7 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
 
         <div className={cardClass}>
           <div className="mb-4 flex items-center gap-3">
-            <Database className="h-6 w-6 text-blue-500" />
+            <Database className="h-6 w-6 text-[color:var(--cqf-info)]" />
             <div>
               <h2 className="text-lg font-semibold">Database Readiness</h2>
               <p
@@ -642,12 +646,12 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
           <div className="flex items-center gap-2">
             {databaseReadiness?.status === "ok" ? (
               <>
-                <ShieldCheck className="h-5 w-5 text-green-500" />
+                <ShieldCheck className="h-5 w-5 text-[color:var(--cqf-success)]" />
                 <span className="font-medium">Ready</span>
               </>
             ) : (
               <>
-                <CircleAlert className="h-5 w-5 text-red-500" />
+                <CircleAlert className="h-5 w-5 text-[color:var(--cqf-danger)]" />
                 <span className="font-medium">Unavailable</span>
               </>
             )}
@@ -834,7 +838,7 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
           aria-labelledby="governance-attestation-heading"
         >
           <div className="mb-5 flex items-center gap-3">
-            <ShieldCheck className="h-6 w-6 text-blue-500" />
+            <ShieldCheck className="h-6 w-6 text-[color:var(--cqf-info)]" />
 
             <div>
               <h2
@@ -867,7 +871,7 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
               </dt>
 
               <dd className="mt-1 flex items-center gap-2 font-medium">
-                <CheckCircle2 className="h-4 w-4 text-green-500" />
+                <CheckCircle2 className="h-4 w-4 text-[color:var(--cqf-success)]" />
                 Completed
               </dd>
             </div>
@@ -1083,7 +1087,7 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-3">
-              <ShieldCheck className="h-6 w-6 text-blue-500" />
+              <ShieldCheck className="h-6 w-6 text-[color:var(--cqf-info)]" />
 
               <div>
                 <h2
@@ -1146,19 +1150,19 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
             <div className="flex items-center gap-2">
               {auditIntegrity.status === "valid" ? (
                 <>
-                  <CheckCircle2 className="h-5 w-5 text-green-500" />
+                  <CheckCircle2 className="h-5 w-5 text-[color:var(--cqf-success)]" />
                   <span className="font-medium">Integrity verified</span>
                 </>
               ) : auditIntegrity.status === "not_initialized" ? (
                 <>
-                  <CircleAlert className="h-5 w-5 text-amber-500" />
+                  <CircleAlert className="h-5 w-5 text-[color:var(--cqf-warning)]" />
                   <span className="font-medium">
                     Protected audit chain not initialized
                   </span>
                 </>
               ) : (
                 <>
-                  <CircleAlert className="h-5 w-5 text-red-500" />
+                  <CircleAlert className="h-5 w-5 text-[color:var(--cqf-danger)]" />
                   <span className="font-medium">
                     Integrity failure detected
                   </span>
@@ -1248,7 +1252,7 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-3">
-              <ShieldAlert className="h-6 w-6 text-amber-500" />
+              <ShieldAlert className="h-6 w-6 text-[color:var(--cqf-text-secondary)]" />
 
               <div>
                 <h2
@@ -1311,19 +1315,19 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
             <div className="flex items-center gap-2">
               {securityMonitoring.severity === "high" ? (
                 <>
-                  <CircleAlert className="h-5 w-5 text-red-500" />
+                  <CircleAlert className="h-5 w-5 text-[color:var(--cqf-danger)]" />
                   <span className="font-medium">High security activity</span>
                 </>
               ) : securityMonitoring.severity === "elevated" ? (
                 <>
-                  <CircleAlert className="h-5 w-5 text-amber-500" />
+                  <CircleAlert className="h-5 w-5 text-[color:var(--cqf-warning)]" />
                   <span className="font-medium">
                     Elevated security activity
                   </span>
                 </>
               ) : (
                 <>
-                  <CheckCircle2 className="h-5 w-5 text-green-500" />
+                  <CheckCircle2 className="h-5 w-5 text-[color:var(--cqf-success)]" />
                   <span className="font-medium">Security activity normal</span>
                 </>
               )}
@@ -1382,10 +1386,12 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
               </div>
 
               <div>
-                <dt className={cn(
-                  "text-sm font-medium",
-                  darkMode ? "text-gray-400" : "text-gray-600"
-                )}>
+                <dt
+                  className={cn(
+                    "text-sm font-medium",
+                    darkMode ? "text-gray-400" : "text-gray-600"
+                  )}
+                >
                   Successful login MFA
                 </dt>
                 <dd className="mt-1 text-lg font-semibold">
@@ -1394,17 +1400,18 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
               </div>
 
               <div>
-                <dt className={cn(
-                  "text-sm font-medium",
-                  darkMode ? "text-gray-400" : "text-gray-600"
-                )}>
+                <dt
+                  className={cn(
+                    "text-sm font-medium",
+                    darkMode ? "text-gray-400" : "text-gray-600"
+                  )}
+                >
                   Successful deletion MFA
                 </dt>
                 <dd className="mt-1 text-lg font-semibold">
                   {securityMonitoring.verified_delete_mfa}
                 </dd>
               </div>
-
 
               <div>
                 <dt
@@ -1433,7 +1440,6 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
                   {securityMonitoring.locked_deletions}
                 </dd>
               </div>
-
 
               <div>
                 <dt
@@ -1514,11 +1520,11 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
         )}
       </section>
 
-      <section className={cardClass}>
+      <section className={cardClass} data-walkthrough="database-recovery">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-3">
-              <Database className="h-6 w-6 text-amber-500" />
+              <Database className="h-6 w-6 text-[color:var(--cqf-text-secondary)]" />
               <h2 className="text-lg font-semibold">Database Recovery</h2>
             </div>
 
@@ -1565,7 +1571,7 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
             )}
           >
             <div className="flex items-center gap-2 font-medium">
-              <CircleAlert className="h-5 w-5 text-amber-500" />
+              <CircleAlert className="h-5 w-5 text-[color:var(--cqf-warning)]" />
               Recovery pending
             </div>
 
@@ -1625,11 +1631,11 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
         )}
       </section>
 
-      <section className={cardClass}>
+      <section className={cardClass} data-walkthrough="restore-points">
         <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-3">
-              <HardDriveDownload className="h-6 w-6 text-blue-500" />
+              <HardDriveDownload className="h-6 w-6 text-[color:var(--cqf-info)]" />
               <h2 className="text-lg font-semibold">Restore Points</h2>
             </div>
 
@@ -1800,9 +1806,9 @@ export function AdminSystemPage({ darkMode }: AdminSystemPageProps) {
           >
             <div className="flex items-start gap-3">
               {verificationResult.succeeded ? (
-                <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-green-500" />
+                <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[color:var(--cqf-success)]" />
               ) : (
-                <CircleAlert className="mt-0.5 h-6 w-6 shrink-0 text-red-500" />
+                <CircleAlert className="mt-0.5 h-6 w-6 shrink-0 text-[color:var(--cqf-danger)]" />
               )}
 
               <div>

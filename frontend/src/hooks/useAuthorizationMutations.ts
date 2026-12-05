@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import {
   createAuthRequest,
@@ -8,22 +8,11 @@ import {
 } from "../api/authStatus";
 import type { AuthRequest } from "../types/auth";
 import type { NewAuthFormState } from "./useAuthorizationForm";
+import { serializeCareManagerDetails } from "../utils/authorizationContacts";
 
 function buildAuthorizationPayload(
   form: NewAuthFormState
 ): CreateAuthRequestPayload {
-  const careManagerDetails = [
-    form.careManagerName ? `Name: ${form.careManagerName}` : "",
-    form.careManagerContactType
-      ? `Contact Type: ${form.careManagerContactType}`
-      : "",
-    form.careManagerPhone ? `Phone: ${form.careManagerPhone}` : "",
-    form.careManagerFax ? `Fax: ${form.careManagerFax}` : "",
-    form.careManagerNotes ? `Notes: ${form.careManagerNotes}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-
   return {
     client_name: form.clientName,
     member_id: form.memberId,
@@ -47,10 +36,10 @@ function buildAuthorizationPayload(
       ? `${form.phoneNumber} ext. ${form.phoneExtension}`
       : form.phoneNumber,
     insurance_fax: form.faxNumber,
-    fax_numbers: form.faxNumber,
+    fax_numbers: form.faxNumbers,
     portal_name: form.webPortal,
     care_manager_enabled: form.hasCareManager,
-    care_manager_details: careManagerDetails,
+    care_manager_details: serializeCareManagerDetails(form),
     denial_reason_category: form.denialReasonCategory,
     denial_reason_notes: form.denialReasonNotes,
     denial_prevention_notes: form.denialPreventionNotes,
@@ -81,13 +70,21 @@ interface SaveAuthorizationArgs {
 }
 
 export function useAuthorizationMutations() {
+  const generation = useRef(0);
   const [isCreatingAuth, setIsCreatingAuth] = useState(false);
   const [deletingAuthId, setDeletingAuthId] = useState<string | null>(null);
+
+  const resetAuthorizationMutations = useCallback(() => {
+    generation.current += 1;
+    setIsCreatingAuth(false);
+    setDeletingAuthId(null);
+  }, []);
 
   const saveAuthorization = async ({
     editingAuthId,
     form,
   }: SaveAuthorizationArgs): Promise<AuthRequest> => {
+    const requestGeneration = generation.current;
     setIsCreatingAuth(true);
 
     try {
@@ -99,7 +96,7 @@ export function useAuthorizationMutations() {
 
       return await createAuthRequest(payload);
     } finally {
-      setIsCreatingAuth(false);
+      if (requestGeneration === generation.current) setIsCreatingAuth(false);
     }
   };
 
@@ -107,12 +104,13 @@ export function useAuthorizationMutations() {
     auth: AuthRequest,
     payload: { reason: string; code: string; challenge_token: string }
   ) => {
+    const requestGeneration = generation.current;
     setDeletingAuthId(auth.id);
 
     try {
       await deleteAuthRequest(auth.id, payload);
     } finally {
-      setDeletingAuthId(null);
+      if (requestGeneration === generation.current) setDeletingAuthId(null);
     }
   };
 
@@ -121,5 +119,6 @@ export function useAuthorizationMutations() {
     deletingAuthId,
     saveAuthorization,
     removeAuthorization,
+    resetAuthorizationMutations,
   };
 }

@@ -14,6 +14,7 @@ from authstatus_api.authorizations.denial_insights.router import (
 from authstatus_api.backups.router import router as backups_router
 from authstatus_api.errors import register_exception_handlers
 from authstatus_api.governance.router import router as governance_router
+from authstatus_api.notes.router import router as notes_router
 from authstatus_api.observability.logging import (
     configure_application_logging,
 )
@@ -122,6 +123,7 @@ def create_app() -> FastAPI:
     api.include_router(denial_insights_router)
     api.include_router(registered_options_router)
     api.include_router(pdf_intake_router)
+    api.include_router(notes_router)
 
     return api
 
