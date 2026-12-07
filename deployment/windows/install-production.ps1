@@ -127,10 +127,18 @@ function Invoke-ExternalCommand {
         [string]$FailureMessage
     )
 
-    & $Executable @Arguments
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        & $Executable @Arguments 2>&1 | ForEach-Object { $_.ToString() }
+        $commandExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
 
-    if ($LASTEXITCODE -ne 0) {
-        throw "$FailureMessage Exit code: $LASTEXITCODE"
+    if ($commandExitCode -ne 0) {
+        throw "$FailureMessage Exit code: $commandExitCode"
     }
 }
 function Stop-CareQueueService {
@@ -249,10 +257,11 @@ $normalizedApplicationOrigin = (
 $localApplicationOrigin = "https://careqflow.local"
 
 $applicationOrigins = @(
-    $localApplicationOrigin
-    $normalizedApplicationOrigin
-) |
-Select-Object -Unique
+    @(
+        $localApplicationOrigin
+        $normalizedApplicationOrigin
+    ) | Select-Object -Unique
+)
 
 $resolvedSourceDirectory = (
     Resolve-Path -LiteralPath $SourceDirectory
@@ -1109,6 +1118,8 @@ try {
                         'AUTHSTATUS_CORS_ORIGINS=' +
                         '["https://careqflow.local"]'
                     ) `
+                        -or $_ -eq 'AUTHSTATUS_CORS_ORIGINS="https://careqflow.local"' `
+                        -or $_ -eq 'AUTHSTATUS_CORS_ORIGINS="https://carequeue.local"' `
                         -or $_ -eq (
                         'AUTHSTATUS_CORS_ORIGINS=' +
                         $singleApplicationOriginCors
@@ -1150,6 +1161,10 @@ try {
         )
     }
     else {
+        if (Test-Path -LiteralPath $databasePath) {
+            throw "The existing CareQFlow database requires its original production configuration. Restore it before retrying."
+        }
+
         Write-Host "Generating independent production encryption keys..."
 
         $fieldEncryptionKey = New-FernetKey
@@ -1611,6 +1626,38 @@ AUTHSTATUS_CSRF_HEADER_NAME=X-CSRF-Token
         }
     }
 
+    $backendValidationScript = @'
+import re
+import sys
+import traceback
+
+try:
+    import authstatus_api.main
+    import uvicorn
+except Exception as exc:
+    print("CareQFlow backend validation failed.", flush=True)
+    print("Traceback (most recent call last; values omitted):", flush=True)
+    for frame in traceback.extract_tb(exc.__traceback__):
+        print(f"  {frame.filename}:{frame.lineno} in {frame.name}", flush=True)
+    print(f"Exception: {type(exc).__module__}.{type(exc).__name__}", flush=True)
+    validation_error = getattr(sys.modules.get("pydantic"), "ValidationError", None)
+    if validation_error is not None and isinstance(exc, validation_error):
+        for error in exc.errors(include_input=False, include_context=False, include_url=False):
+            location = error["loc"]
+            field = location[0] if location else "settings"
+            if not isinstance(field, str) or not re.fullmatch(r"AUTHSTATUS_[A-Z0-9_]+", field):
+                field = "settings"
+            print(f"  Field: {field}; error type: {error['type']}", flush=True)
+    if isinstance(exc, ModuleNotFoundError) and re.fullmatch(r"[a-zA-Z0-9_.]+", exc.name or ""):
+        print(f"  Missing module: {exc.name}", flush=True)
+    sys.exit(1)
+
+print('CareQFlow production backend validated.')
+'@
+    $encodedBackendValidation = [Convert]::ToBase64String(
+        [Text.Encoding]::UTF8.GetBytes($backendValidationScript)
+    )
+
     Push-Location $installedBackendDirectory
 
     try {
@@ -1618,11 +1665,7 @@ AUTHSTATUS_CSRF_HEADER_NAME=X-CSRF-Token
             -Executable $installedPythonExecutable `
             -Arguments @(
             "-c",
-            (
-                "import authstatus_api.main; " +
-                "import uvicorn; " +
-                "print('CareQFlow production backend validated.')"
-            )
+            "import base64; exec(base64.b64decode('$encodedBackendValidation'))"
         ) `
             -FailureMessage (
             "The installed CareQFlow backend could not be imported."
@@ -1672,6 +1715,7 @@ AUTHSTATUS_CSRF_HEADER_NAME=X-CSRF-Token
     $installationState = [ordered]@{
         schema_version     = 1
         installed_version  = $ReleaseVersion
+        installation_completed = $false
         package_platform   = "windows"
         application_origin = $normalizedApplicationOrigin
         network_mode       = $NetworkMode

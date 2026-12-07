@@ -1,5 +1,5 @@
 #define MyAppName "CareQFlow"
-#define MyAppVersion "0.7.2"
+#define MyAppVersion "0.7.3"
 #define MyAppPublisher "CareQFlow"
 #define MyAppURL "https://github.com/BlessedCow/CareQueue"
 #define MyAppExeName "CareQFlow-Setup.exe"
@@ -77,7 +77,7 @@ var
   RollbackOperationAvailable: Boolean;
   LanAddressPage: TInputQueryWizardPage;
 
-function CareQueueIsInstalled(): Boolean;
+function CareQueueHasCompleteApplicationFiles(): Boolean;
 begin
   Result :=
     DirExists(
@@ -96,6 +96,19 @@ begin
       AddBackslash(CareQueueInstallDirectory) +
       'vendor\caddy\caddy.exe'
     );
+end;
+
+function CareQueueIsInstalled(): Boolean;
+begin
+  Result :=
+    DirExists(AddBackslash(CareQueueInstallDirectory) + 'backend') or
+    DirExists(AddBackslash(CareQueueInstallDirectory) + 'frontend') or
+    DirExists(AddBackslash(CareQueueInstallDirectory) + 'runtime') or
+    DirExists(AddBackslash(CareQueueInstallDirectory) + 'vendor') or
+    DirExists(AddBackslash(CareQueueInstallDirectory) + 'deployment') or
+    DirExists(AddBackslash(CareQueueInstallDirectory) + 'Service') or
+    FileExists(AddBackslash(CareQueueInstallDirectory) + 'LICENSE') or
+    DirExists(AddBackslash(CareQueueInstallDirectory) + 'LICENSES');
 end;
 
 function GetInstalledNetworkMode(): String;
@@ -305,6 +318,40 @@ begin
   end;
 end;
 
+function CareQueueNeedsRepair(): Boolean;
+var
+  StateContent: AnsiString;
+  InstalledVersion: String;
+  StateText: String;
+begin
+  Result := CareQueueIsInstalled();
+  if not Result then
+    exit;
+
+  if not LoadStringFromFile(CareQueueInstallStatePath, StateContent) then
+    exit;
+
+  StateText := String(StateContent);
+  InstalledVersion := ExtractJsonStringValue(StateText, 'installed_version');
+
+  { Complete older installations must use the protected upgrade path. }
+  if CareQueueHasCompleteApplicationFiles() and
+     (InstalledVersion <> '') and (InstalledVersion <> '{#MyAppVersion}') then
+  begin
+    Result := False;
+    exit;
+  end;
+
+  Result :=
+    (not CareQueueHasCompleteApplicationFiles()) or
+    (InstalledVersion = '{#MyAppVersion}') or
+    (InstalledVersion = '') or
+    (Pos('"installation_completed": false', StateText) > 0) or
+    (Pos('"installation_completed":false', StateText) > 0) or
+    (not RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\CareQueueApi')) or
+    (not RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\CareQueueCaddy'));
+end;
+
 function GetOperationMode(): String;
 begin
   if SelectedOperationMode <> '' then
@@ -313,7 +360,9 @@ begin
     exit;
   end;
 
-  if CareQueueIsInstalled() then
+  if CareQueueNeedsRepair() then
+    Result := 'Repair'
+  else if CareQueueIsInstalled() then
     Result := 'Upgrade'
   else
     Result := 'Install';
@@ -852,7 +901,10 @@ begin
       'Uninstall CareQFlow'
     );
 
-    OperationModePage.Values[0] := True;
+    if CareQueueNeedsRepair() then
+      OperationModePage.Values[1] := True
+    else
+      OperationModePage.Values[0] := True;
     NetworkModeAfterPageId := OperationModePage.ID;
   end
   else

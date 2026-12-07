@@ -391,6 +391,24 @@ function Set-CareQueueLocalHostname {
         -ErrorAction Stop
 }
 
+function Test-CareQueueInstallationFootprint {
+    param(
+        [Parameter(Mandatory)]
+        [string]$InstallDirectory
+    )
+
+    foreach ($name in @(
+        "backend", "frontend", "runtime", "vendor",
+        "deployment", "Service", "LICENSE", "LICENSES"
+    )) {
+        if (Test-Path -LiteralPath (Join-Path $InstallDirectory $name)) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
 function Test-CareQueueInstallation {
     param(
         [Parameter(Mandatory)]
@@ -432,6 +450,39 @@ function Test-CareQueueInstallation {
     }
 
     return $true
+}
+
+function Initialize-CareQueueMissingServices {
+    param(
+        [Parameter(Mandatory)]
+        [string]$InstallDirectory,
+
+        [Parameter(Mandatory)]
+        [string]$DataDirectory
+    )
+
+    $deploymentDirectory = Join-Path `
+        $InstallDirectory `
+        "deployment\windows"
+
+    $serviceDirectory = Join-Path $InstallDirectory "Service"
+
+    if (-not (Get-Service -Name "CareQueueApi" -ErrorAction SilentlyContinue)) {
+        Write-Output "Registering missing CareQFlow API service..."
+
+        & (Join-Path $deploymentDirectory "install-api-service.ps1") `
+            -InstallDirectory $InstallDirectory `
+            -ServiceDirectory $serviceDirectory
+    }
+
+    if (-not (Get-Service -Name "CareQueueCaddy" -ErrorAction SilentlyContinue)) {
+        Write-Output "Registering missing CareQFlow Caddy service..."
+
+        & (Join-Path $deploymentDirectory "install-caddy-service.ps1") `
+            -InstallDirectory $InstallDirectory `
+            -ServiceDirectory $serviceDirectory `
+            -DataDirectory $DataDirectory
+    }
 }
 
 function Test-CareQueueVersion {
@@ -3231,10 +3282,13 @@ catch {
 $careQueueIsInstalled = Test-CareQueueInstallation `
     -InstallDirectory $InstallDirectory
 
+$careQueueHasInstallationFootprint = Test-CareQueueInstallationFootprint `
+    -InstallDirectory $InstallDirectory
+
 $resolvedNetworkMode = $NetworkMode
 
 if ([string]::IsNullOrWhiteSpace($resolvedNetworkMode)) {
-    if ($careQueueIsInstalled) {
+    if ($careQueueHasInstallationFootprint) {
         $resolvedNetworkMode = Get-CareQueueInstalledNetworkMode `
             -InstallStatePath $installStatePath
     }
@@ -3249,32 +3303,37 @@ Assert-CareQFlowNetworkOrigin `
 
 $modeValidationMessage = $null
 
-switch ($Mode) {
-    "Install" {
-        if ($careQueueIsInstalled) {
+"Install" {
+    if ($careQueueHasInstallationFootprint) {
+        $modeValidationMessage = (
+            "CareQFlow application files already exist. Use -Mode Upgrade " +
+            "or -Mode Repair."
+        )
+    }
+}
+
+"Upgrade" {
+    if (-not $careQueueIsInstalled) {
+        if ($careQueueHasInstallationFootprint) {
             $modeValidationMessage = (
-                "CareQFlow is already installed. Use -Mode Upgrade " +
-                "or -Mode Repair."
+                "CareQFlow application files are incomplete. Use -Mode Repair."
             )
         }
-    }
-
-    "Upgrade" {
-        if (-not $careQueueIsInstalled) {
-            $modeValidationMessage = (
-                "CareQFlow is not installed. Use -Mode Install."
-            )
-        }
-    }
-
-    "Repair" {
-        if (-not $careQueueIsInstalled) {
+        else {
             $modeValidationMessage = (
                 "CareQFlow is not installed. Use -Mode Install."
             )
         }
     }
+}
 
+"Repair" {
+    if (-not $careQueueHasInstallationFootprint) {
+        $modeValidationMessage = (
+            "CareQFlow is not installed. Use -Mode Install."
+        )
+    }
+}
     "Rollback" {
         if (-not $careQueueIsInstalled) {
             $modeValidationMessage = (
@@ -4123,6 +4182,10 @@ try {
         $Mode -eq "Upgrade" `
             -or $Mode -eq "Repair"
     ) {
+        Initialize-CareQueueMissingServices `
+            -InstallDirectory $InstallDirectory `
+            -DataDirectory $DataDirectory
+
         Write-Output "Ensuring CareQFlow services are running..."
     
         Start-Service `

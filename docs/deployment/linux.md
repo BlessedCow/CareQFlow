@@ -159,10 +159,10 @@ built and verified. `dpkg-deb` and system Python 3 are required for building:
 
 ```bash
 python3 deployment/linux/installer/gui/build-gui-deb.py \
-  build/linux/installer/CareQFlow-Linux-Setup-0.7.2.tar.gz \
+  build/linux/installer/CareQFlow-Linux-Setup-0.7.3.tar.gz \
   --output-dir build/linux/installer
 
-sudo apt install ./build/linux/installer/CareQFlow-Setup-GUI_0.7.2_all.deb
+sudo apt install ./build/linux/installer/CareQFlow-Setup-GUI_0.7.3_all.deb
 ```
 
 Launch **CareQFlow Setup** from the desktop application menu or run
@@ -304,7 +304,7 @@ Then build the Linux release archive:
 A specific version may also be supplied:
 
 ```powershell
-.\deployment\linux\installer\build-payload.ps1 -Version 0.7.2
+.\deployment\linux\installer\build-payload.ps1 -Version 0.7.3
 ```
 
 The package is written under:
@@ -313,10 +313,10 @@ The package is written under:
 build/linux/installer/
 ```
 
-For CareQFlow v0.7.2, the expected release filename is:
+For CareQFlow v0.7.3, the expected release filename is:
 
 ```text
-CareQFlow-Linux-Setup-0.7.2.tar.gz
+CareQFlow-Linux-Setup-0.7.3.tar.gz
 ```
 
 The build script validates required payload sources, requires an existing production frontend build, stages the production files, normalizes Linux deployment text files to LF line endings, and creates the compressed tar archive.
@@ -330,7 +330,7 @@ For example:
 ```bash
 mkdir carequeue-installer
 
-tar -xzf CareQFlow-Linux-Setup-0.7.2.tar.gz \
+tar -xzf CareQFlow-Linux-Setup-0.7.3.tar.gz \
   -C carequeue-installer
 
 cd carequeue-installer

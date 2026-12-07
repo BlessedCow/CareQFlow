@@ -469,10 +469,10 @@ Compile the installer:
     ".\deployment\windows\installer\CareQueue.iss"
 ```
 
-For CareQFlow `0.7.2`, run:
+For CareQFlow `0.7.3`, run:
 
 ```powershell
-.\build\windows\installer\CareQFlow-Setup-0.7.2.exe
+.\build\windows\installer\CareQFlow-Setup-0.7.3.exe
 ```
 
 Validate the package:
@@ -505,13 +505,13 @@ npm --prefix frontend run build
 Build the Linux release archive:
 
 ```powershell
-.\deployment\linux\installer\build-payload.ps1 -Version 0.7.2
+.\deployment\linux\installer\build-payload.ps1 -Version 0.7.3
 ```
 
-For CareQFlow `0.7.2`, the resulting archive is:
+For CareQFlow `0.7.3`, the resulting archive is:
 
 ```text
-build\linux\installer\CareQFlow-Linux-Setup-0.7.2.tar.gz
+build\linux\installer\CareQFlow-Linux-Setup-0.7.3.tar.gz
 ```
 
 Local package creation is not sufficient release validation. Test the exact release artifact on clean supported virtual machines before publishing it.
@@ -559,10 +559,10 @@ Review findings before changing dependencies.
 When preparing a new release, use the repository version helper:
 
 ```powershell
-.\deployment\bump-version.ps1 -Version 0.7.2
+.\deployment\bump-version.ps1 -Version 0.7.3
 ```
 
-Replace `0.7.2` with the intended application release version when preparing a later release.
+Replace `0.7.3` with the intended application release version when preparing a later release.
 
 The helper updates controlled backend and deployment version declarations without blindly replacing matching strings in tests, dependency versions, documentation examples, or historical governance fixtures.
 

@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
@@ -206,6 +211,83 @@ def test_windows_existing_environment_preserves_custom_cors_origin():
 
     assert legacy_condition_index < replacement_index
     assert replacement_index < else_index < preserve_index
+
+
+@pytest.mark.parametrize(
+    ("origin", "existing_cors", "expected_origins", "migrate"),
+    [
+        (
+            "https://careqflow.local",
+            '"https://careqflow.local"',
+            ["https://careqflow.local"],
+            True,
+        ),
+        (
+            "https://192.168.1.10",
+            '"https://careqflow.local"',
+            ["https://careqflow.local", "https://192.168.1.10"],
+            True,
+        ),
+        (
+            "https://192.168.1.10",
+            '["https://carequeue.local"]',
+            ["https://careqflow.local", "https://192.168.1.10"],
+            True,
+        ),
+        (
+            "https://careqflow.local",
+            '["https://custom.example.com"]',
+            ["https://careqflow.local"],
+            False,
+        ),
+        (
+            "https://careqflow.local",
+            '"https://carequeue.local"',
+            ["https://careqflow.local"],
+            True,
+        ),
+    ],
+)
+def test_windows_cors_serialization_and_migration(origin, existing_cors, expected_origins, migrate):
+    powershell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if powershell is None:
+        pytest.skip("PowerShell is required for installer runtime validation.")
+
+    content = _read(WINDOWS_PRODUCTION_INSTALLER)
+    origins_block = content.split(
+        '$localApplicationOrigin = "https://careqflow.local"', maxsplit=1,
+    )[1].split("$resolvedSourceDirectory =", maxsplit=1)[0]
+    fresh_block = content.split(
+        "$corsOrigins = ConvertTo-Json", maxsplit=1,
+    )[1].split('$environmentContent = @"', maxsplit=1)[0]
+    migration_block = content.split(
+        "$currentCorsOrigins = ConvertTo-Json", maxsplit=1,
+    )[1].split("$migratedEnvironmentLines +=", maxsplit=1)[0]
+
+    script = f"""
+$ErrorActionPreference = 'Stop'
+$normalizedApplicationOrigin = '{origin}'
+$localApplicationOrigin = 'https://careqflow.local'
+{origins_block}
+$corsOrigins = ConvertTo-Json{fresh_block}
+$existingEnvironmentLines = @('AUTHSTATUS_CORS_ORIGINS={existing_cors}')
+$currentCorsOrigins = ConvertTo-Json{migration_block}
+Write-Output $corsOrigins
+Write-Output $migratedEnvironmentLines
+"""
+    result = subprocess.run(
+        [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    fresh, migrated = result.stdout.strip().splitlines()
+    assert json.loads(fresh) == expected_origins
+    expected_cors = (
+        json.dumps(expected_origins, separators=(",", ":")) if migrate else existing_cors
+    )
+    assert migrated == f"AUTHSTATUS_CORS_ORIGINS={expected_cors}"
 
 
 def test_windows_fresh_install_generates_initial_admin_setup_token():

@@ -126,6 +126,12 @@ Mode: Uninstall
 
 Do not repeatedly rerun the installer without first identifying the failed step.
 
+Exit code 30 indicates an installation-stage failure. Check the latest installer log for the failing stage and diagnostic exception type. Backend validation reports traceback locations and validation error categories without printing configuration values.
+
+If installation was interrupted, run Repair using the matching release installer. Repair can restore missing application files and register missing API or HTTPS services. Use Upgrade for a newer release so pre-upgrade backups and version checks are not bypassed. If a previous upgrade failed, follow the rollback procedure in the upgrade guide.
+
+Version 0.7.3 corrects the single-origin Windows CORS serialization defect. Installer-managed quoted default origins are migrated to JSON arrays; custom origin lists are preserved. Do not disable trusted-host checks, TLS certificate verification, or delete the data directory to resolve an installation error.
+
 ## Linux Package or Installer Problems
 
 Symptoms:
@@ -145,6 +151,8 @@ docs/deployment/linux.md
 docs/operations/upgrades.md
 docs/operations/health-checks.md
 ```
+
+Repair requires the matching installed release when version metadata is available. A partial application directory can be repaired without discarding the production configuration. If a database exists but its production configuration is missing, restore the original configuration and keys before retrying.
 
 Linux installer logs are stored under:
 
@@ -671,10 +679,10 @@ docs/operations/upgrades.md
 Use the controlled release-version helper:
 
 ```powershell
-.\deployment\bump-version.ps1 -Version 0.7.2
+.\deployment\bump-version.ps1 -Version 0.7.3
 ```
 
-Replace `0.7.2` with the intended version when preparing a later release.
+Replace `0.7.3` with the intended version when preparing a later release.
 
 Review the resulting changes:
 

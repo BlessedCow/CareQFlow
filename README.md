@@ -18,7 +18,7 @@ CareQFlow brings authorization tracking, payer decisions, follow-up work, clinic
 
 ## Installation
 
-Obtain the appropriate versioned package from [GitHub Releases](https://github.com/BlessedCow/CareQueue/releases). The application release is **0.7.2**; use matching release assets when published.
+Obtain the appropriate versioned package from [GitHub Releases](https://github.com/BlessedCow/CareQueue/releases). The application release is **0.7.3**; use matching release assets when published.
 
 | Platform | Installation | Guide |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Obtain the appropriate versioned package from [GitHub Releases](https://github.c
 For example, on a supported Linux desktop, from the directory containing the downloaded setup package:
 
 ```bash
-sudo apt install ./CareQFlow-Setup-GUI_0.7.2_all.deb
+sudo apt install ./CareQFlow-Setup-GUI_0.7.3_all.deb
 careqflow-setup
 ```
 

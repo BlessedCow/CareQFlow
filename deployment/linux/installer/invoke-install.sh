@@ -326,15 +326,33 @@ installation_exists() {
         && [[ -f "${CONFIG_DIRECTORY}/carequeue.env" ]]
 }
 
+installation_footprint_exists() {
+    local name
+
+    for name in backend frontend deployment LICENSE LICENSES; do
+        if [[ -e "${INSTALL_DIRECTORY}/${name}" ]]; then
+            return 0
+        fi
+    done
+
+    return 1
+}
+
 validate_mode() {
     case "${MODE}" in
         install)
-            if installation_exists; then
+            if installation_footprint_exists; then
                 fail "CareQFlow is already installed. Use upgrade or repair."
             fi
             ;;
 
-        upgrade|repair|rollback)
+        repair)
+            if ! installation_footprint_exists; then
+                fail "CareQFlow is not currently installed. Use install."
+            fi
+            ;;
+
+        upgrade|rollback)
             if ! installation_exists; then
                 fail "CareQFlow is not currently installed. Use install."
             fi
@@ -399,7 +417,7 @@ require_license_acceptance() {
 validate_upgrade_version() {
     local comparison
 
-    if [[ "${MODE}" != "upgrade" ]]; then
+    if [[ "${MODE}" != "upgrade" ]] && [[ "${MODE}" != "repair" ]]; then
         return
     fi
 
@@ -450,6 +468,14 @@ validate_upgrade_version() {
             "${INCOMING_VERSION}" \
             "${INSTALLED_VERSION}"
     )"
+
+    if [[ "${MODE}" == "repair" ]]; then
+        if [[ "${comparison}" != "0" ]]; then
+            fail "Repair requires the installed CareQFlow version (${INSTALLED_VERSION}). " \
+                "Use the matching installer to repair, or upgrade for a newer release."
+        fi
+        return
+    fi
 
     case "${comparison}" in
         1)

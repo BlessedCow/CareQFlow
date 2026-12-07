@@ -464,7 +464,8 @@ def test_linux_installer_supports_rollback_mode():
     content = _read(LINUX_INSTALLER_WRAPPER)
 
     assert "install|upgrade|repair|rollback|uninstall" in content
-    assert "upgrade|repair|rollback)" in content
+    assert "upgrade|rollback)" in content
+    assert "repair)" in content
 
 
 def test_linux_rollback_resolves_latest_failed_upgrade_record():
@@ -1440,3 +1441,11 @@ def test_linux_hostname_migration_keeps_legacy_match_narrow():
     assert "127\\.0\\.0\\.1" in function
     assert "carequeue\\.local" in function
     assert "#[[:space:]]*(CareQueue|CareQFlow)" in function
+
+
+def test_linux_missing_configuration_does_not_generate_replacement_database_keys():
+    function = _shell_function(_read(LINUX_PRODUCTION_INSTALLER), "create_environment_file")
+    guard = function.index(
+        "The existing CareQFlow database requires its original production configuration."
+    )
+    assert guard < function.index("Generating independent CareQFlow encryption keys")

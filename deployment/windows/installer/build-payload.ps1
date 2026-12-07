@@ -722,7 +722,7 @@ $payloadMetadata = [ordered]@{
     created_utc    = [DateTime]::UtcNow.ToString("o")
     application    = [ordered]@{
         name            = "CareQueue"
-        backend_version = "0.7.2"
+        backend_version = "0.7.3"
     }
     runtime        = [ordered]@{
         python = $pythonVersion

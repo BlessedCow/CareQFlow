@@ -678,6 +678,10 @@ create_environment_file() {
         return
     fi
 
+    if [[ -e "${database_path}" ]]; then
+        fail "The existing CareQFlow database requires its original production configuration. Restore it before retrying."
+    fi
+
     printf 'Generating independent CareQFlow encryption keys...\n'
 
     field_encryption_key="$(generate_fernet_key)"

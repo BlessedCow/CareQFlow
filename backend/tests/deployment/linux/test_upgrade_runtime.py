@@ -2869,3 +2869,54 @@ def test_license_acceptance_is_skipped_for_existing_install_operations(
     assert result.returncode == 0
     assert result.stdout == ""
     assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("installed", "incoming", "allowed"),
+    [("0.7.3", "0.7.3", True), ("0.7.2", "0.7.3", False), ("0.7.4", "0.7.3", False)],
+)
+def test_repair_requires_matching_installed_version(tmp_path, installed, incoming, allowed):
+    installer = _installer_without_main(tmp_path)
+    release_metadata = tmp_path / "carequeue-release.env"
+    install_state = tmp_path / "install-state.env"
+    release_metadata.write_text(f"CAREQUEUE_APP_VERSION={incoming}\n", encoding="utf-8")
+    install_state.write_text(f"CAREQUEUE_INSTALLED_VERSION={installed}\n", encoding="utf-8")
+    result = _run_bash(f"""
+        source "{installer}"
+        MODE="repair"
+        RELEASE_METADATA_FILE="{release_metadata}"
+        INSTALL_STATE_FILE="{install_state}"
+        validate_upgrade_version
+        """)
+    assert (result.returncode == 0) is allowed
+    if not allowed:
+        assert "Repair requires the installed CareQFlow version" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("state", "mode", "allowed"),
+    [
+        ("empty", "install", True), ("empty", "repair", False),
+        ("partial", "install", False), ("partial", "repair", True),
+        ("partial", "upgrade", False), ("complete", "upgrade", True),
+        ("data_only", "install", True),
+    ],
+)
+def test_linux_partial_installation_mode_validation(tmp_path, state, mode, allowed):
+    installer = _installer_without_main(tmp_path)
+    application = tmp_path / "application"
+    config = tmp_path / "config"
+    application.mkdir()
+    config.mkdir()
+    if state in ("partial", "complete"):
+        (application / "backend").mkdir()
+    if state in ("complete", "data_only"):
+        (config / "carequeue.env").touch()
+    result = _run_bash(f"""
+        source "{installer}"
+        MODE="{mode}"
+        INSTALL_DIRECTORY="{application}"
+        CONFIG_DIRECTORY="{config}"
+        validate_mode
+        """)
+    assert (result.returncode == 0) is allowed
