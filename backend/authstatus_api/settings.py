@@ -86,7 +86,7 @@ def is_placeholder_secret(value: str) -> bool:
 
 class Settings(BaseSettings):
     app_name: str = "CareQFlow API"
-    app_version: str = "0.7.3"
+    app_version: str = "0.7.4"
     app_environment: str = Field(
         default="development",
         validation_alias="AUTHSTATUS_APP_ENVIRONMENT",
@@ -119,6 +119,10 @@ class Settings(BaseSettings):
         default="",
         validation_alias="AUTHSTATUS_INITIAL_ADMIN_SETUP_TOKEN",
     )
+    audit_chain_key: str = Field(
+        default="",
+        validation_alias="AUTHSTATUS_AUDIT_CHAIN_KEY",
+    )
     previous_encryption_key: str = Field(
         default="",
         validation_alias="AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY",
@@ -144,6 +148,12 @@ class Settings(BaseSettings):
         le=480,
         validation_alias="AUTHSTATUS_SESSION_INACTIVITY_MINUTES",
     )
+    session_absolute_minutes: int = Field(
+        default=720,
+        ge=5,
+        le=1440,
+        validation_alias="AUTHSTATUS_SESSION_ABSOLUTE_MINUTES",
+    )
     csrf_cookie_name: str = Field(
         default="carequeue_csrf",
         validation_alias="AUTHSTATUS_CSRF_COOKIE_NAME",
@@ -168,6 +178,13 @@ class Settings(BaseSettings):
     backup_directory: Path = Field(
         default=Path("backend/backups"),
         validation_alias="AUTHSTATUS_BACKUP_DIRECTORY",
+    )
+
+    backup_max_database_mib: int = Field(
+        default=128,
+        ge=1,
+        le=2048,
+        validation_alias="AUTHSTATUS_BACKUP_MAX_DATABASE_MIB",
     )
 
     backup_retention_days: int = Field(
@@ -383,6 +400,12 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Production requires a valid AUTHSTATUS_ENCRYPTION_KEY."
             ) from exc
+
+        if self.audit_chain_key.strip():
+            try:
+                Fernet(self.audit_chain_key.strip().encode("utf-8"))
+            except (ValueError, UnicodeError) as exc:
+                raise ValueError("Production requires a valid AUTHSTATUS_AUDIT_CHAIN_KEY.") from exc
 
         initial_admin_setup_token = self.initial_admin_setup_token.strip()
 

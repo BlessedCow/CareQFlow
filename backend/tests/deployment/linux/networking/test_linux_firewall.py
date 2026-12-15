@@ -138,7 +138,7 @@ def test_network_access_state_is_persisted_for_cleanup():
 def test_network_state_writer_preserves_caddy_directory_access():
     content = _read(NETWORK_ACCESS_SCRIPT)
 
-    assert "-g carequeue \\\n        -m 0710 \\" in content
+    assert "-g root \\\n        -m 0711 \\" in content
     assert 'chown root:root "${STATE_FILE}"' in content
     assert 'chmod 0640 "${STATE_FILE}"' in content
 

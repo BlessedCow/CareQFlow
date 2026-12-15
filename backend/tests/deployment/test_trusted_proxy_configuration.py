@@ -144,8 +144,20 @@ def test_linux_installer_restricts_production_environment_file():
 def test_linux_installer_restricts_configuration_directory():
     content = LINUX_PRODUCTION_INSTALLER.read_text(encoding="utf-8")
 
-    assert '"${CONFIG_DIRECTORY}"' in content
-    assert "-m 0750" in content
+    create_directories = content.split("create_directories() {", 1)[1].split("\n}", 1)[
+        0
+    ]
+    assert (
+        'install -d -o root -g root -m 0711 "${DATA_DIRECTORY}" "${CONFIG_DIRECTORY}"'
+        in create_directories
+    )
+    configure_caddy = content.split("install_caddy_configuration() {", 1)[1].split(
+        "\n}", 1
+    )[0]
+    assert 'chown root:root "${CONFIG_DIRECTORY}"' in configure_caddy
+    assert 'chmod 0711 "${CONFIG_DIRECTORY}"' in configure_caddy
+    assert '-g "${CADDY_GROUP}"' in configure_caddy
+    assert "-m 0640" in configure_caddy
 
 
 def test_linux_installer_migrates_legacy_path_configuration():
@@ -246,9 +258,30 @@ def test_linux_environment_migration_does_not_depend_on_grep_matches():
 def test_windows_installer_disables_runtime_acl_inheritance():
     content = WINDOWS_PRODUCTION_INSTALLER.read_text(encoding="utf-8")
 
-    assert "/inheritance:r" in content
-    assert '"SYSTEM:(OI)(CI)F"' in content
-    assert '"BUILTIN\\Administrators:(OI)(CI)F"' in content
+    protection = content.split("function Protect-CareQFlowRuntimeDirectory {", 1)[1]
+    protection = protection.split("\nfunction ", 1)[0]
+
+    assert "$acl.SetAccessRuleProtection($true, $false)" in protection
+    assert (
+        '$administrators = [Security.Principal.SecurityIdentifier]::new("S-1-5-32-544")'
+        in protection
+    )
+    assert (
+        '$system = [Security.Principal.SecurityIdentifier]::new("S-1-5-18")'
+        in protection
+    )
+    assert "foreach ($identity in @($administrators, $system))" in protection
+    assert "[Security.AccessControl.FileSystemRights]::FullControl" in protection
+    assert (
+        '[Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit"'
+        in protection
+    )
+    assert "[Security.AccessControl.AccessControlType]::Allow" in protection
+    assert "$acl.AddAccessRule($rule)" in protection
+    assert (
+        "Set-Acl -LiteralPath $fullPath -AclObject $acl -ErrorAction Stop" in protection
+    )
+    assert "& icacls.exe $children /reset /T /L" in protection
 
 
 def test_windows_installer_does_not_grant_broad_runtime_access():
@@ -450,3 +483,11 @@ def test_linux_caddyfile_sets_required_security_headers():
     content = LINUX_CADDYFILE.read_text(encoding="utf-8")
 
     assert_security_headers(content)
+
+
+def test_windows_admin_setup_explains_email_username_format():
+    content = WINDOWS_ADMIN_SETUP.read_text(encoding="utf-8")
+    assert 'Text="Admin username (email address)"' in content
+    assert 'Text="Use a valid email address, for example admin@example.com."' in content
+    assert '$message -like "*422*"' in content
+    assert "Check the username format (example: admin@example.com)" in content

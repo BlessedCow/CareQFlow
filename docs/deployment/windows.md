@@ -518,7 +518,7 @@ C:\Program Files\Inno Setup 7\ISCC.exe
 
 ### 7. Network access for vendor assets
 
-The payload build process can download pinned Caddy and WinSW assets using:
+The payload build requires a separately scanned Caddy executable and its SHA-256. The vendor helper can download the pinned WinSW asset using:
 
 ```text
 deployment/windows/installer/vendor-assets.json
@@ -526,7 +526,7 @@ deployment/windows/installer/vendor-assets.json
 
 The downloaded assets are validated by SHA256 before use.
 
-If the assets are already cached and valid, the builder can reuse the cached files.
+If the WinSW asset is already cached and valid, the builder can reuse it. The historical Caddy archive in the vendor manifest is not a release input.
 
 ## Set the Release Version
 
@@ -555,11 +555,22 @@ git diff
 
 ## Build the Installer Payload
 
-From the repository root:
+From the repository root, build the locked Caddy candidate with Go 1.27.5 first. The build script verifies module integrity, checks for obsolete crypto packages, and requires a clean binary vulnerability scan. It leaves the source manifests and build evidence in the output directory.
+
+```powershell
+$CaddyBuild = Join-Path $env:LOCALAPPDATA "CareQFlowSecurity\release-caddy-$(Get-Date -Format yyyyMMdd-HHmmss)"
+.\deployment\caddy\build-verified.ps1 -OutputDirectory $CaddyBuild -Target windows
+$Caddy = Join-Path $CaddyBuild "caddy.exe"
+$CaddyHash = (Get-Content (Join-Path $CaddyBuild "sha256.txt") -Raw).Trim()
+```
+
+Then build the payload:
 
 ```powershell
 .\deployment\windows\installer\build-payload.ps1 `
-    -EmbeddedPythonArchive "local_installer_assets\python-3.14.10-embed-amd64.zip"
+    -EmbeddedPythonArchive "local_installer_assets\python-3.14.10-embed-amd64.zip" `
+    -CaddyExecutablePath $Caddy `
+    -CaddyExecutableSha256 $CaddyHash
 ```
 
 The default output directory is:
@@ -577,6 +588,8 @@ To force vendor downloads again:
 ```powershell
 .\deployment\windows\installer\build-payload.ps1 `
     -EmbeddedPythonArchive "local_installer_assets\python-3.14.10-embed-amd64.zip" `
+    -CaddyExecutablePath $Caddy `
+    -CaddyExecutableSha256 $CaddyHash `
     -ForceVendorDownload
 ```
 
@@ -1506,3 +1519,38 @@ deployment/windows/
 ```
 
 The exact source files in the current repository remain authoritative. Review them before modifying paths, service accounts, ports, certificate behavior, installer modes, rollback behavior, recovery paths, or release packaging.
+
+### Windows service isolation verification
+
+Production installations use separate virtual service accounts,
+`NT SERVICE\CareQueueApi` and `NT SERVICE\CareQueueCaddy`. Application files
+are administrator-owned and read-only to the services. Backend configuration
+and database storage are restricted to the API identity, TLS storage to the
+Caddy identity, and installer recovery files and logs to administrators and
+SYSTEM. The scheduled encrypted backup task uses Local Service with a task-specific SID and only SeChangeNotifyPrivilege. The shared Local Service SID is not granted access to application secrets. The task SID can read the application and production configuration and modify the database and backup directories for SQLCipher locking and backup creation; it has no access to TLS, restores or privileged recovery directories. Scheduled execution creates and verifies a backup without pruning, because the task cannot read the protected pending-recovery manifest. Retention cleanup remains available when creating a backup in the administrator interface or running the backup runner from an elevated maintenance session. Monitor backup disk space until authorized retention is performed. Installer completion requires successful execution of the restricted backup task, not just task registration. Elevated manual maintenance remains supported. The fixed task name is required for the ACL policy. Caddy's
+administration API is disabled; restart the service for configuration changes.
+
+Run the packaged verifier launcher in an elevated, native 64-bit Windows PowerShell session
+for an installation using the default application and data paths:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\Program Files\CareQueue\deployment\windows\Invoke-CareQFlowVerifierAsSystem.ps1'
+```
+
+The launcher copies the installed verifier and its security helper into a temporary
+administrator/SYSTEM-only directory and runs the verifier in a temporary SYSTEM
+scheduled task. It reports the results and exit code and removes the task and staging
+directory. Use only trusted packaged scripts. The launcher does not change service
+accounts, group memberships, production ACLs or the backup schedule. Direct elevated
+execution of the verifier may be unable to open other service process tokens; such
+inspection errors are failures to verify, not evidence of an access violation.
+A successful verification requires zero failed checks and exit code zero. The launcher
+uses the default installation paths; for non-default paths the verifier supports
+explicit `-InstallDirectory` and `-DataDirectory` arguments when run in a trusted
+SYSTEM maintenance session.
+
+Take a VM snapshot or an independently recoverable backup before migrating an
+existing installation. Rollback to a release without service isolation is
+blocked. A failed permission migration may leave services stopped and backup
+scheduling disabled; use a hardened repair or restore the VM snapshot rather
+than weakening the ACLs or reverting to LocalSystem.

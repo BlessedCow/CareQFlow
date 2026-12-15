@@ -146,9 +146,9 @@ $xaml = @"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="CareQFlow First-Time Admin Setup"
-    Height="530"
+    Height="570"
     Width="560"
-    MinHeight="530"
+    MinHeight="570"
     MinWidth="560"
     WindowStartupLocation="CenterScreen"
     ResizeMode="NoResize"
@@ -182,7 +182,7 @@ $xaml = @"
 
         <StackPanel Grid.Row="2" Margin="0,0,0,14">
             <TextBlock
-                Text="Admin username"
+                Text="Admin username (email address)"
                 FontSize="13"
                 FontWeight="SemiBold"
                 Foreground="#334155"
@@ -193,6 +193,12 @@ $xaml = @"
                 Height="36"
                 FontSize="14"
                 Padding="8,5" />
+            <TextBlock
+                Text="Use a valid email address, for example admin@example.com."
+                TextWrapping="Wrap"
+                FontSize="12"
+                Foreground="#475569"
+                Margin="0,6,0,0" />
         </StackPanel>
 
         <StackPanel Grid.Row="3" Margin="0,0,0,14">
@@ -361,7 +367,7 @@ function Start-SetupStatusCheck {
                 $createButton.IsEnabled = $true
 
                 Set-SetupStatus `
-                    -Message "Enter a username and a password with at least 12 characters." `
+                    -Message "Enter an email address as your username and a password with at least 12 characters." `
                     -Kind Info
 
                 $usernameBox.Focus() | Out-Null
@@ -406,7 +412,7 @@ $createButton.Add_Click({
 
         if ([string]::IsNullOrWhiteSpace($username)) {
             Set-SetupStatus `
-                -Message "Enter an admin username." `
+                -Message "Enter a valid email address for the admin username (example: admin@example.com)." `
                 -Kind Error
             return
         }
@@ -471,8 +477,11 @@ $createButton.Add_Click({
                 $script:setupAlreadyComplete = $true
                 $createButton.Content = "Open CareQFlow"
             }
+            elseif ($message -like "*422*") {
+                $message = "Check the username format (example: admin@example.com) and password, then try again."
+            }
             elseif ($message -like "*400*") {
-                $message = "The setup request was rejected. Check the username and password, then try again."
+                $message = "The setup request was rejected. Check the email address and password, then try again."
             }
 
             Set-SetupStatus `

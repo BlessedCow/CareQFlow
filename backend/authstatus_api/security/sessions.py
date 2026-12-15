@@ -7,6 +7,10 @@ from typing import Any
 
 from authstatus_api.persistence.connections import get_conn
 from authstatus_api.persistence.schema import init_db
+from authstatus_api.security.authentication_state import (
+    AuthenticationStateChangedError,
+    require_current_authentication_state,
+)
 from authstatus_api.security.mappings import (
     format_datetime,
     parse_datetime,
@@ -35,7 +39,32 @@ def utc_now() -> datetime:
 
 def session_expiration(minutes: int | None = None) -> datetime:
     session_minutes = minutes if minutes is not None else get_session_minutes()
-    return utc_now() + timedelta(minutes=session_minutes)
+    now = utc_now()
+    return min(
+        now + timedelta(minutes=session_minutes),
+        absolute_session_expiration(now),
+    )
+
+
+def absolute_session_expiration(created_at: datetime) -> datetime:
+    return created_at + timedelta(minutes=get_settings().session_absolute_minutes)
+
+
+def _effective_expiration(session: dict[str, Any]) -> datetime:
+    return min(
+        parse_datetime(session["expires_at"]),
+        absolute_session_expiration(parse_datetime(session["created_at"])),
+    )
+
+
+def _new_session_times(minutes: int | None) -> tuple[str, str]:
+    created_at = parse_datetime(format_datetime(utc_now()))
+    session_minutes = minutes if minutes is not None else get_session_minutes()
+    expires_at = min(
+        created_at + timedelta(minutes=session_minutes),
+        absolute_session_expiration(created_at),
+    )
+    return format_datetime(created_at), format_datetime(expires_at)
 
 
 def is_session_expired(expires_at: datetime, now: datetime | None = None) -> bool:
@@ -54,8 +83,7 @@ def create_user_session(
 
     token = generate_session_token()
     token_hash = hash_session_token(token)
-    now = format_datetime(utc_now())
-    expires_at = format_datetime(session_expiration(minutes=minutes))
+    now, expires_at = _new_session_times(minutes)
 
     with get_conn() as conn:
         cursor = conn.execute(
@@ -100,15 +128,36 @@ def replace_user_session(
     minutes: int | None = None,
     ip_address: str = "",
     user_agent: str = "",
+    expected_user: dict[str, Any] | None = None,
+    trusted_device_id: int | None = None,
 ) -> dict[str, Any]:
     init_db()
 
     token = generate_session_token()
     token_hash = hash_session_token(token)
-    now = format_datetime(utc_now())
-    expires_at = format_datetime(session_expiration(minutes=minutes))
+    now, expires_at = _new_session_times(minutes)
 
     with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if expected_user is not None:
+            require_current_authentication_state(conn, user_id, expected_user, now)
+            if trusted_device_id is not None:
+                device = conn.execute(
+                    """
+                    SELECT id FROM trusted_devices WHERE id = ? AND user_id = ?
+                      AND revoked_at IS NULL AND expires_at > ?
+                    """,
+                    (trusted_device_id, user_id, now),
+                ).fetchone()
+                if device is None:
+                    raise AuthenticationStateChangedError("Trusted device is no longer valid.")
+            conn.execute(
+                """
+                UPDATE users SET failed_login_count = 0, locked_until = NULL,
+                    last_login_at = ?, updated_at = ? WHERE id = ?
+                """,
+                (now, now, user_id),
+            )
         revoked_cursor = conn.execute(
             """
             UPDATE sessions
@@ -197,65 +246,45 @@ def get_active_session_by_token(token: str) -> dict[str, Any] | None:
     if session is None:
         return None
 
-    if is_session_expired(parse_datetime(session["expires_at"])):
+    expires_at = _effective_expiration(session)
+    if is_session_expired(expires_at):
         return None
 
+    session["expires_at"] = format_datetime(expires_at)
     return session
 
 
-def touch_session(token: str) -> str | None:
+def _refresh_session(
+    token_hash: str,
+    renewed_token_hash: str,
+    minutes: int,
+) -> str | None:
     init_db()
 
-    token_hash = hash_session_token(token)
-    now_datetime = utc_now()
-    now = format_datetime(now_datetime)
-    expires_at = format_datetime(
-        now_datetime + timedelta(minutes=get_session_minutes())
-    )
-
     with get_conn() as conn:
-        cursor = conn.execute(
+        row = conn.execute(
             """
-            UPDATE sessions
-            SET
-                last_seen_at = ?,
-                expires_at = ?
+            SELECT created_at, expires_at
+            FROM sessions
             WHERE token_hash = ?
-            AND revoked_at IS NULL
-            AND expires_at > ?
+              AND revoked_at IS NULL
             """,
-            (
-                now,
-                expires_at,
-                token_hash,
-                now,
-            ),
+            (token_hash,),
+        ).fetchone()
+
+        if row is None:
+            return None
+
+        now_datetime = utc_now()
+        now = format_datetime(now_datetime)
+        deadline = absolute_session_expiration(parse_datetime(row["created_at"]))
+        if min(parse_datetime(row["expires_at"]), deadline) <= now_datetime:
+            return None
+
+        expires_at = format_datetime(
+            min(now_datetime + timedelta(minutes=minutes), deadline)
         )
 
-    if cursor.rowcount == 0:
-        return None
-
-    return expires_at
-
-
-def renew_session(
-    token: str,
-    *,
-    minutes: int | None = None,
-) -> dict[str, Any] | None:
-    init_db()
-
-    current_token_hash = hash_session_token(token)
-    renewed_token = generate_session_token()
-    renewed_token_hash = hash_session_token(renewed_token)
-
-    session_minutes = minutes if minutes is not None else get_session_minutes()
-
-    now_datetime = utc_now()
-    now = format_datetime(now_datetime)
-    expires_at = format_datetime(now_datetime + timedelta(minutes=session_minutes))
-
-    with get_conn() as conn:
         cursor = conn.execute(
             """
             UPDATE sessions
@@ -266,23 +295,48 @@ def renew_session(
             WHERE token_hash = ?
               AND revoked_at IS NULL
               AND expires_at > ?
+              AND created_at = ?
             """,
             (
                 renewed_token_hash,
                 now,
                 expires_at,
-                current_token_hash,
+                token_hash,
                 now,
+                row["created_at"],
             ),
         )
 
     if cursor.rowcount == 0:
         return None
 
-    session = get_active_session_by_token(renewed_token)
+    return expires_at
 
+
+def touch_session(token: str) -> str | None:
+    token_hash = hash_session_token(token)
+    return _refresh_session(token_hash, token_hash, get_session_minutes())
+
+
+def renew_session(
+    token: str,
+    *,
+    minutes: int | None = None,
+) -> dict[str, Any] | None:
+    renewed_token = generate_session_token()
+    session_minutes = minutes if minutes is not None else get_session_minutes()
+
+    expires_at = _refresh_session(
+        hash_session_token(token),
+        hash_session_token(renewed_token),
+        session_minutes,
+    )
+    if expires_at is None:
+        return None
+
+    session = get_active_session_by_token(renewed_token)
     if session is None:
-        raise RuntimeError("Unable to retrieve the renewed session.")
+        return None
 
     return {
         "token": renewed_token,

@@ -13,6 +13,7 @@ from authstatus_api.authorizations.encryption import (
     rotate_field_encryption_data,
 )
 from authstatus_api.crypto import (
+    ENCRYPTED_AUTH_FIELDS,
     ENCRYPTED_TEXT_PREFIX,
     DecryptionError,
     decrypt_text,
@@ -1393,3 +1394,29 @@ def test_failed_backup_verification_prevents_rotation_and_success_audit(
     assert calls == ["backup", "verify"]
     assert backup_path.exists()
     assert audit_events == []
+
+
+
+def test_legacy_migration_covers_every_encrypted_authorization_field():
+    auth_id = insert_authorization()
+    fields = sorted(ENCRYPTED_AUTH_FIELDS)
+    values = {field: f"synthetic legacy {field}" for field in fields}
+    with get_conn() as conn:
+        assignments = ", ".join(f"{field} = ?" for field in fields)
+        conn.execute(
+            f"UPDATE auths SET {assignments} WHERE id = ?",  # nosec
+            [*(values[field] for field in fields), auth_id],
+        )
+
+    assert encrypt_plaintext_authorization_fields() == 1
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM auths WHERE id = ?", (auth_id,)).fetchone()
+        for field in fields:
+            assert row[field].startswith(ENCRYPTED_TEXT_PREFIX)
+            assert decrypt_text(row[field]) == values[field]
+        ciphertexts = {field: row[field] for field in fields}
+
+    assert encrypt_plaintext_authorization_fields() == 0
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM auths WHERE id = ?", (auth_id,)).fetchone()
+        assert {field: row[field] for field in fields} == ciphertexts

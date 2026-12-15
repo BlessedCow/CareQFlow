@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = "0.7.3"
+    [string]$Version = "0.7.4"
 )
 
 $ErrorActionPreference = "Stop"
@@ -45,6 +45,7 @@ $requiredPaths = @(
     "deployment\linux\CareQFlow-AdminSetup.sh"
     "deployment\linux\install-production.sh"
     "deployment\linux\uninstall-production.sh"
+    "deployment\linux\verify-runtime-security.sh"
     "deployment\linux\installer\invoke-install.sh"
     "deployment\linux\installer\gui\installer.py"
     "deployment\linux\installer\gui\build-gui-deb.py"
@@ -195,6 +196,22 @@ Copy-Item `
     -Destination $deploymentStagingDirectory `
     -Recurse `
     -Force
+
+# Build the exact locked Linux binary; never fall back to a distribution package.
+$caddyBuild = Join-Path $buildRoot ("caddy-" + [Guid]::NewGuid().ToString("N"))
+& (Join-Path $repositoryRoot "deployment\caddy\build-verified.ps1") `
+    -OutputDirectory $caddyBuild -Target linux
+$caddyVendor = Join-Path $deploymentStagingDirectory "linux\vendor"
+New-Item -ItemType Directory -Path $caddyVendor -Force | Out-Null
+foreach ($name in @("caddy", "sha256.txt", "build-info.txt", "govulncheck.txt", "compiled-packages.txt")) {
+    Copy-Item -LiteralPath (Join-Path $caddyBuild $name) -Destination $caddyVendor -Force
+}
+$expectedCaddyHash = (Get-Content -LiteralPath (Join-Path $caddyVendor "sha256.txt") -Raw).Trim()
+if ($expectedCaddyHash -notmatch '^[0-9a-fA-F]{64}$' -or
+    (Get-FileHash -LiteralPath (Join-Path $caddyVendor "caddy") -Algorithm SHA256).Hash -ne $expectedCaddyHash) {
+    throw "Staged Linux Caddy integrity verification failed."
+}
+[System.IO.File]::WriteAllText((Join-Path $caddyVendor "sha256.txt"), "$expectedCaddyHash`n", [System.Text.Encoding]::ASCII)
 
 Write-Host "Copying CareQFlow licensing files..."
 

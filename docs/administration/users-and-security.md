@@ -393,6 +393,13 @@ When MFA is enabled and the device is not currently trusted, login occurs in two
 2. A current 6-digit authenticator code.
 
 A valid MFA code is required before the authenticated application session is created.
+A TOTP time step can only be accepted once for login, even across separate login
+challenges. If a code was just used, wait for the next code from the authenticator.
+Five failed MFA login attempts within a five-minute account-wide window invalidate
+outstanding challenges and temporarily block new MFA challenges until that window
+expires. Password, role, active-status and MFA secret changes invalidate pending
+login challenges. Session issuance checks the verified credential state again before
+replacing the existing session.
 
 Failed MFA attempts are included in security audit and monitoring data.
 
@@ -530,13 +537,13 @@ Authenticated sessions use a server-enforced inactivity timeout.
 The default inactivity period is:
 
 ```text
-20 minutes
+10 minutes
 ```
 
 It is configurable through the deployment setting:
 
 ```env
-AUTHSTATUS_SESSION_INACTIVITY_MINUTES=20
+AUTHSTATUS_SESSION_INACTIVITY_MINUTES=10
 ```
 
 Supported values range from 5 to 480 minutes.
@@ -546,6 +553,21 @@ Authenticated activity extends the session expiration while the session is still
 An expired session cannot be revived by later activity.
 
 The frontend receives the current server expiration time and uses it to provide warning and logout behavior, but the backend remains authoritative.
+
+## Absolute Session Lifetime
+
+Sessions also have a maximum lifetime measured from the original session creation time.
+The default is 12 hours (720 minutes), configurable on the backend:
+
+```env
+AUTHSTATUS_SESSION_ABSOLUTE_MINUTES=720
+```
+
+Supported values range from 5 to 1440 minutes. The earlier of the inactivity
+expiration and the absolute deadline determines when authentication expires.
+Activity and token renewal cannot extend the absolute deadline. Once the
+session expires, the user must authenticate again. The limit also applies to
+existing sessions after a server restart with the updated configuration.
 
 ## Browser Activity and Session Extension
 
@@ -575,7 +597,7 @@ A successful renewal:
 
 - Rotates the session token.
 - Rotates the CSRF token.
-- Extends the server-side expiration.
+- Extends the server-side expiration, without exceeding the absolute deadline.
 - Returns the updated expiration time to the frontend.
 
 The authenticated session and CSRF cookies remain browser-session cookies rather than becoming long-lived login cookies.

@@ -45,13 +45,13 @@ foreach ($target in $targets) {
     }
 
     $content = Get-Content -LiteralPath $path -Raw
-    $matches = [regex]::Matches($content, $target.Pattern)
+    $patternMatches = [regex]::Matches($content, $target.Pattern)
 
-    if ($matches.Count -ne 1) {
+    if ($patternMatches.Count -ne 1) {
         throw (
             "Expected exactly one version match in {0}, found {1}." -f
             $target.Path,
-            $matches.Count
+            $patternMatches.Count
         )
     }
 

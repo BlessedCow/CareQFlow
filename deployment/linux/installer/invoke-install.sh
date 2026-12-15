@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 set -Eeuo pipefail
+umask 0077
 
 MODE="${1:-}"
 
@@ -1052,11 +1053,49 @@ stage_verified_rollback_application() {
     printf '%s\n' \
         "Extracting verified pre-upgrade application payload..."
 
-    if ! tar \
-        --extract \
-        --gzip \
-        --file "${ROLLBACK_APPLICATION_ARCHIVE}" \
-        --directory "${ROLLBACK_APPLICATION_STAGING_DIRECTORY}"; then
+    if ! python3 - "${ROLLBACK_APPLICATION_ARCHIVE}" "${ROLLBACK_APPLICATION_STAGING_DIRECTORY}" <<'PY'
+from pathlib import Path, PurePosixPath
+import shutil
+import sys
+import tarfile
+
+archive, destination = Path(sys.argv[1]), Path(sys.argv[2])
+allowed = {"backend", "frontend", "deployment", "LICENSE", "LICENSES"}
+seen = set()
+total_bytes = 0
+with tarfile.open(archive, "r:gz") as payload:
+    for member in payload:
+        path = PurePosixPath(member.name)
+        if (
+            not path.parts or path.is_absolute() or ".." in path.parts
+            or path.parts[0] not in allowed or "\\" in member.name
+            or any(ord(char) < 32 for char in member.name)
+            or path in seen or not (member.isdir() or member.isfile())
+            or member.mode & 0o7000
+        ):
+            raise SystemExit("Unsafe rollback archive entry.")
+        seen.add(path)
+        total_bytes += member.size
+        if len(seen) > 100_000 or total_bytes > 1024**3:
+            raise SystemExit("Rollback archive exceeds safety limits.")
+        target = destination.joinpath(*path.parts)
+        if member.isdir():
+            target.mkdir(parents=True, exist_ok=True)
+            target.chmod(0o755)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source = payload.extractfile(member)
+            if source is None:
+                raise SystemExit("Rollback archive entry has no content.")
+            with source, target.open("xb") as output:
+                shutil.copyfileobj(source, output)
+            target.chmod(0o755 if member.mode & 0o111 else 0o644)
+# Implicit parents can be created under a restrictive installer umask.
+for directory in destination.rglob("*"):
+    if directory.is_dir():
+        directory.chmod(0o755)
+PY
+    then
 
         rm -rf "${ROLLBACK_APPLICATION_STAGING_DIRECTORY}"
         ROLLBACK_APPLICATION_STAGING_DIRECTORY=""
@@ -1086,6 +1125,31 @@ stage_verified_rollback_application() {
 
         fail \
             "The rollback application payload unexpectedly contains a Python virtual environment."
+    fi
+
+    if [[ -f "${CONFIG_DIRECTORY}/isolated-services-required" ]]; then
+        local rollback_caddy_unit="${ROLLBACK_APPLICATION_STAGING_ROOT}/deployment/linux/systemd/carequeue-caddy.service"
+        if [[ ! -f "${rollback_caddy_unit}" ]] \
+            || ! grep -qx 'User=carequeue-caddy' "${rollback_caddy_unit}" \
+            || ! grep -qx 'Group=carequeue-caddy' "${rollback_caddy_unit}"; then
+            fail "Rollback would restore a shared service identity. Use a hardened recovery package."
+        fi
+        if ! grep -qx 'RuntimeDirectory=carequeue-caddy' "${rollback_caddy_unit}" \
+            || ! grep -qx 'RuntimeDirectoryMode=0700' "${rollback_caddy_unit}"; then
+            fail "Rollback would restore an incompatible Caddy administration endpoint. Use a hardened recovery package."
+        fi
+        local vendor="${ROLLBACK_APPLICATION_STAGING_ROOT}/deployment/linux/vendor"
+        local expected actual
+        [[ -x "${vendor}/caddy" && -f "${vendor}/sha256.txt" ]] \
+            || fail "Rollback Caddy binary or checksum is missing."
+        expected="$(<"${vendor}/sha256.txt")"
+        expected="${expected%$'\r'}"
+        actual="$(sha256sum -- "${vendor}/caddy")"
+        actual="${actual%% *}"
+        [[ "${expected}" =~ ^[[:xdigit:]]{64}$ && "${actual,,}" == "${expected,,}" ]] \
+            || fail "Rollback Caddy binary checksum mismatch."
+        chgrp carequeue "${ROLLBACK_APPLICATION_STAGING_ROOT}/backend"
+        chmod 0750 "${ROLLBACK_APPLICATION_STAGING_ROOT}/backend"
     fi
 
     printf \
@@ -1358,6 +1422,10 @@ replace_failed_application_with_rollback_payload() {
     printf '%s\n' \
         "Stopping CareQFlow services before application rollback..."
 
+    if ! systemctl stop carequeue-backup.timer carequeue-backup.service; then
+        fail "CareQFlow rollback could not stop the scheduled backup service."
+    fi
+
     if ! systemctl stop carequeue-api.service; then
         fail \
             "CareQFlow rollback could not stop carequeue-api.service before application replacement."
@@ -1523,6 +1591,14 @@ fi
             "The restored CareQFlow backend failed validation. The failed application was restored and CareQFlow services remain stopped."
     fi
 
+    # The installer umask is restrictive; the API still needs read/execute access.
+    if [[ -f "${CONFIG_DIRECTORY}/isolated-services-required" ]]; then
+        chown -R root:carequeue "${virtual_environment}"
+        chmod -R g+rX,go-w "${virtual_environment}"
+    else
+        chmod -R a+rX,go-w "${virtual_environment}"
+    fi
+
     printf '%s\n' \
         "Previous CareQFlow application payload restored successfully."
 }
@@ -1591,9 +1667,17 @@ prepare_failed_upgrade_rollback() {
 
     printf 'Staging the verified pre-upgrade database backup for recovery...\n'
 
-    if ! "${INSTALL_DIRECTORY}/backend/.venv/bin/python" \
+    if ! systemd-run \
+        --wait --pipe --collect \
+        --uid=carequeue --gid=carequeue \
+        --property=UMask=0077 \
+        --property=NoNewPrivileges=yes \
+        --property="EnvironmentFile=${CONFIG_DIRECTORY}/carequeue.env" \
+        --working-directory="${INSTALL_DIRECTORY}/backend" \
+        "${INSTALL_DIRECTORY}/backend/.venv/bin/python" \
         "${restore_script}" \
-        "${ROLLBACK_BACKUP_PATH}"; then
+        "${ROLLBACK_BACKUP_PATH}" \
+        --restore-directory "${DATA_DIRECTORY}/restores"; then
         fail \
             "CareQFlow rollback preparation failed while staging the pre-upgrade backup."
     fi
@@ -1678,7 +1762,9 @@ validate_post_rollback_health() {
             return
         fi
 
-        sleep 1
+        if (( attempt < 30 )); then
+            sleep 1
+        fi
     done
 
     fail \
@@ -1719,6 +1805,9 @@ activate_failed_upgrade_rollback() {
         --wait \
         --pipe \
         --collect \
+        --uid=carequeue --gid=carequeue \
+        --property=UMask=0077 \
+        --property=NoNewPrivileges=yes \
         --property="EnvironmentFile=${CONFIG_DIRECTORY}/carequeue.env" \
         --working-directory="${INSTALL_DIRECTORY}/backend" \
         "${INSTALL_DIRECTORY}/backend/.venv/bin/python" \
@@ -1781,28 +1870,49 @@ activate_failed_upgrade_rollback() {
         "Upgrade recovery status: rollback_completed"
 }
 
+prepare_privileged_recovery_storage() {
+    local directory unsafe
+
+    case "${MODE}" in
+        upgrade|repair|rollback) ;;
+        *) return ;;
+    esac
+
+    # Seal each parent before touching the next level. Never follow legacy links.
+    for directory in "${DATA_DIRECTORY}" "${DATA_DIRECTORY}/recovery"; do
+        [[ ! -L "${directory}" ]] || fail "Unsafe recovery directory: ${directory}"
+        if [[ "${directory}" == "${DATA_DIRECTORY}" ]]; then
+            install -d -o root -g root -m 0711 "${directory}"
+        else
+            install -d -o root -g root -m 0700 "${directory}"
+        fi
+    done
+    for directory in "${UPGRADE_RECOVERY_DIRECTORY}" "${UPGRADE_APPLICATION_RECOVERY_DIRECTORY}"; do
+        [[ ! -L "${directory}" ]] || fail "Unsafe recovery directory: ${directory}"
+        install -d -o root -g root -m 0700 "${directory}"
+        unsafe="$(find "${directory}" -mindepth 1 -maxdepth 1 \
+            \( ! -type f -o ! -uid 0 -o -perm /022 -o -links +1 \) -print -quit)"
+        [[ -z "${unsafe}" ]] || fail "Untrusted existing recovery metadata or archive; preserve it for administrator review."
+    done
+    directory="${DATA_DIRECTORY}/recovery/application-staging"
+    [[ ! -L "${directory}" ]] || fail "Unsafe recovery staging directory."
+    install -d -o root -g root -m 0700 "${directory}"
+}
+
 prepare_logging() {
     local installer_log_directory
     local timestamp
 
     installer_log_directory="${LOG_DIRECTORY}/installer"
 
-    mkdir -p "${installer_log_directory}"
-    chmod 0750 "${LOG_DIRECTORY}"
-    chmod 0750 "${installer_log_directory}"
+    [[ ! -L "${LOG_DIRECTORY}" ]] || fail "Unsafe installer log directory."
+    install -d -o root -g root -m 0700 "${LOG_DIRECTORY}"
+    [[ ! -L "${installer_log_directory}" ]] || fail "Unsafe installer log directory."
+    install -d -o root -g root -m 0700 "${installer_log_directory}"
 
     timestamp="$(date -u '+%Y%m%d-%H%M%S')"
-
-    LOG_PATH="$(
-        printf \
-            '%s/CareQFlow-%s-%s.log' \
-            "${installer_log_directory}" \
-            "${MODE}" \
-            "${timestamp}"
-    )"
-
-    touch "${LOG_PATH}"
-    chmod 0640 "${LOG_PATH}"
+    LOG_PATH="$(mktemp "${installer_log_directory}/CareQFlow-${MODE}-${timestamp}-XXXXXX.log")"
+    chmod 0600 "${LOG_PATH}"
 
     exec > >(tee -a "${LOG_PATH}") 2>&1
 }
@@ -1860,6 +1970,7 @@ main() {
     resolve_network_configuration
     validate_upgrade_version
     require_license_acceptance
+    prepare_privileged_recovery_storage
     resolve_failed_upgrade_recovery_record
     prepare_logging
     print_header

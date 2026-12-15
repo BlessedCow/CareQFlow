@@ -5,13 +5,18 @@ from contextlib import closing
 import pytest
 from fastapi.testclient import TestClient
 
+from authstatus_api.audit.verification import verify_audit_chain
 from authstatus_api.authorizations.encryption import rotate_field_encryption_data
 from authstatus_api.backups.service import (
     create_encrypted_database_backup,
     restore_encrypted_database_backup,
     verify_encrypted_database_backup,
 )
-from authstatus_api.crypto import decrypt_text, generate_encryption_key
+from authstatus_api.crypto import (
+    EncryptionConfigError,
+    decrypt_text,
+    generate_encryption_key,
+)
 from authstatus_api.database_encryption.sqlcipher_probe import (
     apply_sqlcipher_key,
     import_sqlcipher,
@@ -298,12 +303,29 @@ def test_note_survives_database_backup_and_field_rotation(
         row = conn.execute("SELECT encrypted_content FROM personal_notes").fetchone()
         assert decrypt_note_content(row[0]).title == CONTENT["title"]
     previous_key = get_settings().encryption_key
+    assert verify_audit_chain()["valid"] is True
+    with closing(get_conn()) as conn:
+        original = conn.execute(
+            "SELECT encrypted_content FROM personal_notes"
+        ).fetchone()[0]
+
     monkeypatch.setenv("AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY", previous_key)
     monkeypatch.setenv("AUTHSTATUS_ENCRYPTION_KEY", generate_encryption_key())
+    get_settings.cache_clear()
+    with pytest.raises(EncryptionConfigError, match="Audit chain verification failed"):
+        rotate_field_encryption_data()
+    with closing(get_conn()) as conn:
+        assert (
+            conn.execute("SELECT encrypted_content FROM personal_notes").fetchone()[0]
+            == original
+        )
+
+    monkeypatch.setenv("AUTHSTATUS_AUDIT_CHAIN_KEY", previous_key)
     get_settings.cache_clear()
     assert rotate_field_encryption_data()["personal_notes"] == 1
     monkeypatch.delenv("AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY")
     get_settings.cache_clear()
+    assert verify_audit_chain()["valid"] is True
     with closing(get_conn()) as conn:
         row = conn.execute("SELECT encrypted_content FROM personal_notes").fetchone()
         assert decrypt_note_content(row[0]).body == CONTENT["body"]
@@ -374,15 +396,30 @@ def test_registered_name_reviews_from_authorization_saves(client):
     created = client.post("/api/auths", json=_authorization_payload(), headers=headers)
     assert created.status_code == 201
     auth_id = created.json()["id"]
-    assert client.post("/api/auths", json=_authorization_payload(
-        facility=" synthetic   CLINIC ", insurance="SYNTHETIC PAYER"
-    ), headers=headers).status_code == 201
-    assert client.patch(
-        f"/api/auths/{auth_id}", json={"insurance": "Other"}, headers=headers
-    ).status_code == 200
-    assert client.patch(
-        f"/api/auths/{auth_id}", json={"insurance": "Another Payer"}, headers=headers
-    ).status_code == 200
+    assert (
+        client.post(
+            "/api/auths",
+            json=_authorization_payload(
+                facility=" synthetic   CLINIC ", insurance="SYNTHETIC PAYER"
+            ),
+            headers=headers,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.patch(
+            f"/api/auths/{auth_id}", json={"insurance": "Other"}, headers=headers
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"/api/auths/{auth_id}",
+            json={"insurance": "Another Payer"},
+            headers=headers,
+        ).status_code
+        == 200
+    )
     assert client.get(url).status_code == 403
     assert client.get(status_url).status_code == 403
     assert client.delete(f"{url}/1", headers=headers).status_code == 403
@@ -392,13 +429,19 @@ def test_registered_name_reviews_from_authorization_saves(client):
     assert client.delete(f"{url}/1", headers=headers).status_code == 403
     headers = login(client, "admin@example.com")
     with closing(get_conn()) as conn:
-        before = [tuple(row) for row in conn.execute("SELECT id, last_seen_at, expires_at FROM sessions")]
+        before = [
+            tuple(row)
+            for row in conn.execute("SELECT id, last_seen_at, expires_at FROM sessions")
+        ]
     pending = client.get(status_url)
     assert pending.json() == {"pending": True}
     assert_no_store(pending)
     assert "X-CareQueue-Session-Expires-At" not in pending.headers
     with closing(get_conn()) as conn:
-        after = [tuple(row) for row in conn.execute("SELECT id, last_seen_at, expires_at FROM sessions")]
+        after = [
+            tuple(row)
+            for row in conn.execute("SELECT id, last_seen_at, expires_at FROM sessions")
+        ]
     assert after == before
     response = client.get(url)
     assert_no_store(response)
@@ -413,25 +456,42 @@ def test_registered_name_reviews_from_authorization_saves(client):
     assert client.get("/api/notes").json()["notes"] == []
     headers = login(client, "otheradmin@example.com")
     assert client.get(url).json()["notes"] == notes
-    assert client.post("/api/registered-options", json={
-        "category": "facility", "name": "synthetic clinic"
-    }, headers=headers).status_code == 201
+    assert (
+        client.post(
+            "/api/registered-options",
+            json={"category": "facility", "name": "synthetic clinic"},
+            headers=headers,
+        ).status_code
+        == 201
+    )
     assert client.get(url).json()["notes"] == notes[1:]
-    assert client.delete(f"{url}/{notes[1]['id']}", headers=headers).json() == {"deleted": True}
+    assert client.delete(f"{url}/{notes[1]['id']}", headers=headers).json() == {
+        "deleted": True
+    }
     assert client.get(url).json()["notes"] == notes[2:]
     assert client.get(status_url).json() == {"pending": True}
-    assert client.post("/api/registered-options", json={
-        "category": "insurance", "name": "Another Payer"
-    }, headers=headers).status_code == 201
+    assert (
+        client.post(
+            "/api/registered-options",
+            json={"category": "insurance", "name": "Another Payer"},
+            headers=headers,
+        ).status_code
+        == 201
+    )
     assert client.get(status_url).json() == {"pending": False}
     with closing(get_conn()) as conn:
         audit_rows = conn.execute(
             "SELECT action, metadata FROM audit_events WHERE action LIKE 'registered_name_review.%'"
         ).fetchall()
-        assert any(row["action"] == "registered_name_review.dismiss" for row in audit_rows)
-        assert any(row["action"] == "registered_name_review.resolve" for row in audit_rows)
+        assert any(
+            row["action"] == "registered_name_review.dismiss" for row in audit_rows
+        )
+        assert any(
+            row["action"] == "registered_name_review.resolve" for row in audit_rows
+        )
         assert all(
-            "Synthetic" not in row["metadata"] and "Another Payer" not in row["metadata"]
+            "Synthetic" not in row["metadata"]
+            and "Another Payer" not in row["metadata"]
             for row in audit_rows
         )
 
@@ -450,25 +510,44 @@ def test_registered_name_reviews_roll_back_with_failed_save(client, monkeypatch)
         client.post("/api/auths", json=_authorization_payload(), headers=headers)
     with closing(get_conn()) as conn:
         assert conn.execute("SELECT COUNT(*) FROM auths").fetchone()[0] == 0
-        assert conn.execute("SELECT COUNT(*) FROM registered_name_reviews").fetchone()[0] == 0
+        assert (
+            conn.execute("SELECT COUNT(*) FROM registered_name_reviews").fetchone()[0]
+            == 0
+        )
 
 
 def test_registered_name_reviews_survive_key_rotation(client, monkeypatch):
     create_user("writer@example.com", PASSWORD, role="UR")
     create_user("admin@example.com", PASSWORD, role="Admin")
     headers = login(client, "writer@example.com")
-    assert client.post("/api/auths", json=_authorization_payload(), headers=headers).status_code == 201
+    assert (
+        client.post(
+            "/api/auths", json=_authorization_payload(), headers=headers
+        ).status_code
+        == 201
+    )
     with closing(get_conn()) as conn:
         encrypted = conn.execute(
             "SELECT encrypted_name FROM registered_name_reviews ORDER BY id"
         ).fetchall()
-        assert all(row[0].startswith("enc:") and "Synthetic" not in row[0] for row in encrypted)
-    monkeypatch.setenv("AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY", get_settings().encryption_key)
+        assert all(
+            row[0].startswith("enc:") and "Synthetic" not in row[0] for row in encrypted
+        )
+    previous_key = get_settings().encryption_key
+    assert verify_audit_chain()["valid"] is True
+    monkeypatch.setenv("AUTHSTATUS_AUDIT_CHAIN_KEY", previous_key)
+    monkeypatch.setenv("AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY", previous_key)
     monkeypatch.setenv("AUTHSTATUS_ENCRYPTION_KEY", generate_encryption_key())
     get_settings.cache_clear()
     assert rotate_field_encryption_data()["registered_name_reviews"] == 2
     monkeypatch.delenv("AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY")
     get_settings.cache_clear()
+    assert verify_audit_chain()["valid"] is True
     with closing(get_conn()) as conn:
-        rows = conn.execute("SELECT encrypted_name FROM registered_name_reviews ORDER BY id").fetchall()
-        assert [decrypt_text(row[0]) for row in rows] == ["Synthetic Clinic", "Synthetic Payer"]
+        rows = conn.execute(
+            "SELECT encrypted_name FROM registered_name_reviews ORDER BY id"
+        ).fetchall()
+        assert [decrypt_text(row[0]) for row in rows] == [
+            "Synthetic Clinic",
+            "Synthetic Payer",
+        ]

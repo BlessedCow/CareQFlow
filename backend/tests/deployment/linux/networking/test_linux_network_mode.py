@@ -383,10 +383,10 @@ def test_linux_caddy_configuration_permissions_allow_service_read_access():
         "install_caddy_configuration",
     )
 
-    assert 'chown root:carequeue "${CONFIG_DIRECTORY}"' in function
-    assert 'chmod 0710 "${CONFIG_DIRECTORY}"' in function
+    assert 'chown root:root "${CONFIG_DIRECTORY}"' in function
+    assert 'chmod 0711 "${CONFIG_DIRECTORY}"' in function
 
-    assert ("-g carequeue \\\n" "        -m 0640 \\") in function
+    assert ("-g \"${CADDY_GROUP}\" \\\n" "        -m 0640 \\") in function
 
 
 def test_linux_caddy_template_is_rewritten_before_validation():
@@ -401,7 +401,7 @@ def test_linux_caddy_template_is_rewritten_before_validation():
         'expected = "careqflow.local {"',
     )
     validation_index = function.index(
-        "caddy validate",
+        '"${INSTALL_DIRECTORY}/deployment/linux/vendor/caddy" validate',
     )
 
     assert rewrite_index < validation_index

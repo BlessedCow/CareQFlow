@@ -162,7 +162,7 @@ python3 deployment/linux/installer/gui/build-gui-deb.py \
   build/linux/installer/CareQFlow-Linux-Setup-0.7.3.tar.gz \
   --output-dir build/linux/installer
 
-sudo apt install ./build/linux/installer/CareQFlow-Setup-GUI_0.7.3_all.deb
+sudo apt install ./build/linux/installer/CareQFlow-Setup-GUI_0.7.3_amd64.deb
 ```
 
 Launch **CareQFlow Setup** from the desktop application menu or run
@@ -644,7 +644,7 @@ The installer installs it as:
 /etc/systemd/system/carequeue-caddy.service
 ```
 
-CareQFlow uses this dedicated unit instead of the distribution's default `caddy.service`.
+CareQFlow uses this dedicated unit instead of the distribution's default `caddy.service`. New amd64 release packages include the locked, binary-scanned Caddy executable at `/opt/carequeue/deployment/linux/vendor/caddy`. The installer verifies its packaged SHA-256 before installation and again before execution. Release archive authenticity must be verified separately. The installer does not download Caddy from a distribution repository.
 
 The service:
 
@@ -702,7 +702,7 @@ The resulting Caddy configuration:
 
 The installer validates the generated Caddy configuration before starting CareQFlow services.
 
-The installed Caddyfile is owned by `root:carequeue` with mode `0640`, allowing the CareQFlow Caddy service to read it without making it world-readable.
+The installed Caddyfile is owned by `root:carequeue-caddy` with mode `0640`, allowing the CareQFlow Caddy service to read it without making it world-readable.
 
 ## Local Hostname
 
@@ -1471,7 +1471,7 @@ sudo journalctl \
 Validate the installed Caddyfile:
 
 ```bash
-sudo caddy validate \
+sudo /opt/carequeue/deployment/linux/vendor/caddy validate \
   --config /etc/carequeue/Caddyfile \
   --adapter caddyfile
 ```
@@ -1658,7 +1658,7 @@ Before committing screenshots:
 
 ## Graphical Debian Setup Package
 
-The `CareQFlow-Setup-GUI_<version>_all.deb` package includes the production
+The `CareQFlow-Setup-GUI_<version>_amd64.deb` package includes the production
 frontend, backend source, Linux service templates, installation scripts, and
 GTK4 setup wizard. Users install the package through APT and launch
 **CareQFlow Setup** from the application menu. The setup wizard handles
@@ -1666,7 +1666,7 @@ install, upgrade, repair, rollback, and uninstall operations.
 
 APT resolves the GTK4, Python GObject, and terminal prerequisites declared
 by the setup package. The installation scripts also provision required system
-packages, Caddy, and an isolated Python environment. A network connection and
+packages and an isolated Python environment. The verified Caddy binary is bundled. A network connection and
 access to configured package repositories are required for those dependencies.
 The Debian package is **not an offline installer** and does not ship Python
 virtual environments, system libraries, or generated installation secrets.
@@ -1678,3 +1678,41 @@ data are created or managed on the target system, not included in the package.
 
 The setup package can be uninstalled separately from the deployed CareQFlow
 application and its stored data.
+
+
+### Service identity isolation
+
+The API and scheduled backup use `carequeue`; the HTTPS proxy uses the separate
+`carequeue-caddy` account. TLS storage is migrated in place with services stopped,
+and is private to the proxy identity. The backend environment remains private to
+the API group. Caddy administration uses `/run/carequeue-caddy/admin.sock` in a
+private systemd runtime directory instead of a loopback TCP administration port.
+Installer logs and application rollback archives are administrator-owned; the API
+and backup processes cannot access them. Existing untrusted recovery entries
+are rejected rather than silently adopted. Recovery staging and database
+activation run as the API account with the protected production environment. Parent data and configuration directories permit traversal but
+not listing or writing by unrelated users. Do not add either account to the
+other service group.
+
+After the isolation migration, rollback to a release with shared service identities or an incompatible Caddy
+administration endpoint is rejected before replacing the installed application. Retain a
+hardened recovery package and encrypted backup. An upgrade that fails during
+permission migration may leave services stopped; repair using a hardened package
+before resuming service.
+
+
+### Installed runtime security verification
+
+After clean install, repair, upgrade, reboot, or hardened rollback, run:
+
+```bash
+sudo bash /opt/carequeue/deployment/linux/verify-runtime-security.sh
+```
+
+The verifier checks service identities, actual process UIDs, path permissions,
+private Caddy administration, packaged binary integrity, and trusted HTTPS
+health. It does not read encryption keys, inspect patient records, trigger
+backups, restore databases, or change configuration. Complete those operations
+separately on synthetic VM data. A failed isolation upgrade cannot automatically
+restore a pre-hardening shared-service release; retain a VM snapshot or other
+trusted recovery path for the first hardened upgrade.

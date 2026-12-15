@@ -162,11 +162,14 @@ function Assert-CareQFlowTailscaleAddress {
         throw "CareQFlow could not start the Tailscale client."
     }
     
+    $outputTask = $tailscaleProcess.StandardOutput.ReadToEndAsync()
+    $errorTask = $tailscaleProcess.StandardError.ReadToEndAsync()
     if (-not $tailscaleProcess.WaitForExit(10000)) {
         try {
             $tailscaleProcess.Kill()
         }
         catch {
+            Write-Warning "Unable to terminate the timed-out Tailscale process."
         }
     
         throw (
@@ -175,7 +178,8 @@ function Assert-CareQFlowTailscaleAddress {
         )
     }
     
-    $tailscaleOutput = $tailscaleProcess.StandardOutput.ReadToEnd()
+    $tailscaleOutput = $outputTask.GetAwaiter().GetResult()
+    $null = $errorTask.GetAwaiter().GetResult()
     
     if ($tailscaleProcess.ExitCode -ne 0) {
         throw (

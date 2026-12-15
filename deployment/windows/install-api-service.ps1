@@ -2,10 +2,12 @@
 param(
     [string]$InstallDirectory = "C:\Program Files\CareQueue",
     [string]$ServiceDirectory = "C:\Program Files\CareQueue\Service",
+    [string]$DataDirectory = "C:\ProgramData\CareQueue",
     [switch]$StartService
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "ServiceSecurity.ps1")
 
 $currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $currentPrincipal = [Security.Principal.WindowsPrincipal]::new(
@@ -19,6 +21,8 @@ $isAdministrator = $currentPrincipal.IsInRole(
 if (-not $isAdministrator) {
     throw "This script must be run from PowerShell as Administrator."
 }
+
+Assert-CareQFlowHostSecurity
 
 $sourceConfiguration = Join-Path `
     $InstallDirectory `
@@ -68,11 +72,15 @@ if ($existingService) {
     )
 }
 
+Assert-CareQFlowPreparedServicePolicy -Name "CareQueueApi" -InstallDirectory $InstallDirectory -DataDirectory $DataDirectory
+
 & $serviceExecutable install
 
 if ($LASTEXITCODE -ne 0) {
     throw "WinSW failed to install the CareQFlow API service."
 }
+
+Set-CareQFlowVirtualServiceAccount -Name "CareQueueApi"
 
 $installedService = Get-Service `
     -Name "CareQueueApi" `

@@ -30,13 +30,19 @@ RestartSec=5
 UMask=0077
 
 NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
+InaccessiblePaths=-/var/lib/carequeue/caddy
+InaccessiblePaths=-/var/lib/carequeue/recovery -/var/log/carequeue -/run/carequeue-caddy
 
 ReadWritePaths=
-ReadWritePaths=/var/lib/carequeue
-ReadWritePaths=/var/log/carequeue
+ReadWritePaths=/var/lib/carequeue/data /var/lib/carequeue/backups /var/lib/carequeue/restores
 
 [Install]
 WantedBy=multi-user.target

@@ -33,11 +33,16 @@ param(
 
     [switch]$Force,
 
-    [switch]$SkipPermissionHardening
+    [switch]$SkipPermissionHardening,
+
+    [string]$ResultPath
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+if (-not $PSBoundParameters.ContainsKey("LogDirectory")) {
+    $LogDirectory = Join-Path $DataDirectory "Logs\Installer"
+}
 
 $exitCodeSuccess = 0
 $exitCodeInvalidPayload = 10
@@ -50,6 +55,7 @@ $installStatePath = Join-Path `
     $DataDirectory `
     "Config\install-state.json"
 
+$logPath = $null
 $incomingVersion = $null
 $installedVersion = $null
 $preUpgradeBackupPath = $null
@@ -472,7 +478,8 @@ function Initialize-CareQueueMissingServices {
 
         & (Join-Path $deploymentDirectory "install-api-service.ps1") `
             -InstallDirectory $InstallDirectory `
-            -ServiceDirectory $serviceDirectory
+            -ServiceDirectory $serviceDirectory `
+            -DataDirectory $DataDirectory
     }
 
     if (-not (Get-Service -Name "CareQueueCaddy" -ErrorAction SilentlyContinue)) {
@@ -698,6 +705,71 @@ function Assert-CareQueueUpgradeVersion {
     )
 }
 
+function Assert-CareQueueRepairVersion {
+    param(
+        [Parameter(Mandatory)]
+        [string]$IncomingVersion,
+
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$InstalledVersion
+    )
+
+    if (-not (Test-CareQueueVersion -Version $IncomingVersion)) {
+        throw "Invalid CareQFlow repair payload version: $IncomingVersion"
+    }
+
+    if ([string]::IsNullOrWhiteSpace($InstalledVersion)) {
+        return
+    }
+
+    $comparison = Compare-CareQueueVersions `
+        -LeftVersion $IncomingVersion `
+        -RightVersion $InstalledVersion
+
+    if ($comparison -ne 0) {
+        throw (
+            "Repair requires the installed CareQFlow version $InstalledVersion. " +
+            "Incoming version: $IncomingVersion. Use Upgrade or Rollback as appropriate."
+        )
+    }
+}
+
+function Set-CareQueueInstallationCompleted {
+    param(
+        [Parameter(Mandatory)]
+        [string]$InstallStatePath
+    )
+
+    $installState = Get-Content -LiteralPath $InstallStatePath -Raw -ErrorAction Stop |
+        ConvertFrom-Json -ErrorAction Stop
+
+    if ($null -eq $installState) {
+        throw "CareQFlow installation state is empty."
+    }
+
+    $installState | Add-Member -NotePropertyName installation_completed -NotePropertyValue $true -Force
+
+    $temporaryInstallStatePath = "$InstallStatePath.$([Guid]::NewGuid().ToString('N')).tmp"
+
+    try {
+        $installState | ConvertTo-Json -Depth 16 |
+            Set-Content -LiteralPath $temporaryInstallStatePath -Encoding UTF8 -ErrorAction Stop
+
+        # Pass a true null string to .NET; PowerShell can coerce $null to an empty path.
+        [System.IO.File]::Replace(
+            $temporaryInstallStatePath,
+            $InstallStatePath,
+            [System.Management.Automation.Language.NullString]::Value
+        )
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporaryInstallStatePath) {
+            Remove-Item -LiteralPath $temporaryInstallStatePath -Force -ErrorAction Stop
+        }
+    }
+}
+
 function New-VerifiedPreUpgradeBackup {
     param(
         [Parameter(Mandatory)]
@@ -779,7 +851,7 @@ function New-VerifiedPreUpgradeBackup {
             -File $backupRunner `
             -InstallDirectory $InstallDirectory `
             -BackupDirectory $BackupDirectory `
-            -EnvironmentFile $environmentFile
+            -EnvironmentFile $environmentFile | Out-Host
 
         if ($LASTEXITCODE -ne 0) {
             throw (
@@ -1583,6 +1655,17 @@ function New-CareQueueRollbackApplicationStage {
             }
         }
 
+        $securityPolicy = Join-Path $StagingDirectory "deployment\windows\ServiceSecurity.ps1"
+        $rollbackCaddyfile = Join-Path $StagingDirectory "deployment\windows\Caddyfile"
+        if (-not (Test-Path -LiteralPath $securityPolicy -PathType Leaf) -or
+            -not ((Get-Content -LiteralPath $rollbackCaddyfile -Raw) -match '(?m)^\s*admin off\s*$')) {
+            throw "Rollback to a release without Windows service isolation is not supported."
+        }
+
+        if (-not ((Get-Content -LiteralPath $securityPolicy -Raw) -match 'function Get-CareQFlowBackupTaskSid')) {
+            throw 'Rollback to a release without backup task isolation is not supported.'
+        }
+
         Write-Host (
             "Rollback application payload staged and validated: " +
             $StagingDirectory
@@ -1768,8 +1851,8 @@ function Stop-CareQueueServicesForRollback {
     }
 
     $serviceNames = @(
-        "CareQueueApi",
-        "CareQueueCaddy"
+        "CareQueueCaddy",
+        "CareQueueApi"
     )
 
     $serviceStates = @()
@@ -2192,6 +2275,9 @@ function Invoke-CareQueueRollbackDatabaseStaging {
 
         $name, $value = $line.Split("=", 2)
 
+        if ($name.Trim() -cnotmatch '^AUTHSTATUS_[A-Z0-9_]+$') {
+            throw "Unsupported variable in CareQFlow production environment."
+        }
         [Environment]::SetEnvironmentVariable(
             $name.Trim(),
             $value.Trim(),
@@ -2305,6 +2391,9 @@ function Invoke-CareQueueRollbackDatabaseActivation {
 
         $name, $value = $line.Split("=", 2)
 
+        if ($name.Trim() -cnotmatch '^AUTHSTATUS_[A-Z0-9_]+$') {
+            throw "Unsupported variable in CareQFlow production environment."
+        }
         [Environment]::SetEnvironmentVariable(
             $name.Trim(),
             $value.Trim(),
@@ -3037,6 +3126,23 @@ function Write-InstallerResult {
         [string]$LogPath
     )
 
+    if ([string]::IsNullOrWhiteSpace($LogPath)) {
+        $LogPath = $script:logPath
+    }
+    if ($Status -eq "failed" -and $LogPath) {
+        try {
+            Add-Content -LiteralPath $LogPath -Value "Failure ($ExitCode): $Message" -Encoding utf8
+        }
+        catch { Write-Warning "Unable to append installer failure to its log." }
+    }
+    if ($script:ResultPath) {
+        try {
+            $detail = if ($LogPath) { "$Message`r`nLog: $LogPath" }
+            else { "$Message`r`nNo operation log was created; installation preflight stopped before logging." }
+            Set-Content -LiteralPath $script:ResultPath -Value $detail -Encoding ASCII -ErrorAction Stop
+        }
+        catch { Write-Warning "Unable to write the installer result for the setup wizard." }
+    }
     $result = [ordered]@{
         schema_version = 1
         status         = $Status
@@ -3263,6 +3369,78 @@ if (
     exit $exitCodeInvalidInstallState
 }
 
+if ($SkipPermissionHardening) {
+    Write-InstallerResult -Status "failed" -ExitCode $exitCodeInvalidInstallState `
+        -Message "Production permission hardening cannot be skipped."
+    exit $exitCodeInvalidInstallState
+}
+
+# The x64 application requires native PowerShell for all installation operations.
+if (-not [Environment]::Is64BitProcess) {
+    Write-InstallerResult -Status 'failed' -ExitCode $exitCodeInvalidInstallState `
+        -Message 'CareQFlow requires 64-bit Windows PowerShell. No application state was modified.'
+    exit $exitCodeInvalidInstallState
+}
+
+# Do not modify the application's files, services, runtime ACLs or hostname on an unsafe host.
+# Uninstall is intentionally exempt so a host policy failure cannot prevent removal.
+if ($Mode -ne 'Uninstall') {
+    try {
+        . (Join-Path (Split-Path -Parent $PSScriptRoot) 'ServiceSecurity.ps1')
+        Assert-CareQFlowHostSecurity
+        $probe = Join-Path $PSScriptRoot 'Test-BackupTaskRuntime.ps1'
+        & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
+            -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $probe
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Native backup identity probe failed. Existing application state was not modified.'
+        }
+    }
+    catch {
+        Write-InstallerResult -Status 'failed' -ExitCode $exitCodeInvalidInstallState `
+            -Message $_.Exception.Message
+        exit $exitCodeInvalidInstallState
+    }
+}
+
+try {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) "ServiceSecurity.ps1")
+    Assert-CareQFlowDeploymentRoots -InstallDirectory $InstallDirectory -DataDirectory $DataDirectory
+    Assert-CareQFlowSafeDirectoryPath -Path $LogDirectory
+    $expectedLogDirectory = Join-Path $DataDirectory "Logs\Installer"
+    if ([IO.Path]::GetFullPath($LogDirectory).TrimEnd('\') -ne
+        [IO.Path]::GetFullPath($expectedLogDirectory).TrimEnd('\')) {
+        throw "Installer logs must be stored in the dedicated runtime installer log directory."
+    }
+    New-Item -ItemType Directory -Path $DataDirectory -Force | Out-Null
+    # Restrict new runtime parent before creating privileged files. Existing installations are migrated
+    # after stopping the application services, so do not reset their entire runtime tree here.
+    if (-not (Test-Path -LiteralPath $installStatePath -PathType Leaf) -and
+        -not (Get-Service -Name "CareQueueApi", "CareQueueCaddy" -ErrorAction SilentlyContinue)) {
+        Set-CareQFlowDirectoryPolicy -Path $DataDirectory
+    }
+    foreach ($privateDirectory in @($LogDirectory, (Join-Path $DataDirectory "Recovery"))) {
+        Assert-CareQFlowSafeDirectoryPath -Path $privateDirectory
+        New-Item -ItemType Directory -Path $privateDirectory -Force | Out-Null
+        Set-CareQFlowDirectoryPolicy -Path $privateDirectory
+    }
+}
+catch {
+    Write-InstallerResult -Status "failed" -ExitCode $exitCodeInvalidInstallState `
+        -Message ("Unable to protect CareQFlow installer directories: " + $_.Exception.Message)
+    exit $exitCodeInvalidInstallState
+}
+
+try {
+    $timestamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
+    $logPath = Join-Path $LogDirectory "CareQueue-$Mode-$timestamp.log"
+    Set-Content -LiteralPath $logPath -Value "CareQFlow $Mode preflight" -Encoding utf8
+}
+catch {
+    Write-InstallerResult -Status "failed" -ExitCode $exitCodeLoggingFailure `
+        -Message ("Unable to create installer log: " + $_.Exception.Message)
+    exit $exitCodeLoggingFailure
+}
+
 try {
     Set-CareQueueLocalHostname `
         -ApplicationOrigin "https://careqflow.local"
@@ -3303,37 +3481,39 @@ Assert-CareQFlowNetworkOrigin `
 
 $modeValidationMessage = $null
 
-"Install" {
-    if ($careQueueHasInstallationFootprint) {
-        $modeValidationMessage = (
-            "CareQFlow application files already exist. Use -Mode Upgrade " +
-            "or -Mode Repair."
-        )
-    }
-}
-
-"Upgrade" {
-    if (-not $careQueueIsInstalled) {
+switch ($Mode) {
+    "Install" {
         if ($careQueueHasInstallationFootprint) {
             $modeValidationMessage = (
-                "CareQFlow application files are incomplete. Use -Mode Repair."
+                "CareQFlow application files already exist. Use -Mode Upgrade " +
+                "or -Mode Repair."
             )
         }
-        else {
+    }
+
+    "Upgrade" {
+        if (-not $careQueueIsInstalled) {
+            if ($careQueueHasInstallationFootprint) {
+                $modeValidationMessage = (
+                    "CareQFlow application files are incomplete. Use -Mode Repair."
+                )
+            }
+            else {
+                $modeValidationMessage = (
+                    "CareQFlow is not installed. Use -Mode Install."
+                )
+            }
+        }
+    }
+
+    "Repair" {
+        if (-not $careQueueHasInstallationFootprint) {
             $modeValidationMessage = (
                 "CareQFlow is not installed. Use -Mode Install."
             )
         }
     }
-}
 
-"Repair" {
-    if (-not $careQueueHasInstallationFootprint) {
-        $modeValidationMessage = (
-            "CareQFlow is not installed. Use -Mode Install."
-        )
-    }
-}
     "Rollback" {
         if (-not $careQueueIsInstalled) {
             $modeValidationMessage = (
@@ -3363,37 +3543,6 @@ if ($modeValidationMessage) {
 }
 
 if ($Mode -eq "Uninstall") {
-    try {
-        New-Item `
-            -ItemType Directory `
-            -Path $LogDirectory `
-            -Force |
-        Out-Null
-
-        $resolvedLogDirectory = (
-            Resolve-Path `
-                -LiteralPath $LogDirectory `
-                -ErrorAction Stop
-        ).Path
-
-        $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
-
-        $logPath = Join-Path `
-            $resolvedLogDirectory `
-            "CareQueue-Uninstall-$timestamp.log"
-    }
-    catch {
-        Write-InstallerResult `
-            -Status "failed" `
-            -ExitCode $exitCodeLoggingFailure `
-            -Message (
-            "Unable to prepare the CareQFlow uninstaller log: " +
-            $_.Exception.Message
-        )
-
-        exit $exitCodeLoggingFailure
-    }
-
     $uninstallScriptPath = Join-Path `
         $InstallDirectory `
         "deployment\windows\uninstall-production.ps1"
@@ -3637,14 +3786,21 @@ catch {
     exit $exitCodeInvalidPayload
 }
 
-if ($Mode -eq "Upgrade") {
+if ($Mode -in @("Upgrade", "Repair")) {
     try {
         $installedVersion = Get-CareQueueInstalledVersion `
             -InstallStatePath $installStatePath
 
-        Assert-CareQueueUpgradeVersion `
-            -IncomingVersion $incomingVersion `
-            -InstalledVersion $installedVersion
+        if ($Mode -eq "Repair") {
+            Assert-CareQueueRepairVersion `
+                -IncomingVersion $incomingVersion `
+                -InstalledVersion $installedVersion
+        }
+        else {
+            Assert-CareQueueUpgradeVersion `
+                -IncomingVersion $incomingVersion `
+                -InstalledVersion $installedVersion
+        }
     }
     catch {
         Write-InstallerResult `
@@ -3654,37 +3810,6 @@ if ($Mode -eq "Upgrade") {
 
         exit $exitCodeInvalidInstallState
     }
-}
-
-try {
-    New-Item `
-        -ItemType Directory `
-        -Path $LogDirectory `
-        -Force |
-    Out-Null
-
-    $resolvedLogDirectory = (
-        Resolve-Path `
-            -LiteralPath $LogDirectory `
-            -ErrorAction Stop
-    ).Path
-
-    $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
-
-    $logPath = Join-Path `
-        $resolvedLogDirectory `
-        "CareQueue-Install-$timestamp.log"
-}
-catch {
-    Write-InstallerResult `
-        -Status "failed" `
-        -ExitCode $exitCodeLoggingFailure `
-        -Message (
-        "Unable to prepare the CareQFlow installer log: " +
-        $_.Exception.Message
-    )
-
-    exit $exitCodeLoggingFailure
 }
 
 if ($Mode -eq "Rollback") {
@@ -3731,6 +3856,9 @@ if ($Mode -eq "Rollback") {
             )
         }
 
+        # The archive includes the private Python runtime, which is locked while running.
+        Suspend-CareQFlowBackupTasks
+        Stop-CareQueueServicesForRollback | Out-Null
         $failedApplication = New-CareQueueFailedApplicationArchive `
             -InstallDirectory $InstallDirectory `
             -IncomingVersion $rollbackIncomingVersion `
@@ -3793,6 +3921,11 @@ if ($Mode -eq "Rollback") {
             -RecoveryRecord $rollbackRecoveryRecord `
             -Status "rollback_activated"
 
+        . (Join-Path $InstallDirectory "deployment\windows\ServiceSecurity.ps1")
+        Set-CareQFlowServiceFilesystemPolicy -InstallDirectory $InstallDirectory -DataDirectory $DataDirectory
+        foreach ($name in @("CareQueueApi", "CareQueueCaddy")) {
+            Set-CareQFlowVirtualServiceAccount -Name $name
+        }
         Start-CareQueueServicesAfterRollback
 
         Assert-PostInstallationHealth `
@@ -3804,6 +3937,16 @@ if ($Mode -eq "Rollback") {
         Restore-CareQueueRollbackInstallStateVersion `
             -InstallStatePath $installStatePath `
             -PreviousVersion $rollbackPreviousVersion
+
+        & (Join-Path $InstallDirectory 'deployment\windows\install-backup-task.ps1') `
+            -InstallDirectory $InstallDirectory `
+            -BackupDirectory (Join-Path $DataDirectory 'Backups') `
+            -EnvironmentFile (Join-Path $DataDirectory 'Config\carequeue.env')
+        Assert-CareQFlowBackupTaskExecution -DataDirectory $DataDirectory
+        foreach ($name in @('CareQueueApi', 'CareQueueCaddy')) {
+            Set-Service -Name $name -StartupType Automatic -ErrorAction Stop
+        }
+        Set-CareQueueInstallationCompleted -InstallStatePath $installStatePath
 
         Set-CareQueueRollbackRecoveryStatus `
             -RecoveryRecord $rollbackRecoveryRecord `
@@ -3898,13 +4041,45 @@ if ($Mode -eq "Rollback") {
 }
 
 if ($Mode -eq "Upgrade") {
+    $preflightServiceStates = @()
+    $preflightDisabledTasks = @()
+    $preflightStage = "quiescing services and backup tasks"
     try {
+        foreach ($taskName in @("CareQFlow Encrypted Backup", "CareQueue Encrypted Backup")) {
+            $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
+            if ($task) {
+                if ($task.State -ne 'Disabled') {
+                    $preflightDisabledTasks += $taskName
+                    Disable-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop | Out-Null
+                }
+                $deadline = [DateTime]::UtcNow.AddMinutes(5)
+                $scheduler = New-Object -ComObject 'Schedule.Service'
+                $scheduler.Connect()
+                $registeredTask = $scheduler.GetFolder('\').GetTask($taskName)
+                while ($registeredTask.GetInstances(0).Count -gt 0) {
+                    if ([DateTime]::UtcNow -ge $deadline) { throw "Backup task did not finish: $taskName" }
+                    Start-Sleep -Seconds 2
+                }
+            }
+        }
+        foreach ($serviceName in @("CareQueueCaddy", "CareQueueApi")) {
+            $service = Get-Service -Name $serviceName -ErrorAction Stop
+            if ($service.Status -notin @('Running', 'Stopped')) {
+                throw "Unexpected service state before upgrade: $serviceName ($($service.Status))"
+            }
+            $preflightServiceStates += [PSCustomObject]@{ Name = $serviceName; WasRunning = ($service.Status -eq 'Running') }
+            if ($service.Status -ne 'Stopped') {
+                Stop-Service -Name $serviceName -ErrorAction Stop
+                $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+            }
+        }
+        $preflightStage = "encrypted database backup"
         $preUpgradeBackupPath = New-VerifiedPreUpgradeBackup `
             -InstallDirectory $InstallDirectory `
             -DataDirectory $DataDirectory `
             -BackupDirectory $backupDirectory
 
-        if ([string]::IsNullOrWhiteSpace($preUpgradeBackupPath)) {
+        if ($preUpgradeBackupPath -isnot [string] -or [string]::IsNullOrWhiteSpace($preUpgradeBackupPath)) {
             throw (
                 "The verified pre-upgrade backup path was not returned. " +
                 "The CareQFlow application has not been replaced."
@@ -3926,6 +4101,7 @@ if ($Mode -eq "Upgrade") {
             )
         }
             
+        $preflightStage = "application archive"
         $preUpgradeApplication = `
             New-VerifiedPreUpgradeApplicationArchive `
             -InstallDirectory $InstallDirectory `
@@ -3975,6 +4151,7 @@ if ($Mode -eq "Upgrade") {
         ) `
             -Encoding utf8
         
+        $preflightStage = "recovery metadata"
         $upgradeRecoveryRecord = New-CareQueueUpgradeRecoveryRecord `
             -RecoveryDirectory $upgradeRecoveryDirectory `
             -PreviousVersion $installedVersion `
@@ -4001,10 +4178,21 @@ if ($Mode -eq "Upgrade") {
     }
     catch {
         $failureMessage = $_.Exception.Message
+        # No application replacement has occurred; restore only the original state.
+        foreach ($serviceName in @("CareQueueApi", "CareQueueCaddy")) {
+            if ($preflightServiceStates | Where-Object { $_.Name -eq $serviceName -and $_.WasRunning }) {
+                try { Start-Service -Name $serviceName -ErrorAction Stop }
+                catch { Add-Content -LiteralPath $logPath -Value "Service recovery failed: $($_.Exception.Message)" }
+            }
+        }
+        foreach ($taskName in $preflightDisabledTasks) {
+            try { Enable-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop | Out-Null }
+            catch { Add-Content -LiteralPath $logPath -Value "Backup schedule recovery failed: $($_.Exception.Message)" }
+        }
 
         @(
             ""
-            "Upgrade pre-upgrade backup failed."
+            "Upgrade preflight failed during $preflightStage."
             "Completed UTC: $([DateTime]::UtcNow.ToString('o'))"
             "Message: $failureMessage"
         ) |
@@ -4048,7 +4236,8 @@ $installerArguments = @(
     "-VendorAssetDirectory",
     $vendorAssetDirectory,
     "-BackendWheelDirectory",
-    $backendWheelDirectory
+    $backendWheelDirectory,
+    "-DeferServiceActivation"
 )
 
 if (
@@ -4076,17 +4265,22 @@ $logHeader = @(
 )
 
 $logHeader |
-Set-Content `
+Add-Content `
     -LiteralPath $logPath `
     -Encoding utf8
 
 try {
-    & powershell.exe @installerArguments 2>&1 |
-    Tee-Object `
-        -FilePath $logPath `
-        -Append
-
-    $productionInstallerExitCode = $LASTEXITCODE
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        & powershell.exe @installerArguments 2>&1 |
+            ForEach-Object { $_.ToString() } |
+            Tee-Object -FilePath $logPath -Append -ErrorAction Stop
+        $productionInstallerExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
 
     if ($productionInstallerExitCode -ne 0) {
         throw (
@@ -4121,6 +4315,7 @@ try {
         & $installApiServiceScript `
             -InstallDirectory $InstallDirectory `
             -ServiceDirectory $serviceDirectory `
+            -DataDirectory $DataDirectory `
             -StartService
 
         Write-Output "Installing the CareQFlow Caddy service..."
@@ -4352,6 +4547,14 @@ try {
             )
         }
     }
+
+    # Registration success alone is insufficient: execute the actual restricted backup.
+    . (Join-Path $InstallDirectory 'deployment\windows\ServiceSecurity.ps1')
+    Assert-CareQFlowBackupTaskExecution -DataDirectory $DataDirectory
+    foreach ($name in @('CareQueueApi', 'CareQueueCaddy')) {
+        Set-Service -Name $name -StartupType Automatic -ErrorAction Stop
+    }
+    Set-CareQueueInstallationCompleted -InstallStatePath $installStatePath
 
     "Post-installation validation completed successfully." |
     Tee-Object `

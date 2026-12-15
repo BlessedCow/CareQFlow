@@ -199,7 +199,6 @@ PY
 
         if [[ "${cidr%%/*}" == "${application_ip}" ]]; then
             SECURE_LAN_INTERFACE="${interface}"
-            SECURE_LAN_CIDR="${cidr}"
 
             SECURE_LAN_SUBNET="$(
                 python3 - "${cidr}" <<'PY'
@@ -311,7 +310,7 @@ PY
 detect_active_firewall() {
     if command -v ufw >/dev/null 2>&1 \
         && ufw status 2>/dev/null |
-            grep -q '^Status: active$'
+            grep '^Status: active$' >/dev/null
     then
         FIREWALL_MANAGER="ufw"
         return
@@ -374,8 +373,8 @@ write_state() {
     install \
         -d \
         -o root \
-        -g carequeue \
-        -m 0710 \
+        -g root \
+        -m 0711 \
         "${CONFIG_DIRECTORY}"
 
     cat > "${STATE_FILE}" <<EOF

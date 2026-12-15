@@ -5,11 +5,23 @@ param(
     [string]$BackupDirectory = "C:\ProgramData\CareQueue\Backups",
     [string]$EnvironmentFile = "C:\ProgramData\CareQueue\Config\carequeue.env",
     [string]$RunAt = "02:00",
-    [string]$ServiceAccount = "SYSTEM"
+    [string]$ServiceAccount = "NT AUTHORITY\LOCAL SERVICE"
 )
 
 $ErrorActionPreference = "Stop"
 $legacyTaskName = "CareQueue Encrypted Backup"
+. (Join-Path $PSScriptRoot 'ServiceSecurity.ps1')
+if ($TaskName -ne 'CareQFlow Encrypted Backup' -or $ServiceAccount -ne 'NT AUTHORITY\LOCAL SERVICE') {
+    throw 'The hardened backup task requires the canonical task name and Local Service identity.'
+}
+Assert-CareQFlowHostSecurity
+$taskSid = (Get-CareQFlowBackupTaskSid).Value
+foreach ($path in @($InstallDirectory, $BackupDirectory, $EnvironmentFile)) {
+    $rules = @((Get-Acl -LiteralPath $path -ErrorAction Stop).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+    if (-not @($rules | Where-Object { $_.IdentityReference.Value -eq $taskSid -and $_.AccessControlType -eq 'Allow' }).Count) {
+        throw 'Backup task ACL is missing. Run the production installer first.'
+    }
+}
 
 $runnerScript = Join-Path `
     $InstallDirectory `
@@ -63,7 +75,7 @@ $argument = @(
 ) -join " "
 
 $action = New-ScheduledTaskAction `
-    -Execute "powershell.exe" `
+    -Execute (Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe") `
     -Argument $argument `
     -WorkingDirectory $InstallDirectory
 
@@ -78,18 +90,12 @@ $settings = New-ScheduledTaskSettingsSet `
     -ExecutionTimeLimit (New-TimeSpan -Hours 2) `
     -MultipleInstances IgnoreNew
 
-if ($ServiceAccount -eq "SYSTEM") {
-    $principal = New-ScheduledTaskPrincipal `
-        -UserId "SYSTEM" `
-        -LogonType ServiceAccount `
-        -RunLevel Highest
-}
-else {
-    $principal = New-ScheduledTaskPrincipal `
-        -UserId $ServiceAccount `
-        -LogonType Password `
-        -RunLevel Highest
-}
+$principal = New-ScheduledTaskPrincipal `
+    -UserId 'S-1-5-19' `
+    -LogonType ServiceAccount `
+    -RunLevel Limited `
+    -ProcessTokenSidType Unrestricted `
+    -RequiredPrivilege SeChangeNotifyPrivilege
 
 $task = New-ScheduledTask `
     -Action $action `
@@ -98,19 +104,24 @@ $task = New-ScheduledTask `
     -Principal $principal `
     -Description "Creates an encrypted CareQFlow database backup."
 
-    $existingTask = Get-ScheduledTask `
+Suspend-CareQFlowBackupTasks
+
+$existingTask = Get-ScheduledTask `
     -TaskName $TaskName `
+    -TaskPath '\' `
     -ErrorAction SilentlyContinue
 
 if ($existingTask) {
     Unregister-ScheduledTask `
         -TaskName $TaskName `
+        -TaskPath '\' `
         -Confirm:$false
 }
 
 if ($TaskName -ne $legacyTaskName) {
     $legacyTask = Get-ScheduledTask `
         -TaskName $legacyTaskName `
+        -TaskPath '\' `
         -ErrorAction SilentlyContinue
 
     if ($legacyTask) {
@@ -121,29 +132,24 @@ if ($TaskName -ne $legacyTaskName) {
 
         Unregister-ScheduledTask `
             -TaskName $legacyTaskName `
+            -TaskPath '\' `
             -Confirm:$false
     }
 }
 
-if ($ServiceAccount -eq "SYSTEM") {
-    Register-ScheduledTask `
-        -TaskName $TaskName `
-        -InputObject $task `
-        -Force `
-        -ErrorAction Stop | Out-Null
+Register-ScheduledTask `
+    -TaskName $TaskName `
+    -TaskPath '\' `
+    -InputObject $task `
+    -Force `
+    -ErrorAction Stop | Out-Null
+try {
+    Assert-CareQFlowBackupTaskPrincipal
 }
-else {
-    $credential = Get-Credential `
-        -UserName $ServiceAccount `
-        -Message "Enter the password for the CareQFlow backup service account."
-
-    Register-ScheduledTask `
-        -TaskName $TaskName `
-        -InputObject $task `
-        -User $credential.UserName `
-        -Password $credential.GetNetworkCredential().Password `
-        -Force `
-        -ErrorAction Stop | Out-Null
+catch {
+    # Do not leave an unverified replacement task enabled.
+    Disable-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop | Out-Null
+    throw
 }
 
 Write-Host "Scheduled task installed successfully."

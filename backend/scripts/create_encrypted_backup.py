@@ -51,6 +51,11 @@ def parse_args() -> argparse.Namespace:
         help="Optional backup output directory. Defaults to AUTHSTATUS_BACKUP_DIRECTORY.",
     )
 
+    parser.add_argument(
+        "--skip-retention",
+        action="store_true",
+        help="Create and verify a backup without deleting older backups.",
+    )
     return parser.parse_args()
 
 
@@ -71,6 +76,10 @@ def main() -> int:
         return 1
 
     print(f"Created and verified encrypted backup: {backup_path}")
+
+    if args.skip_retention:
+        print("Retention deferred to authorized maintenance.")
+        return 0
 
     try:
         prune_result = prune_encrypted_database_backups(

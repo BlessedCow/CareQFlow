@@ -14,6 +14,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "ServiceSecurity.ps1")
 
 $currentIdentity = (
     [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -32,6 +33,8 @@ $isAdministrator = $currentPrincipal.IsInRole(
 if (-not $isAdministrator) {
     throw "This script must be run from PowerShell as Administrator."
 }
+
+Assert-CareQFlowHostSecurity
 
 $sourceConfiguration = Join-Path `
     $InstallDirectory `
@@ -195,11 +198,15 @@ Copy-Item `
     -Destination $serviceConfiguration `
     -Force
 
+Assert-CareQFlowPreparedServicePolicy -Name "CareQueueCaddy" -InstallDirectory $InstallDirectory -DataDirectory $DataDirectory
+
 & $serviceExecutable install
 
 if ($LASTEXITCODE -ne 0) {
     throw "WinSW failed to install the CareQFlow HTTPS service."
 }
+
+Set-CareQFlowVirtualServiceAccount -Name "CareQueueCaddy"
 
 $installedService = Get-Service `
     -Name "CareQueueCaddy" `

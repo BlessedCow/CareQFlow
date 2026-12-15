@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from dataclasses import asdict
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
+from queue import Empty, Queue
+from threading import Thread
+from time import monotonic
 from typing import Literal
 
 from pydantic import TypeAdapter, ValidationError
@@ -21,6 +25,7 @@ from authstatus_api.pdf_intake.extractor import (
     PdfTextExtractionResult,
     extract_pdf_text,
 )
+from authstatus_api.pdf_intake.worker_limits import apply_worker_memory_limit
 
 DEFAULT_PDF_EXTRACTION_TIMEOUT_SECONDS = 10.0
 MAX_WORKER_MESSAGE_BYTES = 40 * 1024 * 1024
@@ -68,6 +73,7 @@ def _extract_pdf_text_worker(
 ) -> None:
     logging.getLogger("pypdf").setLevel(logging.CRITICAL + 1)
     try:
+        apply_worker_memory_limit()
         result = extract_pdf_text(pdf_bytes)
     except EncryptedPdfError:
         _send_worker_result(connection, "encrypted")
@@ -81,40 +87,62 @@ def _extract_pdf_text_worker(
         _send_worker_result(connection, "ok", result)
 
 
+def _receive_worker_payload(connection: Connection, messages: Queue[bytes | Exception]) -> None:
+    try:
+        messages.put_nowait(connection.recv_bytes(maxlength=MAX_WORKER_MESSAGE_BYTES))
+    except Exception as error:
+        messages.put_nowait(error)
+
+
 def extract_pdf_text_isolated(
     pdf_bytes: bytes,
     *,
     timeout_seconds: float = DEFAULT_PDF_EXTRACTION_TIMEOUT_SECONDS,
 ) -> PdfTextExtractionResult:
-    if timeout_seconds <= 0:
-        raise ValueError("timeout_seconds must be greater than zero.")
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise ValueError("timeout_seconds must be finite and greater than zero.")
 
+    deadline = monotonic() + timeout_seconds
     parent_connection, child_connection = _PROCESS_CONTEXT.Pipe(duplex=False)
     process = _PROCESS_CONTEXT.Process(
         target=_extract_pdf_text_worker,
         args=(pdf_bytes, child_connection),
     )
+    reader: Thread | None = None
+    completed = False
 
     try:
         process.start()
         child_connection.close()
-        if not parent_connection.poll(timeout_seconds):
+        messages: Queue[bytes | Exception] = Queue(maxsize=1)
+        reader = Thread(target=_receive_worker_payload, args=(parent_connection, messages), daemon=True)
+        reader.start()
+        try:
+            payload = messages.get(timeout=max(0.0, deadline - monotonic()))
+        except Empty as error:
+            raise PdfExtractionTimeoutError("PDF extraction timed out.") from error
+        if monotonic() >= deadline:
             raise PdfExtractionTimeoutError("PDF extraction timed out.")
-        payload = parent_connection.recv_bytes(maxlength=MAX_WORKER_MESSAGE_BYTES)
+        if isinstance(payload, Exception):
+            raise PdfExtractionError("The uploaded PDF could not be processed.") from payload
         status, result = _WORKER_RESULT_ADAPTER.validate_json(payload, strict=True)
+        completed = True
     except (EOFError, OSError, ValidationError) as error:
         raise PdfExtractionError("The uploaded PDF could not be processed.") from error
     finally:
-        parent_connection.close()
         child_connection.close()
         if process.pid is not None:
-            process.join(timeout=1)
+            if completed:
+                process.join(timeout=min(1.0, max(0.0, deadline - monotonic())))
             if process.is_alive():
                 process.terminate()
                 process.join(timeout=1)
             if process.is_alive():
                 process.kill()
                 process.join(timeout=1)
+        if reader is not None:
+            reader.join(timeout=1)
+        parent_connection.close()
         if not process.is_alive():
             process.close()
 

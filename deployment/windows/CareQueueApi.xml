@@ -8,7 +8,8 @@
 
   <workingdirectory>C:\Program Files\CareQueue</workingdirectory>
 
-  <startmode>Automatic</startmode>
+  <startmode>Manual</startmode>
+  <autoRefresh>false</autoRefresh>
 
   <onfailure action="restart" delay="10 sec" />
   <onfailure action="restart" delay="30 sec" />

@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from authstatus_api.persistence.connections import get_conn
 from authstatus_api.persistence.schema import init_db
+from authstatus_api.security.authentication_state import require_current_authentication_state
 from authstatus_api.security.mappings import format_datetime
 from authstatus_api.security.sessions import utc_now
 from authstatus_api.settings import get_settings
@@ -52,6 +53,7 @@ def create_trusted_device(
     days: int = DEFAULT_TRUSTED_DEVICE_DAYS,
     ip_address: str = "",
     user_agent: str = "",
+    expected_user: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     init_db()
 
@@ -62,6 +64,9 @@ def create_trusted_device(
     expires_at = format_datetime(now_datetime + timedelta(days=days))
 
     with get_conn() as conn:
+        if expected_user is not None:
+            conn.execute("BEGIN IMMEDIATE")
+            require_current_authentication_state(conn, user_id, expected_user, now)
         cursor = conn.execute(
             """
             INSERT INTO trusted_devices (

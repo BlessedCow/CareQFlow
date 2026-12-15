@@ -76,6 +76,9 @@ Get-Content -LiteralPath $EnvironmentFile | ForEach-Object {
     if (-not $name) {
         return
     }
+    if ($name -cnotmatch '^AUTHSTATUS_[A-Z0-9_]+$') {
+        throw "Unsupported variable in CareQFlow production environment."
+    }
 
     [Environment]::SetEnvironmentVariable(
         $name,
