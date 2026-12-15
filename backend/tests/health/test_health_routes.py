@@ -62,3 +62,9 @@ def test_readiness_endpoint_returns_generic_failure(client):
     assert response.status_code == 503
     assert response.json() == {"status": "unavailable"}
     assert "sensitive database details" not in response.text
+
+
+def test_api_responses_prevent_caching(client):
+    for path in ("/api/health", "/api/security/me", "/api/not-a-real-route"):
+        response = client.get(path)
+        assert response.headers["Cache-Control"] == "no-store, private"

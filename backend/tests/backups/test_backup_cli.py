@@ -253,3 +253,30 @@ def test_main_reports_individual_prune_failures(
 
     captured = capsys.readouterr()
     assert "Unable to prune expired.db.enc: access denied" in captured.err
+
+
+def test_backup_without_retention_still_verifies(monkeypatch, tmp_path):
+    backup = tmp_path / "backup.db.enc"
+    verified = []
+    monkeypatch.setattr(
+        create_encrypted_backup,
+        "create_encrypted_database_backup",
+        lambda **kwargs: backup,
+    )
+    monkeypatch.setattr(
+        create_encrypted_backup,
+        "verify_encrypted_database_backup",
+        lambda **kwargs: verified.append(kwargs),
+    )
+
+    def unexpected_prune(**kwargs):
+        pytest.fail(
+            "Restricted backup execution must not prune without recovery access."
+        )
+
+    monkeypatch.setattr(
+        create_encrypted_backup, "prune_encrypted_database_backups", unexpected_prune
+    )
+    monkeypatch.setattr(sys, "argv", ["create_encrypted_backup.py", "--skip-retention"])
+    assert create_encrypted_backup.main() == 0
+    assert verified == [{"backup_path": backup}]

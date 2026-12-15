@@ -19,6 +19,10 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
+if (-not $CaddyExecutablePath -or -not $CaddyExecutableSha256) {
+    throw "A scanned Caddy candidate and SHA256 are required. Run deployment/caddy/build-verified.ps1 first."
+}
+
 function Write-Status {
     param(
         [Parameter(Mandatory)]
@@ -161,6 +165,9 @@ $requiredSourcePaths = @(
     (Join-Path $backendSourceDirectory "requirements.txt"),
     (Join-Path $deploymentSourceDirectory "install-production.ps1"),
     (Join-Path $deploymentSourceDirectory "run-api.ps1"),
+    (Join-Path $deploymentSourceDirectory "ServiceSecurity.ps1"),
+    (Join-Path $deploymentSourceDirectory "verify-runtime-security.ps1"),
+    (Join-Path $deploymentSourceDirectory "Invoke-CareQFlowVerifierAsSystem.ps1"),
     (Join-Path $deploymentSourceDirectory "CareQueueApi.xml"),
     (Join-Path $deploymentSourceDirectory "CareQueueCaddy.xml"),
     (Join-Path $deploymentSourceDirectory "Caddyfile"),
@@ -615,6 +622,9 @@ $payloadRequiredPaths = @(
     (Join-Path $payloadBackendDirectory "scripts"),
     (Join-Path $payloadBackendDirectory "requirements.txt"),
     (Join-Path $payloadFrontendBuildDirectory "index.html"),
+    (Join-Path $payloadWindowsDeploymentDirectory "ServiceSecurity.ps1"),
+    (Join-Path $payloadWindowsDeploymentDirectory "verify-runtime-security.ps1"),
+    (Join-Path $payloadWindowsDeploymentDirectory "Invoke-CareQFlowVerifierAsSystem.ps1"),
     (
         Join-Path `
             $payloadWindowsDeploymentDirectory `
@@ -722,7 +732,7 @@ $payloadMetadata = [ordered]@{
     created_utc    = [DateTime]::UtcNow.ToString("o")
     application    = [ordered]@{
         name            = "CareQueue"
-        backend_version = "0.7.3"
+        backend_version = "0.7.4"
     }
     runtime        = [ordered]@{
         python = $pythonVersion

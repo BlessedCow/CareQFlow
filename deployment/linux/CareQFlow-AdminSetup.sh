@@ -8,6 +8,14 @@ APPLICATION_ORIGIN="${APPLICATION_ORIGIN:-https://careqflow.local}"
 APPLICATION_HOST_HEADER=""
 ENVIRONMENT_FILE="/etc/carequeue/carequeue.env"
 INITIAL_ADMIN_SETUP_TOKEN=""
+ADMIN_SETUP_TEMP_DIRECTORY=""
+
+cleanup_admin_setup() {
+    if [[ -n "${ADMIN_SETUP_TEMP_DIRECTORY}" ]]; then
+        rm -f -- "${ADMIN_SETUP_TEMP_DIRECTORY}/response.json" "${ADMIN_SETUP_TEMP_DIRECTORY}/payload.json"
+        rmdir -- "${ADMIN_SETUP_TEMP_DIRECTORY}"
+    fi
+}
 
 fail() {
     printf 'ERROR: %s\n' "$*" >&2
@@ -126,10 +134,11 @@ create_admin() {
     printf 'CareQFlow First-Time Admin Setup\n'
     printf '================================\n\n'
 
+    printf 'Username must be a valid email address (example: admin@example.com).\n'
     read -r -p 'Admin username: ' username
 
     if [[ -z "${username}" ]]; then
-        fail "Admin username cannot be empty."
+        fail "Enter an email address for the admin username (example: admin@example.com)."
     fi
 
     while true; do
@@ -147,10 +156,11 @@ create_admin() {
         break
     done
 
-    response_file="$(mktemp)"
-    payload_file="$(mktemp)"
-
-    trap 'rm -f "${response_file}" "${payload_file}"' EXIT
+    trap cleanup_admin_setup EXIT
+    ADMIN_SETUP_TEMP_DIRECTORY="$(mktemp -d)"
+    response_file="${ADMIN_SETUP_TEMP_DIRECTORY}/response.json"
+    payload_file="${ADMIN_SETUP_TEMP_DIRECTORY}/payload.json"
+    umask 077
 
 USERNAME="${username}" \
 PASSWORD="${password}" \
@@ -200,7 +210,9 @@ PY
 
     printf '\nCareQFlow rejected the setup request.\n'
 
-    if [[ -s "${response_file}" ]]; then
+    if [[ "${http_status}" == "422" ]]; then
+        printf 'Check that the username is a valid email address (example: admin@example.com).\n'
+    elif [[ -s "${response_file}" ]]; then
         python3 - "${response_file}" <<'PY'
 import json
 import pathlib

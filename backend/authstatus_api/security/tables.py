@@ -61,6 +61,23 @@ def initialize_security_tables(conn: Any) -> None:
         """)
 
     conn.execute("""
+        CREATE TABLE IF NOT EXISTS mfa_login_failure_windows (
+            user_id INTEGER PRIMARY KEY,
+            failure_count INTEGER NOT NULL CHECK (failure_count >= 0),
+            expires_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+        )
+        """)
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS mfa_login_totp_steps (
+            user_id INTEGER PRIMARY KEY,
+            last_time_step INTEGER NOT NULL CHECK (last_time_step >= 0),
+            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+        )
+        """)
+
+    conn.execute("""
         CREATE TABLE IF NOT EXISTS auth_delete_challenges (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL,

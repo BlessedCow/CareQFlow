@@ -233,7 +233,10 @@ def encrypt_backup_bytes(database_bytes: bytes) -> bytes:
 
 def decrypt_backup_bytes(encrypted_bytes: bytes) -> bytes:
     try:
-        return _get_backup_fernet().decrypt(encrypted_bytes)
+        decrypted = _get_backup_fernet().decrypt(encrypted_bytes)
+        if len(decrypted) > _backup_database_byte_limit():
+            raise BackupError("Database exceeds the configured backup size limit.")
+        return decrypted
     except InvalidToken as exc:
         raise BackupError("Unable to decrypt backup file.") from exc
 
@@ -366,13 +369,30 @@ def _validate_encrypted_backup_path(
     raise BackupError(f"Backup file does not exist: {normalized_filename}")
 
 
+def _backup_database_byte_limit() -> int:
+    return get_settings().backup_max_database_mib * 1024 * 1024
+
+
+def _read_bounded_backup_file(path: Path, limit: int) -> bytes:
+    with path.open("rb") as source:
+        size = os.fstat(source.fileno()).st_size
+        if size > limit:
+            raise BackupError("Backup exceeds the configured size limit.")
+        data = source.read(size + 1)
+    if len(data) != size:
+        raise BackupError("Backup changed while being read.")
+    return data
+
+
 def _read_validated_encrypted_backup(
     backup_path: Path,
 ) -> bytes:
     validated_path = _validate_encrypted_backup_path(backup_path)
 
     # codeql[py/path-injection]
-    return validated_path.read_bytes()
+    # Fernet adds a header, IV, padding, HMAC and base64 encoding.
+    encrypted_limit = 4 * ((_backup_database_byte_limit() + 73 + 2) // 3)
+    return _read_bounded_backup_file(validated_path, encrypted_limit)
 
 
 def create_encrypted_database_backup(
@@ -391,6 +411,9 @@ def create_encrypted_database_backup(
 
     if not source_path.is_file():
         raise BackupError(f"Database path is not a file: {source_path}")
+
+    if source_path.stat().st_size > _backup_database_byte_limit():
+        raise BackupError("Database exceeds the configured backup size limit.")
 
     try:
         destination_directory.mkdir(parents=True, exist_ok=True)
@@ -411,7 +434,9 @@ def create_encrypted_database_backup(
 
         _create_database_snapshot(source_path, snapshot_path)
 
-        encrypted_bytes = encrypt_backup_bytes(snapshot_path.read_bytes())
+        encrypted_bytes = encrypt_backup_bytes(
+            _read_bounded_backup_file(snapshot_path, _backup_database_byte_limit()),
+        )
         backup_path = destination_directory / (
             f"{source_path.stem}_{_backup_timestamp()}{source_path.suffix}.enc"
         )

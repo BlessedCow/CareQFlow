@@ -11,7 +11,8 @@
   <env name="XDG_DATA_HOME" value="C:\ProgramData\CareQueue\Caddy\Data" />
   <env name="XDG_CONFIG_HOME" value="C:\ProgramData\CareQueue\Caddy\Config" />
 
-  <startmode>Automatic</startmode>
+  <startmode>Manual</startmode>
+  <autoRefresh>false</autoRefresh>
 
   <depend>CareQueueApi</depend>
 

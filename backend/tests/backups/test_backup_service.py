@@ -1146,3 +1146,11 @@ def test_cancel_staged_database_recovery_does_not_modify_active_database(
     )
 
     assert database_path.read_bytes() == original_database_bytes
+
+
+def test_bounded_backup_read_rejects_large_files(tmp_path):
+    backup = tmp_path / "backup.db.enc"
+    backup.write_bytes(b"12345")
+    assert backup_service._read_bounded_backup_file(backup, 5) == b"12345"
+    with pytest.raises(BackupError, match="configured size limit"):
+        backup_service._read_bounded_backup_file(backup, 4)

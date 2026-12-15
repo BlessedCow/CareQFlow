@@ -405,3 +405,36 @@ def test_read_only_role_can_reach_authenticated_get_endpoints(
     )
 
     assert response.status_code not in {401, 403}
+
+
+@pytest.mark.parametrize(
+    "method,path", sorted(EXPECTED_API_ENDPOINTS - PUBLIC_ENDPOINTS)
+)
+def test_protected_endpoints_require_authentication(client, method, path):
+    response = client.request(
+        method,
+        concrete_path(path),
+        json={} if method in {"POST", "PUT", "PATCH"} else None,
+    )
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    sorted(
+        (method, path)
+        for method, path in EXPECTED_API_ENDPOINTS - PUBLIC_ENDPOINTS
+        if method in {"POST", "PUT", "PATCH", "DELETE"}
+    ),
+)
+def test_protected_mutations_require_csrf(client, method, path):
+    auth_headers_for_role(client, "Admin")
+    response = client.request(
+        method,
+        concrete_path(path),
+        json={} if method in {"POST", "PUT", "PATCH"} else None,
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "CSRF validation failed."}

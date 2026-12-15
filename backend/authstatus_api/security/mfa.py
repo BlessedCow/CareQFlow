@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hmac
+
 import pyotp
 
 from authstatus_api.crypto import decrypt_text, encrypt_text
@@ -33,30 +35,27 @@ def build_totp_provisioning_uri(
     )
 
 
-def verify_totp_code(
-    secret: str,
-    code: str,
-) -> bool:
+def find_totp_step(secret: str, code: str) -> int | None:
     normalized_code = code.strip()
+    if (
+        len(normalized_code) != TOTP_DIGITS
+        or not normalized_code.isascii()
+        or not normalized_code.isdigit()
+    ):
+        return None
 
-    if not normalized_code.isdigit():
-        return False
+    totp = pyotp.TOTP(secret, digits=TOTP_DIGITS, interval=TOTP_INTERVAL_SECONDS)
+    current_step = int(utc_now().timestamp() // TOTP_INTERVAL_SECONDS)
+    for step in (current_step, current_step - 1, current_step + 1):
+        if step >= 0 and hmac.compare_digest(
+            normalized_code, totp.at(step * TOTP_INTERVAL_SECONDS),
+        ):
+            return step
+    return None
 
-    if len(normalized_code) != TOTP_DIGITS:
-        return False
 
-    totp = pyotp.TOTP(
-        secret,
-        digits=TOTP_DIGITS,
-        interval=TOTP_INTERVAL_SECONDS,
-    )
-
-    return bool(
-        totp.verify(
-            normalized_code,
-            valid_window=1,
-        )
-    )
+def verify_totp_code(secret: str, code: str) -> bool:
+    return find_totp_step(secret, code) is not None
 
 
 def store_user_mfa_secret(
@@ -84,6 +83,20 @@ def store_user_mfa_secret(
                 user_id,
             ),
         )
+
+        if cursor.rowcount:
+            conn.execute("DELETE FROM mfa_login_totp_steps WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM mfa_login_failure_windows WHERE user_id = ?", (user_id,))
+            conn.execute(
+                "UPDATE mfa_login_challenges SET consumed_at = ? "
+                "WHERE user_id = ? AND consumed_at IS NULL",
+                (now, user_id),
+            )
+            conn.execute(
+                "UPDATE auth_delete_challenges SET consumed_at = ? "
+                "WHERE user_id = ? AND consumed_at IS NULL",
+                (now, user_id),
+            )
 
     return cursor.rowcount > 0
 
@@ -156,5 +169,19 @@ def clear_user_mfa(user_id: int) -> bool:
                 user_id,
             ),
         )
+
+        if cursor.rowcount:
+            conn.execute("DELETE FROM mfa_login_totp_steps WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM mfa_login_failure_windows WHERE user_id = ?", (user_id,))
+            conn.execute(
+                "UPDATE mfa_login_challenges SET consumed_at = ? "
+                "WHERE user_id = ? AND consumed_at IS NULL",
+                (now, user_id),
+            )
+            conn.execute(
+                "UPDATE auth_delete_challenges SET consumed_at = ? "
+                "WHERE user_id = ? AND consumed_at IS NULL",
+                (now, user_id),
+            )
 
     return cursor.rowcount > 0

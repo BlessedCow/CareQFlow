@@ -7,6 +7,25 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Scheduled execution must carry the task-specific SID, not just the shared Local Service SID.
+# Elevated maintenance and the pre-upgrade backup remain supported.
+. (Join-Path $PSScriptRoot 'ServiceSecurity.ps1')
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+$scheduledExecution = $identity.User.Value -eq 'S-1-5-19'
+if ($scheduledExecution) {
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Scheduled backup token has administrative access; refusing to load production secrets.'
+    }
+    if (-not $principal.IsInRole((Get-CareQFlowBackupTaskSid))) {
+        throw 'Backup task token is missing its dedicated task SID.'
+    }
+}
+elseif ($identity.User.Value -ne 'S-1-5-18' -and
+    -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Run the backup through Task Scheduler or an elevated maintenance session.'
+}
+
 $backendDirectory = Join-Path $InstallDirectory "backend"
 
 $privatePythonExecutable = Join-Path `
@@ -76,6 +95,9 @@ Get-Content -LiteralPath $EnvironmentFile | ForEach-Object {
     if (-not $name) {
         return
     }
+    if ($name -cnotmatch '^AUTHSTATUS_[A-Z0-9_]+$') {
+        throw "Unsupported variable in CareQFlow production environment."
+    }
 
     [Environment]::SetEnvironmentVariable(
         $name,
@@ -90,12 +112,20 @@ Get-Content -LiteralPath $EnvironmentFile | ForEach-Object {
     [EnvironmentVariableTarget]::Process
 )
 
+$backupArguments = @($backupScript, '--backup-directory', $BackupDirectory)
+if ($scheduledExecution) {
+    # This identity cannot read pending-recovery manifests under Restores.
+    # Never prune backups without being able to check recovery protection.
+    $backupArguments += '--skip-retention'
+    # Keep verification scratch files inside the restricted backup directory.
+    $env:TEMP = $BackupDirectory
+    $env:TMP = $BackupDirectory
+}
+
 Push-Location $InstallDirectory
 
 try {
-    & $pythonExecutable `
-        $backupScript `
-        --backup-directory $BackupDirectory
+    & $pythonExecutable @backupArguments
 
     if ($LASTEXITCODE -ne 0) {
         throw "CareQFlow backup creation failed with exit code $LASTEXITCODE."

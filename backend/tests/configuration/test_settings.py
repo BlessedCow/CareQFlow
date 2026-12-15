@@ -718,3 +718,20 @@ def test_development_allows_debug_mode():
     )
 
     assert settings.app_debug is True
+
+
+
+def test_absolute_session_lifetime_defaults_to_twelve_hours():
+    assert make_settings(_env_file=None).session_absolute_minutes == 720
+
+
+@pytest.mark.parametrize("minutes", [5, 360, 720, 1440])
+def test_absolute_session_lifetime_accepts_supported_values(minutes):
+    settings = make_settings(_env_file=None, AUTHSTATUS_SESSION_ABSOLUTE_MINUTES=str(minutes))
+    assert settings.session_absolute_minutes == minutes
+
+
+@pytest.mark.parametrize("minutes", [0, 4, 1441])
+def test_absolute_session_lifetime_rejects_out_of_range_values(minutes):
+    with pytest.raises(ValidationError):
+        make_settings(_env_file=None, AUTHSTATUS_SESSION_ABSOLUTE_MINUTES=str(minutes))

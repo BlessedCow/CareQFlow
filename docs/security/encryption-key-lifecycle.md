@@ -34,6 +34,7 @@ CareQFlow currently uses these encryption settings:
 ```env
 AUTHSTATUS_ENCRYPTION_KEY=
 AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY=
+AUTHSTATUS_AUDIT_CHAIN_KEY=
 AUTHSTATUS_SQLCIPHER_KEY=
 AUTHSTATUS_BACKUP_ENCRYPTION_KEY=
 ```
@@ -42,10 +43,11 @@ Their purposes are different:
 
 - `AUTHSTATUS_ENCRYPTION_KEY` is the current field-level encryption key. It protects selected sensitive authorization fields, authorization event notes, stored MFA secrets, and encrypted authorization documents.
 - `AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY` is a temporary field-level key used only during a controlled field-key rotation window so data encrypted with the prior key can still be read and migrated to the new current key.
+- `AUTHSTATUS_AUDIT_CHAIN_KEY` supplies the stable key from which audit HMAC keys are derived. If unset, the current field key is used. Existing audit chains must retain the key originally used to authenticate them.
 - `AUTHSTATUS_SQLCIPHER_KEY` opens the required SQLCipher database.
 - `AUTHSTATUS_BACKUP_ENCRYPTION_KEY` encrypts and decrypts CareQFlow `.db.enc` backup files.
 
-These keys are not interchangeable. Production validation requires configured encryption roles to use different key values.
+Field, SQLCipher, and backup encryption keys are not interchangeable. Production validation requires those encryption roles to use different key values. The audit-chain key is an exception when preserving an existing chain authenticated with the original field key; audit HMAC keys are derived separately.
 
 ## Core Rules
 
@@ -134,7 +136,7 @@ Organizations should maintain recoverable copies through an approved secret-mana
 - Included in periodic recovery testing.
 - Removed or archived according to policy after the associated encrypted data no longer requires it.
 
-Do not assume that an encrypted backup is recoverable merely because the `.db.enc` file exists. Recovery may require the backup key, SQLCipher key, and field-level encryption key that correspond to the restored data.
+Do not assume that an encrypted backup is recoverable merely because the `.db.enc` file exists. Recovery may require the backup key, SQLCipher key, and field-level encryption key that correspond to the restored data, as well as the original audit-chain key for audit verification.
 
 ## Field-Level Encryption Rotation
 
@@ -160,11 +162,13 @@ Before changing the production configuration:
 5. Generate a new independent Fernet key for the new field key.
 6. Schedule the change during an approved maintenance window.
 7. Ensure the operator can review application and security audit results after rotation.
+8. Verify the audit chain before rotation and preserve its effective authentication key. If no explicit audit-chain key is configured, preserve the field key that authenticated the existing chain.
 
 ### Configure the rotation window
 
 Before running the rotation:
 
+- Preserve an existing `AUTHSTATUS_AUDIT_CHAIN_KEY` unchanged. If unset and the audit chain verifies under the current field key, configure it with that existing field key **before** changing the field encryption key. Do not generate a replacement audit-chain key for an existing chain. If verification fails, investigate before rotating.
 - Set `AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY` to the field key that is currently in use.
 - Set `AUTHSTATUS_ENCRYPTION_KEY` to the newly generated field key.
 - Leave the SQLCipher and backup keys unchanged unless a separate approved procedure explicitly requires changing them.
@@ -172,6 +176,7 @@ Before running the rotation:
 Conceptually:
 
 ```env
+AUTHSTATUS_AUDIT_CHAIN_KEY=<original audit chain key>
 AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY=<old field key>
 AUTHSTATUS_ENCRYPTION_KEY=<new field key>
 ```
@@ -227,6 +232,7 @@ Verify at minimum:
 7. Stored authorization documents can be opened where applicable.
 8. The expected security audit event exists, unless the command explicitly reported an audit-recording failure after a successful rotation.
 9. Application health and readiness checks pass.
+10. Audit chain integrity verification succeeds with the preserved audit-chain key.
 
 Use synthetic or approved test records for verification when practical. Do not copy sensitive values into tickets, logs, or validation notes.
 
@@ -239,6 +245,8 @@ After the rotation has been verified and the organization's recovery procedure c
 3. Restart or reload CareQFlow according to the deployment procedure so the retired previous key is no longer available to the running process.
 4. Verify normal application startup and access to encrypted data.
 5. Update the key inventory with the retirement date.
+
+Keep `AUTHSTATUS_AUDIT_CHAIN_KEY` configured and recoverable even after removing `AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY`. Never retire the key authenticating retained audit events merely because field encryption has been rotated.
 
 The old field key may still be required to recover historical data or a pre-rotation backup. Do not destroy it solely because active data has been rotated unless retention and recovery requirements have been reviewed.
 

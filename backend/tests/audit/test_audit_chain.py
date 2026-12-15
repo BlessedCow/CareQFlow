@@ -146,3 +146,12 @@ def test_hash_audit_chain_state_changes_with_chain_head(
     )
 
     assert changed_hash != original_hash
+
+
+def test_explicit_audit_chain_key_survives_field_key_rotation(monkeypatch):
+    monkeypatch.setenv("AUTHSTATUS_AUDIT_CHAIN_KEY", get_settings().encryption_key)
+    get_settings.cache_clear()
+    before = hash_audit_event(**audit_event_values())
+    monkeypatch.setenv("AUTHSTATUS_ENCRYPTION_KEY", generate_encryption_key())
+    get_settings.cache_clear()
+    assert hash_audit_event(**audit_event_values()) == before

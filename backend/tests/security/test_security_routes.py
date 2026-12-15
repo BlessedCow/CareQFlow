@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pyotp
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +14,7 @@ from authstatus_api.governance.repository import (
 )
 from authstatus_api.main import create_app
 from authstatus_api.persistence.connections import get_conn
+from authstatus_api.security import mfa
 from authstatus_api.security.mfa import enable_user_mfa, store_user_mfa_secret
 from authstatus_api.security.users import (
     create_user,
@@ -177,13 +180,17 @@ def test_second_login_revokes_first_active_session(client):
     assert second_me.json()["user"]["username"] == user["username"]
 
 
-def test_second_mfa_login_revokes_first_active_session(client):
+def test_second_mfa_login_revokes_first_active_session(client, monkeypatch):
     user = create_user(
         "user@example.com",
         "correct horse battery staple",
         role="UR",
     )
-    secret = pyotp.random_base32()
+    secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+    fixed_time = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(mfa, "utc_now", lambda: fixed_time)
+    first_code = pyotp.TOTP(secret).at(fixed_time)
+    second_code = pyotp.TOTP(secret).at(fixed_time + timedelta(seconds=30))
 
     assert store_user_mfa_secret(user["id"], secret) is True
     assert enable_user_mfa(user["id"]) is True
@@ -203,7 +210,7 @@ def test_second_mfa_login_revokes_first_active_session(client):
         "/api/security/login/mfa/verify",
         json={
             "challenge_token": first_login.json()["mfa_challenge_token"],
-            "code": pyotp.TOTP(secret).now(),
+            "code": first_code,
         },
     )
 
@@ -228,11 +235,19 @@ def test_second_mfa_login_revokes_first_active_session(client):
         assert second_login.status_code == 200
         assert second_login.json()["mfa_required"] is True
 
+        replay = second_client.post(
+            "/api/security/login/mfa/verify",
+            json={
+                "challenge_token": second_login.json()["mfa_challenge_token"],
+                "code": first_code,
+            },
+        )
+        assert replay.status_code == 401
         second_verify = second_client.post(
             "/api/security/login/mfa/verify",
             json={
                 "challenge_token": second_login.json()["mfa_challenge_token"],
-                "code": pyotp.TOTP(secret).now(),
+                "code": second_code,
             },
         )
 

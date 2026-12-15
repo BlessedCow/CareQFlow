@@ -16,7 +16,9 @@ from sqlcipher3 import IntegrityError
 
 from authstatus_api.audit.service import list_audit_events, record_audit_event
 from authstatus_api.audit.verification import verify_audit_chain
+from authstatus_api.crypto import decrypt_text
 from authstatus_api.persistence.connections import get_conn
+from authstatus_api.security.authentication_state import AuthenticationStateChangedError
 from authstatus_api.security.csrf import (
     generate_csrf_token,
     validate_csrf_request,
@@ -32,13 +34,14 @@ from authstatus_api.security.mfa import (
     build_totp_provisioning_uri,
     clear_user_mfa,
     enable_user_mfa,
+    find_totp_step,
     generate_totp_secret,
     get_user_mfa_secret,
     store_user_mfa_secret,
     verify_totp_code,
 )
 from authstatus_api.security.mfa_challenges import (
-    consume_mfa_login_challenge,
+    consume_verified_mfa_login_challenge,
     create_mfa_login_challenge,
     get_active_mfa_login_challenge_by_token,
     record_failed_mfa_login_attempt,
@@ -106,7 +109,6 @@ from authstatus_api.security.users import (
     get_user_by_id,
     get_user_for_session_token,
     list_users,
-    record_successful_login,
     update_user,
     update_user_password,
     update_user_walkthrough_status,
@@ -954,13 +956,18 @@ def login(
                     user=user,
                     request=request,
                     response=response,
+                    trusted_device_id=trusted_device["id"],
                 )
 
-        created_challenge = create_mfa_login_challenge(
-            user["id"],
-            ip_address=_client_ip(request),
-            user_agent=request.headers.get("user-agent", ""),
-        )
+        try:
+            created_challenge = create_mfa_login_challenge(
+                user["id"],
+                ip_address=_client_ip(request),
+                user_agent=request.headers.get("user-agent", ""),
+                expected_user=user,
+            )
+        except AuthenticationStateChangedError as exc:
+            raise _authentication_state_error() from exc
         challenge = created_challenge["challenge"]
 
         response.delete_cookie(
@@ -1000,22 +1007,34 @@ def login(
     )
 
 
+def _authentication_state_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication state changed. Sign in again.",
+    )
+
+
 def _create_authenticated_session_response(
     *,
     user: dict,
     request: Request,
     response: Response,
+    trusted_device_id: int | None = None,
 ) -> LoginResponse:
-    record_successful_login(user["id"])
+    try:
+        created_session = replace_user_session(
+            user["id"],
+            ip_address=_client_ip(request),
+            user_agent=request.headers.get("user-agent", ""),
+            expected_user=user,
+            trusted_device_id=trusted_device_id,
+        )
+    except AuthenticationStateChangedError as exc:
+        raise _authentication_state_error() from exc
 
     refreshed_user = get_user_by_id(user["id"])
     if refreshed_user is not None:
         user = refreshed_user
-    created_session = replace_user_session(
-        user["id"],
-        ip_address=_client_ip(request),
-        user_agent=request.headers.get("user-agent", ""),
-    )
 
     session = created_session["session"]
     settings = get_settings()
@@ -1093,9 +1112,10 @@ def verify_mfa_login(
             detail="Invalid or expired MFA challenge.",
         )
 
-    secret = get_user_mfa_secret(user["id"])
+    secret = decrypt_text(user["mfa_secret"]) if user["mfa_secret"] else None
+    time_step = find_totp_step(secret, payload.code) if secret is not None else None
 
-    if secret is None or not verify_totp_code(secret, payload.code):
+    if time_step is None:
         record_failed_mfa_login_attempt(payload.challenge_token)
 
         record_audit_event(
@@ -1111,10 +1131,16 @@ def verify_mfa_login(
             detail="Invalid authentication code.",
         )
 
-    if not consume_mfa_login_challenge(payload.challenge_token):
+    try:
+        consumed = consume_verified_mfa_login_challenge(
+            payload.challenge_token, user["id"], time_step, expected_user=user,
+        )
+    except AuthenticationStateChangedError as exc:
+        raise _authentication_state_error() from exc
+    if not consumed:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired MFA challenge.",
+            detail="Invalid or expired MFA challenge, or authentication code already used.",
         )
 
     record_audit_event(
@@ -1126,12 +1152,16 @@ def verify_mfa_login(
     )
 
     if payload.remember_device:
-        trusted_device = create_trusted_device(
-            user["id"],
-            days=DEFAULT_TRUSTED_DEVICE_DAYS,
-            ip_address=_client_ip(request),
-            user_agent=request.headers.get("user-agent", ""),
-        )
+        try:
+            trusted_device = create_trusted_device(
+                user["id"],
+                days=DEFAULT_TRUSTED_DEVICE_DAYS,
+                ip_address=_client_ip(request),
+                user_agent=request.headers.get("user-agent", ""),
+                expected_user=user,
+            )
+        except AuthenticationStateChangedError as exc:
+            raise _authentication_state_error() from exc
         settings = get_settings()
 
         response.set_cookie(

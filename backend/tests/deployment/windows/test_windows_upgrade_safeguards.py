@@ -90,14 +90,15 @@ def test_windows_upgrade_reads_version_from_payload_metadata():
     assert "Test-CareQueueVersion -Version $incomingVersion" in content
 
 
-def test_windows_upgrade_validation_runs_before_installer_logging():
+def test_windows_upgrade_validation_runs_after_protected_installer_logging():
     content = _read(WINDOWS_INSTALLER_WRAPPER)
-
-    validation_index = content.index("Assert-CareQueueUpgradeVersion")
-
-    logging_index = content.index('$timestamp = Get-Date -Format "yyyyMMdd-HHmmss"')
-
-    assert validation_index < logging_index
+    logging_index = content.index('$timestamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"')
+    validation_index = content.index("Assert-CareQueueUpgradeVersion `")
+    assert (
+        content.index("Set-CareQFlowDirectoryPolicy -Path $privateDirectory")
+        < logging_index
+    )
+    assert logging_index < validation_index
 
 
 def test_windows_upgrade_reads_install_state_as_json():
@@ -248,20 +249,27 @@ def test_windows_existing_environment_preserves_custom_cors_origin():
         ),
     ],
 )
-def test_windows_cors_serialization_and_migration(origin, existing_cors, expected_origins, migrate):
+def test_windows_cors_serialization_and_migration(
+    origin, existing_cors, expected_origins, migrate
+):
     powershell = shutil.which("powershell.exe") or shutil.which("pwsh")
     if powershell is None:
         pytest.skip("PowerShell is required for installer runtime validation.")
 
     content = _read(WINDOWS_PRODUCTION_INSTALLER)
     origins_block = content.split(
-        '$localApplicationOrigin = "https://careqflow.local"', maxsplit=1,
+        '$localApplicationOrigin = "https://careqflow.local"',
+        maxsplit=1,
     )[1].split("$resolvedSourceDirectory =", maxsplit=1)[0]
     fresh_block = content.split(
-        "$corsOrigins = ConvertTo-Json", maxsplit=1,
-    )[1].split('$environmentContent = @"', maxsplit=1)[0]
+        "$corsOrigins = ConvertTo-Json",
+        maxsplit=1,
+    )[1].split(
+        '$environmentContent = @"', maxsplit=1
+    )[0]
     migration_block = content.split(
-        "$currentCorsOrigins = ConvertTo-Json", maxsplit=1,
+        "$currentCorsOrigins = ConvertTo-Json",
+        maxsplit=1,
     )[1].split("$migratedEnvironmentLines +=", maxsplit=1)[0]
 
     script = f"""
@@ -285,7 +293,9 @@ Write-Output $migratedEnvironmentLines
     fresh, migrated = result.stdout.strip().splitlines()
     assert json.loads(fresh) == expected_origins
     expected_cors = (
-        json.dumps(expected_origins, separators=(",", ":")) if migrate else existing_cors
+        json.dumps(expected_origins, separators=(",", ":"))
+        if migrate
+        else existing_cors
     )
     assert migrated == f"AUTHSTATUS_CORS_ORIGINS={expected_cors}"
 
@@ -557,10 +567,10 @@ def test_windows_backup_task_installer_removes_legacy_task():
     assert "Removing legacy CareQueue backup task before " in content
 
 
-def test_windows_backup_task_installer_preserves_custom_task_name():
+def test_windows_backup_task_installer_requires_canonical_task_name():
     content = _read(WINDOWS_BACKUP_TASK_INSTALLER)
 
-    assert "if ($TaskName -ne $legacyTaskName)" in content
+    assert "$TaskName -ne 'CareQFlow Encrypted Backup'" in content
 
 
 def test_windows_install_registers_encrypted_backup_task():

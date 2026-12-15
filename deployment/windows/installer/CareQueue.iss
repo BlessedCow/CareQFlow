@@ -1,5 +1,5 @@
 #define MyAppName "CareQFlow"
-#define MyAppVersion "0.7.3"
+#define MyAppVersion "0.7.4"
 #define MyAppPublisher "CareQFlow"
 #define MyAppURL "https://github.com/BlessedCow/CareQueue"
 #define MyAppExeName "CareQFlow-Setup.exe"
@@ -14,6 +14,7 @@ AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
 
 DefaultDirName={autopf}\CareQueue
+DisableWelcomePage=no
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 CreateAppDir=no
@@ -47,6 +48,9 @@ UsePreviousLanguage=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Messages]
+StatusExtractFiles=Preparing CareQFlow operation files...
 
 [Files]
 Source: "..\..\..\build\windows\payload\*"; \
@@ -444,8 +448,7 @@ begin
       '{sys}\WindowsPowerShell\v1.0\powershell.exe'
     );
 
-  if not FileExists(Result) then
-    Result := ExpandConstant('{sys}\powershell.exe');
+  { ExecWithNativeSysDir resolves the native system executable at launch. }
 end;
 
 function ShouldOfferAdminSetup(): Boolean;
@@ -588,7 +591,9 @@ begin
     ' -InstallDirectory ' +
     QuoteArgument(CareQueueInstallDirectory) +
     ' -DataDirectory ' +
-    QuoteArgument(CareQueueDataDirectory);
+    QuoteArgument(CareQueueDataDirectory) +
+    ' -ResultPath ' +
+    QuoteArgument(ExpandConstant('{tmp}\CareQFlowInstallerResult.txt'));
       if (
         OperationMode <> 'Uninstall'
       ) and (
@@ -608,7 +613,10 @@ var
   InstallerParameters: String;
   InstallerExitCode: Integer;
   OperationMode: String;
+  ResultText: AnsiString;
+  ErrorDetail: String;
 begin
+  DeleteFile(ExpandConstant('{tmp}\CareQFlowInstallerResult.txt'));
   PowerShellPath := GetPowerShellPath();
   InstallerParameters := GetInstallerParameters();
   OperationMode := GetOperationMode();
@@ -623,7 +631,7 @@ begin
     PowerShellPath
   );
 
-  if not Exec(
+  if not ExecWithNativeSysDir(
     PowerShellPath,
     InstallerParameters,
     '',
@@ -644,6 +652,9 @@ begin
 
   if InstallerExitCode <> 0 then
   begin
+    ErrorDetail := '';
+    if LoadStringFromFile(ExpandConstant('{tmp}\CareQFlowInstallerResult.txt'), ResultText) then
+      ErrorDetail := String(ResultText) + #13#10 + #13#10;
     RaiseException(
       'CareQFlow ' +
       OperationMode +
@@ -652,7 +663,8 @@ begin
       '.' +
       Chr(13) + Chr(10) +
       Chr(13) + Chr(10) +
-      'Review the installer log under:' +
+      ErrorDetail +
+      'Review the latest operation log for the detailed error under:' +
       Chr(13) + Chr(10) +
       'C:\ProgramData\CareQueue\Logs\Installer'
     );
@@ -660,6 +672,9 @@ begin
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  StateContent: AnsiString;
+  InstalledVersion: String;
 begin
   Result := True;
 
@@ -667,6 +682,19 @@ begin
      (CurPageID = OperationModePage.ID) then
   begin
     SetSelectedOperationMode();
+    if LoadStringFromFile(CareQueueInstallStatePath, StateContent) then
+    begin
+      InstalledVersion := ExtractJsonStringValue(String(StateContent), 'installed_version');
+      if ((SelectedOperationMode = 'Repair') and (InstalledVersion <> '') and
+          (InstalledVersion <> '{#MyAppVersion}')) or
+         ((SelectedOperationMode = 'Upgrade') and (InstalledVersion = '{#MyAppVersion}')) then
+      begin
+        MsgBox('Installed version: ' + InstalledVersion + #13#10 +
+          'Installer version: {#MyAppVersion}' + #13#10 +
+          'Use Upgrade for a newer version or Repair for the same version.', mbError, MB_OK);
+        Result := False;
+      end;
+    end;
     exit;
   end;
 
@@ -762,34 +790,66 @@ var
 begin
   OperationMode := GetOperationMode();
 
+  if OperationMode = 'Uninstall' then
+  begin
+    if CurPageID = wpInstalling then
+    begin
+      WizardForm.PageNameLabel.Caption := 'Uninstalling CareQFlow';
+      WizardForm.PageDescriptionLabel.Caption := 'Removing CareQFlow application files and services.';
+      WizardForm.StatusLabel.Caption := 'Preparing CareQFlow removal...';
+    end;
+    if CurPageID = wpFinished then
+    begin
+      WizardForm.FinishedHeadingLabel.Caption := 'CareQFlow uninstallation complete';
+      WizardForm.FinishedLabel.Caption := 'CareQFlow application files and services have been removed. ' +
+        'Your runtime data has been preserved in ' + CareQueueDataDirectory + '.';
+      WizardForm.RunList.Visible := False;
+    end;
+  end;
+
   if CurPageID = wpReady then
   begin
     if OperationMode = 'Uninstall' then
     begin
+      WizardForm.PageNameLabel.Caption := 'Ready to Uninstall';
+      WizardForm.PageDescriptionLabel.Caption :=
+        'Setup is ready to remove CareQFlow from this computer.';
       WizardForm.NextButton.Caption := '&Uninstall';
       WizardForm.ReadyLabel.Caption :=
         'Click Uninstall to remove CareQFlow application files and services.';
     end
     else if OperationMode = 'Repair' then
     begin
+      WizardForm.PageNameLabel.Caption := 'Ready to Repair';
+      WizardForm.PageDescriptionLabel.Caption :=
+        'Setup is ready to repair CareQFlow on this computer.';
       WizardForm.NextButton.Caption := '&Repair';
       WizardForm.ReadyLabel.Caption :=
         'Click Repair to repair the existing CareQFlow installation.';
     end
     else if OperationMode = 'Upgrade' then
     begin
+      WizardForm.PageNameLabel.Caption := 'Ready to Upgrade';
+      WizardForm.PageDescriptionLabel.Caption :=
+        'Setup is ready to upgrade CareQFlow on this computer.';
       WizardForm.NextButton.Caption := '&Upgrade';
       WizardForm.ReadyLabel.Caption :=
         'Click Upgrade to upgrade the existing CareQFlow installation.';
     end
     else if OperationMode = 'Rollback' then
     begin
+      WizardForm.PageNameLabel.Caption := 'Ready to Rollback';
+      WizardForm.PageDescriptionLabel.Caption :=
+        'Setup is ready to recover the previous CareQFlow installation.';
       WizardForm.NextButton.Caption := '&Rollback';
       WizardForm.ReadyLabel.Caption :=
         'Click Rollback to recover from the most recent failed CareQFlow upgrade.';
     end
     else
     begin
+      WizardForm.PageNameLabel.Caption := 'Ready to Install';
+      WizardForm.PageDescriptionLabel.Caption :=
+        'Setup is ready to install CareQFlow on this computer.';
       WizardForm.NextButton.Caption := '&Install';
       WizardForm.ReadyLabel.Caption :=
         'Click Install to begin installing CareQFlow.';
@@ -800,7 +860,14 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
+    if GetOperationMode() = 'Uninstall' then
+    begin
+      WizardForm.StatusLabel.Caption := 'Removing CareQFlow application files and services...';
+      WizardForm.FilenameLabel.Caption := '';
+    end;
     RunCareQueueInstaller();
+  end;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -853,6 +920,8 @@ end;
 procedure InitializeWizard();
 var
   NetworkModeAfterPageId: Integer;
+  StateContent: AnsiString;
+  InstalledVersion: String;
 begin
   SelectedOperationMode := '';
   SelectedNetworkMode := '';
@@ -874,12 +943,15 @@ begin
         Chr(13) + Chr(10) +
         'Choose whether to upgrade, repair, or uninstall the existing installation.';
 
+    InstalledVersion := 'Unknown';
+    if LoadStringFromFile(CareQueueInstallStatePath, StateContent) then
+      InstalledVersion := ExtractJsonStringValue(String(StateContent), 'installed_version');
     OperationModePage :=
       CreateInputOptionPage(
         wpWelcome,
         'Choose CareQFlow operation',
         'Select what you want the setup program to do.',
-        'CareQFlow is already installed on this computer.',
+        'Installed version: ' + InstalledVersion + '. Installer version: {#MyAppVersion}.',
         True,
         False
       );

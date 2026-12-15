@@ -19,7 +19,8 @@ _AUDIT_CHAIN_STATE_HMAC_INFO = b"carequeue:audit-chain-state:v1"
 
 
 def _derive_audit_hmac_key(info: bytes) -> bytes:
-    encryption_key = get_settings().encryption_key.strip()
+    settings = get_settings()
+    encryption_key = settings.audit_chain_key.strip() or settings.encryption_key.strip()
     raw_key = base64.urlsafe_b64decode(encryption_key.encode("ascii"))
 
     return HKDF(

@@ -164,7 +164,7 @@ validate_certificate() {
         -in "${CERTIFICATE_PATH}" \
         -noout \
         -text |
-        grep -q "CA:TRUE" \
+        grep "CA:TRUE" >/dev/null \
         || fail \
             "The supplied CareQFlow certificate is not marked " \
             "as a certificate authority."

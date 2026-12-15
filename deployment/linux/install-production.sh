@@ -13,6 +13,8 @@ LOG_DIRECTORY="${LOG_DIRECTORY:-/var/log/carequeue}"
 
 CAREQUEUE_USER="${CAREQUEUE_USER:-carequeue}"
 CAREQUEUE_GROUP="${CAREQUEUE_GROUP:-carequeue}"
+CADDY_USER="carequeue-caddy"
+CADDY_GROUP="carequeue-caddy"
 
 SCRIPT_DIRECTORY="$(
     cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1
@@ -291,6 +293,7 @@ install_system_dependencies() {
                 ca-certificates \
                 curl \
                 libsqlcipher-dev \
+                iproute2 \
                 python3 \
                 python3-dev \
                 python3-pip \
@@ -302,6 +305,7 @@ install_system_dependencies() {
                 ca-certificates \
                 curl \
                 sqlcipher-devel \
+                iproute \
                 python3 \
                 python3-devel \
                 python3-pip \
@@ -316,6 +320,7 @@ install_system_dependencies() {
                 ca-certificates \
                 curl \
                 sqlcipher \
+                iproute2 \
                 python \
                 python-pip \
                 base-devel
@@ -355,43 +360,64 @@ ensure_service_account() {
         "${CAREQUEUE_USER}"
 }
 
+ensure_caddy_account() {
+    if ! getent group "${CADDY_GROUP}" >/dev/null; then
+        groupadd --system "${CADDY_GROUP}"
+    fi
+    if ! id "${CADDY_USER}" >/dev/null 2>&1; then
+        local nologin_shell
+        nologin_shell="$(command -v nologin || printf '%s' /usr/sbin/nologin)"
+        useradd --system --gid "${CADDY_GROUP}" \
+            --home-dir "${DATA_DIRECTORY}/caddy" --no-create-home \
+            --shell "${nologin_shell}" "${CADDY_USER}"
+    fi
+    [[ "$(id -u "${CAREQUEUE_USER}")" != 0 ]] || fail "API must not run as root."
+    [[ "$(id -u "${CADDY_USER}")" != 0 ]] || fail "Caddy must not run as root."
+    [[ "$(id -u "${CADDY_USER}")" != "$(id -u "${CAREQUEUE_USER}")" ]] \
+        || fail "Caddy and API must use distinct accounts."
+    [[ "$(id -Gn "${CADDY_USER}")" == "${CADDY_GROUP}" ]] \
+        || fail "Caddy account has unexpected group memberships."
+    [[ "$(id -Gn "${CAREQUEUE_USER}")" == "${CAREQUEUE_GROUP}" ]] \
+        || fail "API account has unexpected group memberships."
+}
+
+stop_services_for_permission_migration() {
+    local unit
+    for unit in carequeue-backup.timer carequeue-backup.service carequeue-caddy.service carequeue-api.service; do
+        if systemctl cat "${unit}" >/dev/null 2>&1; then
+            systemctl stop "${unit}"
+        fi
+    done
+}
+
 create_directories() {
     printf 'Creating CareQFlow directories...\n'
+    local path unsafe
+    for path in "${INSTALL_DIRECTORY}" "${DATA_DIRECTORY}" "${CONFIG_DIRECTORY}" \
+        "${LOG_DIRECTORY}" "${DATA_DIRECTORY}/data" "${DATA_DIRECTORY}/backups" \
+        "${DATA_DIRECTORY}/restores" "${DATA_DIRECTORY}/recovery" "${DATA_DIRECTORY}/caddy"; do
+        [[ ! -L "${path}" ]] || fail "Unexpected symbolic link: ${path}"
+    done
 
-    install \
-        -d \
-        -o root \
-        -g "${CAREQUEUE_GROUP}" \
-        -m 0750 \
-        "${INSTALL_DIRECTORY}"
+    install -d -o root -g "${CAREQUEUE_GROUP}" -m 0751 "${INSTALL_DIRECTORY}"
+    install -d -o root -g root -m 0711 "${DATA_DIRECTORY}" "${CONFIG_DIRECTORY}"
+    install -d -o "${CAREQUEUE_USER}" -g "${CAREQUEUE_GROUP}" -m 0700 \
+        "${DATA_DIRECTORY}/data" "${DATA_DIRECTORY}/backups" \
+        "${DATA_DIRECTORY}/restores"
+    # Installer logs and application rollback artifacts are administrator-owned.
+    install -d -o root -g root -m 0700 "${DATA_DIRECTORY}/recovery" "${LOG_DIRECTORY}"
 
-    install \
-        -d \
-        -o "${CAREQUEUE_USER}" \
-        -g "${CAREQUEUE_GROUP}" \
-        -m 0750 \
-        "${DATA_DIRECTORY}" \
-        "${DATA_DIRECTORY}/data" \
-        "${DATA_DIRECTORY}/backups" \
-        "${DATA_DIRECTORY}/restores" \
-        "${DATA_DIRECTORY}/recovery" \
-        "${DATA_DIRECTORY}/caddy" \
-        "${DATA_DIRECTORY}/caddy/data" \
-        "${DATA_DIRECTORY}/caddy/config"
-
-    install \
-        -d \
-        -o root \
-        -g "${CAREQUEUE_GROUP}" \
-        -m 0750 \
-        "${CONFIG_DIRECTORY}"
-
-    install \
-        -d \
-        -o "${CAREQUEUE_USER}" \
-        -g "${CAREQUEUE_GROUP}" \
-        -m 0750 \
-        "${LOG_DIRECTORY}"
+    # Preserve the existing certificate authority and keys when migrating identities.
+    # Never follow links or change ownership of multiply linked files as root.
+    install -d -o root -g root -m 0700 "${DATA_DIRECTORY}/caddy"
+    unsafe="$(find "${DATA_DIRECTORY}/caddy" -xdev \
+        \( -type l -o \( ! -type d ! -type f \) -o \( -type f -links +1 \) \) -print -quit)"
+    [[ -z "${unsafe}" ]] || fail "Unsafe entry in existing Caddy storage."
+    find "${DATA_DIRECTORY}/caddy" -xdev -type d -exec chmod 0700 {} +
+    find "${DATA_DIRECTORY}/caddy" -xdev -type f -exec chmod 0600 {} +
+    find "${DATA_DIRECTORY}/caddy" -xdev -exec chown --no-dereference "${CADDY_USER}:${CADDY_GROUP}" {} +
+    install -d -o "${CADDY_USER}" -g "${CADDY_GROUP}" -m 0700 \
+        "${DATA_DIRECTORY}/caddy/data" "${DATA_DIRECTORY}/caddy/config"
 }
 
 copy_application_files() {
@@ -450,6 +476,12 @@ copy_application_files() {
 
     chown -R root:"${CAREQUEUE_GROUP}" "${INSTALL_DIRECTORY}"
     chmod -R go-w "${INSTALL_DIRECTORY}"
+    chmod 0751 "${INSTALL_DIRECTORY}" "${INSTALL_DIRECTORY}/deployment" \
+        "${INSTALL_DIRECTORY}/deployment/linux" "${INSTALL_DIRECTORY}/deployment/linux/vendor"
+    chmod 0755 "${INSTALL_DIRECTORY}/frontend"
+    chmod -R a+rX "${INSTALL_DIRECTORY}/frontend/dist"
+    chmod -R g+rX,go-w "${INSTALL_DIRECTORY}/backend"
+    chmod 0750 "${INSTALL_DIRECTORY}/backend"
 
     if command -v restorecon >/dev/null 2>&1; then
         restorecon -RF "${INSTALL_DIRECTORY}"
@@ -492,7 +524,7 @@ create_python_environment() {
     )
 
     chown -R root:"${CAREQUEUE_GROUP}" "${virtual_environment}"
-    chmod -R go-w "${virtual_environment}"
+    chmod -R g+rX,go-w "${virtual_environment}"
 }
 
 generate_fernet_key() {
@@ -773,91 +805,33 @@ install_systemd_units() {
     systemctl daemon-reload
 }
 
+validate_packaged_caddy() {
+    local vendor="${SOURCE_DIRECTORY}/deployment/linux/vendor"
+    local expected actual
+
+    [[ "$(uname -m)" == "x86_64" ]] || fail "This release requires Linux x86_64."
+    [[ -f "${vendor}/caddy" && ! -L "${vendor}/caddy" ]] || fail "Packaged Caddy is missing."
+    [[ -f "${vendor}/sha256.txt" && ! -L "${vendor}/sha256.txt" ]] || fail "Packaged Caddy checksum is missing."
+    expected="$(<"${vendor}/sha256.txt")"
+    expected="${expected%$'\r'}"
+    [[ "${expected}" =~ ^[[:xdigit:]]{64}$ ]] || fail "Invalid packaged Caddy checksum."
+    actual="$(sha256sum -- "${vendor}/caddy")"
+    actual="${actual%% *}"
+    [[ "${actual,,}" == "${expected,,}" ]] || fail "Packaged Caddy checksum mismatch."
+}
+
 install_caddy() {
-    printf 'Installing Caddy...\n'
-
-    if command -v caddy >/dev/null 2>&1; then
-        printf 'Caddy is already installed.\n'
-        return
-    fi
-
-    case "${DISTRO_ID}" in
-        ubuntu|debian|linuxmint)
-            apt-get install -y \
-                debian-keyring \
-                debian-archive-keyring \
-                apt-transport-https \
-                curl \
-                gnupg
-
-            curl -1sLf \
-                'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
-                | gpg --dearmor \
-                -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-
-            curl -1sLf \
-                'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
-                -o /etc/apt/sources.list.d/caddy-stable.list
-
-            python3 - /etc/apt/sources.list.d/caddy-stable.list <<'PY'
-import pathlib
-import sys
-
-source = pathlib.Path(sys.argv[1])
-expected_key = (
-    "signed-by=/usr/share/keyrings/"
-    "caddy-stable-archive-keyring.gpg"
-)
-expected_url = (
-    "https://dl.cloudsmith.io/public/caddy/stable/"
-)
-
-entries = [
-    line.strip()
-    for line in source.read_text(encoding="utf-8").splitlines()
-    if line.strip() and not line.lstrip().startswith("#")
-]
-
-if len(entries) != 1:
-    raise SystemExit("Invalid Caddy APT repository configuration.")
-
-parts = entries[0].split()
-
-if (
-    len(parts) != 5
-    or parts[0] != "deb"
-    or parts[1] != f"[{expected_key}]"
-    or not parts[2].startswith(expected_url)
-    or parts[3] != "any-version"
-    or parts[4] != "main"
-):
-    raise SystemExit("Caddy repository trust configuration rejected.")
-PY
-
-            chmod o+r \
-                /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-
-            chmod o+r \
-                /etc/apt/sources.list.d/caddy-stable.list
-
-            apt-get update
-            apt-get install -y caddy
-            ;;
-        fedora)
-            dnf install -y \
-                'dnf-command(copr)'
-
-            dnf copr enable -y @caddy/caddy
-
-            dnf install -y caddy
-            ;;
-        arch)
-            pacman -S --needed --noconfirm caddy
-            ;;
-        *)
-            fail "No Caddy installer is configured for ${DISTRO_ID}."
-            ;;
-    esac
+    local binary="${INSTALL_DIRECTORY}/deployment/linux/vendor/caddy"
+    local expected actual version
+    expected="$(<"${INSTALL_DIRECTORY}/deployment/linux/vendor/sha256.txt")"
+    expected="${expected%$'\r'}"
+    actual="$(sha256sum -- "${binary}")"
+    actual="${actual%% *}"
+    [[ "${actual,,}" == "${expected,,}" ]] || fail "Installed Caddy checksum mismatch."
+    chown root:root "${binary}"
+    chmod 0755 "${binary}"
+    version="$("${binary}" version)"
+    [[ "${version}" == "v2.11.9 "* || "${version}" == "v2.11.9" ]] || fail "Unexpected packaged Caddy version."
 }
 
 disable_default_caddy_service() {
@@ -886,12 +860,12 @@ install_caddy_configuration() {
         caddy_site_addresses="${caddy_site_addresses}, ${application_authority}"
     fi
 
-    chown root:carequeue "${CONFIG_DIRECTORY}"
-    chmod 0710 "${CONFIG_DIRECTORY}"
+    chown root:root "${CONFIG_DIRECTORY}"
+    chmod 0711 "${CONFIG_DIRECTORY}"
 
     install \
         -o root \
-        -g carequeue \
+        -g "${CADDY_GROUP}" \
         -m 0640 \
         "${SOURCE_DIRECTORY}/deployment/linux/Caddyfile" \
         "${CONFIG_DIRECTORY}/Caddyfile"
@@ -927,7 +901,10 @@ config_path.write_text(
 )
 PY
 
-    caddy validate \
+    runuser -u "${CADDY_USER}" -- env \
+        XDG_DATA_HOME="${DATA_DIRECTORY}/caddy/data" \
+        XDG_CONFIG_HOME="${DATA_DIRECTORY}/caddy/config" \
+        "${INSTALL_DIRECTORY}/deployment/linux/vendor/caddy" validate \
         --config "${CONFIG_DIRECTORY}/Caddyfile" \
         --adapter caddyfile
 }
@@ -1006,7 +983,7 @@ trust_caddy_root_certificate() {
     for ((attempt = 1; attempt <= maximum_attempts; attempt++)); do
         if XDG_DATA_HOME="${DATA_DIRECTORY}/caddy/data" \
             XDG_CONFIG_HOME="${DATA_DIRECTORY}/caddy/config" \
-            caddy trust \
+            "${INSTALL_DIRECTORY}/deployment/linux/vendor/caddy" trust \
                 --config "${CONFIG_DIRECTORY}/Caddyfile" \
                 --adapter caddyfile
             then
@@ -1167,6 +1144,9 @@ validate_source() {
         "backend/scripts"
         "backend/requirements.txt"
         "frontend/dist/index.html"
+        "deployment/linux/vendor/caddy"
+        "deployment/linux/vendor/sha256.txt"
+        "deployment/linux/verify-runtime-security.sh"
         "deployment/linux/Caddyfile"
         "deployment/linux/CareQFlow-AdminSetup.sh"
         "deployment/linux/systemd/carequeue-api.service"
@@ -1196,9 +1176,13 @@ main() {
     validate_release_metadata
     detect_distribution
     validate_source
+    validate_packaged_caddy
     install_system_dependencies
     ensure_service_account
+    ensure_caddy_account
+    stop_services_for_permission_migration
     create_directories
+    install -o root -g root -m 0600 /dev/null "${CONFIG_DIRECTORY}/isolated-services-required"
     copy_application_files
     create_python_environment
     create_environment_file

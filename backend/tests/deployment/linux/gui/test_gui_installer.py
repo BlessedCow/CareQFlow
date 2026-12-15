@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import shutil
@@ -137,7 +138,9 @@ def test_deb_builder_and_gui_are_in_module_folder():
     assert GUI_FILE.is_file()
 
 
-def build_test_archive(path: Path) -> None:
+def build_test_archive(path: Path, *, invalid_checksum: bool = False) -> None:
+    binary = b"synthetic binary fixture\n"
+    checksum = "0" * 64 if invalid_checksum else hashlib.sha256(binary).hexdigest()
     content = {
         "carequeue-release.env": (
             b"CAREQUEUE_RELEASE_METADATA_SCHEMA=1\n"
@@ -151,6 +154,8 @@ def build_test_archive(path: Path) -> None:
         "deployment/linux/installer/gui/installer.py": GUI_FILE.read_bytes(),
         "deployment/linux/installer/invoke-install.sh": b"#!/bin/bash\n",
         "deployment/linux/install-production.sh": b"#!/bin/bash\n",
+        "deployment/linux/vendor/caddy": binary,
+        "deployment/linux/vendor/sha256.txt": checksum.encode("ascii"),
     }
     with tarfile.open(path, "w:gz") as tar:
         for name, data in content.items():
@@ -173,7 +178,7 @@ def test_deb_package_contents_and_dependencies(tmp_path):
         check=True,
     )
     assert "Created" in result.stdout
-    deb = tmp_path / "CareQFlow-Setup-GUI_0.7.1_all.deb"
+    deb = tmp_path / "CareQFlow-Setup-GUI_0.7.1_amd64.deb"
     assert deb.is_file()
     listing = subprocess.run(
         ["dpkg-deb", "--contents", str(deb)],
@@ -277,3 +282,13 @@ def test_tar_builder_removes_development_artifacts():
     assert '".pyo"' in source
     assert '".pytest_cache"' in source
     assert "unsafePayloadFiles" in source
+
+
+def test_deb_rejects_mismatched_caddy_checksum(tmp_path):
+    archive = tmp_path / "bad-caddy.tar.gz"
+    build_test_archive(archive, invalid_checksum=True)
+    builder = load_module(DEB_BUILDER, "careqflow_deb_checksum_test")
+    destination = tmp_path / "unpacked"
+    destination.mkdir()
+    with pytest.raises(ValueError, match="Packaged Caddy checksum mismatch"):
+        builder.unpack_release(archive, destination)

@@ -19,6 +19,16 @@ python backend/scripts/create_encrypted_backup.py
 
 The script creates and verifies the encrypted backup and applies retention. Do not run it against an unintended database.
 
+## Backup resource limit
+
+`AUTHSTATUS_BACKUP_MAX_DATABASE_MIB` defaults to 128 MiB. The limit applies to the
+SQLCipher snapshot before encryption and to the decrypted database during recovery.
+The encrypted file has a separate derived size limit that accounts for Fernet overhead.
+Existing backup formats are unchanged. Check database and backup sizes before upgrading;
+set a suitable explicit limit (1–2048 MiB) if needed, with sufficient available memory
+for encryption and verification. A size rejection is a backup failure and must be
+investigated; do not disable scheduled backups or delete existing restore points.
+
 ## Scheduled backups
 
 Packaged Windows deployments install a scheduled backup task. To run the installed helper manually:

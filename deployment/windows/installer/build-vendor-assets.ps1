@@ -177,10 +177,10 @@ if ($assetLock.schema_version -ne 1) {
 $caddyAsset = $assetLock.assets.caddy
 $winswAsset = $assetLock.assets.winsw
 
-if ([bool]$CaddyExecutablePath -ne [bool]$CaddyExecutableSha256) {
+if (-not $CaddyExecutablePath -or -not $CaddyExecutableSha256) {
     throw (
         "CaddyExecutablePath and CaddyExecutableSha256 " +
-        "must be supplied together."
+        "are required. Use a verified custom Caddy build."
     )
 }
 
@@ -249,22 +249,9 @@ $resolvedOutputDirectory = (
         -LiteralPath $OutputDirectory
 ).Path
 
-$caddyCachedArchive = Join-Path `
-    $resolvedAssetCacheDirectory `
-    $caddyAsset.archive_name
-
 $winswCachedExecutable = Join-Path `
     $resolvedAssetCacheDirectory `
     $winswAsset.file_name
-
-if (-not $resolvedCustomCaddyPath) {
-    Get-PinnedAsset `
-        -DownloadUrl $caddyAsset.download_url `
-        -DestinationPath $caddyCachedArchive `
-        -ExpectedSha256 $caddyAsset.sha256 `
-        -AssetName "Caddy" `
-        -Force:$ForceDownload
-}
 
 Get-PinnedAsset `
     -DownloadUrl $winswAsset.download_url `
@@ -297,68 +284,9 @@ $stagedCaddyExecutable = Join-Path `
     $caddyOutputDirectory `
     $caddyAsset.executable_name
 
-if ($resolvedCustomCaddyPath) {
-    Write-Status "Staging the verified custom Caddy executable..."
-
-    Copy-Item `
-        -LiteralPath $resolvedCustomCaddyPath `
-        -Destination $stagedCaddyExecutable `
-        -Force
-
-    Assert-FileHash `
-        -Path $stagedCaddyExecutable `
-        -ExpectedSha256 $CaddyExecutableSha256 `
-        -AssetName "Staged custom Caddy"
-}
-else {
-    $caddyExtractionDirectory = Join-Path `
-        $resolvedOutputDirectory `
-        ".caddy-extract"
-
-    Remove-Item `
-        -LiteralPath $caddyExtractionDirectory `
-        -Recurse `
-        -Force `
-        -ErrorAction SilentlyContinue
-
-    try {
-        Write-Status "Extracting Caddy..."
-
-        Expand-Archive `
-            -LiteralPath $caddyCachedArchive `
-            -DestinationPath $caddyExtractionDirectory `
-            -Force
-
-        $extractedCaddyExecutable = Join-Path `
-            $caddyExtractionDirectory `
-            $caddyAsset.executable_name
-
-        if (
-            -not (
-                Test-Path `
-                    -LiteralPath $extractedCaddyExecutable `
-                    -PathType Leaf
-            )
-        ) {
-            throw (
-                "The Caddy archive does not contain " +
-                "$($caddyAsset.executable_name)."
-            )
-        }
-
-        Copy-Item `
-            -LiteralPath $extractedCaddyExecutable `
-            -Destination $stagedCaddyExecutable `
-            -Force
-    }
-    finally {
-        Remove-Item `
-            -LiteralPath $caddyExtractionDirectory `
-            -Recurse `
-            -Force `
-            -ErrorAction SilentlyContinue
-    }
-}
+Write-Status "Staging the verified custom Caddy executable..."
+Copy-Item -LiteralPath $resolvedCustomCaddyPath -Destination $stagedCaddyExecutable -Force
+Assert-FileHash -Path $stagedCaddyExecutable -ExpectedSha256 $CaddyExecutableSha256 -AssetName "Staged custom Caddy"
 
 $stagedWinSWExecutable = Join-Path `
     $winswOutputDirectory `
@@ -471,12 +399,7 @@ $metadata = [ordered]@{
     }
 }
 
-$metadata.caddy.source = if ($resolvedCustomCaddyPath) {
-    "custom"
-}
-else {
-    "official"
-}
+$metadata.caddy.source = "custom"
 
 $metadata.caddy.sha256 = (
     Get-FileHash `

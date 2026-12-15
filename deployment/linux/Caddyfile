@@ -1,3 +1,7 @@
+{
+    admin unix//run/carequeue-caddy/admin.sock
+}
+
 careqflow.local {
     tls internal
 	

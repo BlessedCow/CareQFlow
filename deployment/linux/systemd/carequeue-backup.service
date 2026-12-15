@@ -18,8 +18,16 @@ ExecStart=/opt/carequeue/backend/.venv/bin/python \
 
 PrivateTmp=true
 NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/var/lib/carequeue/backups
+InaccessiblePaths=-/var/lib/carequeue/caddy
+InaccessiblePaths=-/var/lib/carequeue/recovery -/var/log/carequeue -/run/carequeue-caddy
+# SQLCipher may need to create or update journal and locking sidecars during a snapshot.
+ReadWritePaths=/var/lib/carequeue/data /var/lib/carequeue/backups
 
 UMask=0077

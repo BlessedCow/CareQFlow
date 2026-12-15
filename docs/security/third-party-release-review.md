@@ -1,0 +1,7 @@
+# Third-party release review
+
+CareQFlow's application license does not replace third-party license terms. Each distributed release must retain applicable copyright notices, license texts, and any required source or source-access offers. Review the actual packaged frontend assets, Python runtime and wheels, Go binary dependencies, and Windows service wrapper. Development-only dependencies should be distinguished from distributed components.
+
+For each release retain the exact dependency manifests, SBOMs, binary hashes, vulnerability scan results, and upstream license texts. Review MPL-covered files and source availability, attribution requirements for bundled fonts or media, Apache NOTICE obligations, and native libraries embedded in Python wheels. An SBOM alone does not fulfill these obligations. Include required notices and source-access instructions in the distributed package before publication.
+
+The Linux Caddy binary is built from `deployment/caddy/go.mod`, `go.sum` and `main.go`; its build and scan records are packaged under `deployment/linux/vendor`. The application recovery archive includes that directory through its existing deployment tree. After service isolation is enabled, rollback refuses a payload with shared service identities, incompatible Caddy administration settings, or a missing or mismatched packaged Caddy binary. License review remains a separate release gate.

@@ -30,7 +30,7 @@ Obtain the appropriate versioned package from [GitHub Releases](https://github.c
 For example, on a supported Linux desktop, from the directory containing the downloaded setup package:
 
 ```bash
-sudo apt install ./CareQFlow-Setup-GUI_0.7.3_all.deb
+sudo apt install ./CareQFlow-Setup-GUI_<version>_amd64.deb
 careqflow-setup
 ```
 

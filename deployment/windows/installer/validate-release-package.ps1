@@ -114,7 +114,7 @@ if (-not $PayloadDirectory) {
 if (-not $InstallerPath) {
     $InstallerPath = Join-Path `
         $repositoryRoot `
-        "build\windows\installer\CareQFlow-Setup-0.7.3.exe"
+        "build\windows\installer\CareQFlow-Setup-0.7.4.exe"
 }
 
 $resolvedPayloadDirectory = (
@@ -177,6 +177,9 @@ $requiredPayloadFiles = @(
     "vendor/versions.json",
     "deployment/windows/install-production.ps1",
     "deployment/windows/run-api.ps1",
+    "deployment/windows/ServiceSecurity.ps1",
+    "deployment/windows/verify-runtime-security.ps1",
+    "deployment/windows/Invoke-CareQFlowVerifierAsSystem.ps1",
     "deployment/windows/Caddyfile",
     "deployment/windows/CareQueueApi.xml",
     "deployment/windows/CareQueueCaddy.xml",

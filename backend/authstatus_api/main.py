@@ -6,7 +6,9 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.datastructures import MutableHeaders
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from authstatus_api.authorizations.denial_insights.router import (
     router as denial_insights_router,
@@ -43,6 +45,26 @@ CORS_ALLOWED_HEADERS = [
     "Content-Type",
     "X-CSRF-Token",
 ]
+
+
+class PreventApiCachingMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not (
+            scope["path"] == "/api" or scope["path"].startswith("/api/")
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_no_store(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["Cache-Control"] = "no-store, private"
+            await send(message)
+
+        await self.app(scope, receive, send_no_store)
 
 
 @asynccontextmanager
@@ -91,6 +113,8 @@ def create_app() -> FastAPI:
             TrustedHostMiddleware,
             allowed_hosts=trusted_hosts,
         )
+
+    api.add_middleware(PreventApiCachingMiddleware)
 
     register_exception_handlers(api)
 

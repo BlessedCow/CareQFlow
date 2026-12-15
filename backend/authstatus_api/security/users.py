@@ -160,10 +160,17 @@ def update_user(
 ) -> dict[str, Any] | None:
     init_db()
 
+    if role is None and is_active is None:
+        return get_user_by_id(user_id)
+
     now = format_datetime(utc_now())
 
     try:
         with get_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            previous = conn.execute(
+                "SELECT role, is_active FROM users WHERE id = ?", (user_id,),
+            ).fetchone()
             if role is not None and is_active is not None:
                 cursor = conn.execute(
                     """
@@ -213,6 +220,18 @@ def update_user(
                 )
             else:
                 return get_user_by_id(user_id)
+            if previous is not None and (
+                (role is not None and role != previous["role"])
+                or (is_active is not None and is_active != bool(previous["is_active"]))
+            ):
+                conn.execute(
+                    "UPDATE mfa_login_challenges SET consumed_at = ? "
+                    "WHERE user_id = ? AND consumed_at IS NULL", (now, user_id),
+                )
+                conn.execute(
+                    "UPDATE auth_delete_challenges SET consumed_at = ? "
+                    "WHERE user_id = ? AND consumed_at IS NULL", (now, user_id),
+                )
     except IntegrityError:
         raise
 
@@ -323,8 +342,23 @@ def update_user_password(
             ),
         )
 
-    if cursor.rowcount == 0:
-        return None
+        if cursor.rowcount == 0:
+            return None
+
+        conn.execute(
+            """
+            UPDATE mfa_login_challenges
+            SET consumed_at = ?
+            WHERE user_id = ? AND consumed_at IS NULL
+            """,
+            (now, user_id),
+        )
+
+        conn.execute(
+            "UPDATE auth_delete_challenges SET consumed_at = ? "
+            "WHERE user_id = ? AND consumed_at IS NULL",
+            (now, user_id),
+        )
 
     return get_user_by_id(user_id)
 
@@ -364,6 +398,7 @@ def record_failed_login(user_id: int) -> dict[str, Any] | None:
     now = format_datetime(now_datetime)
 
     with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             """
             SELECT failed_login_count
@@ -468,7 +503,7 @@ def get_user_for_session_token(
     if user is None or not user["is_active"]:
         return None
 
-    if touch:
-        touch_session(token)
+    if touch and touch_session(token) is None:
+        return None
 
     return user

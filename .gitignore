@@ -92,3 +92,46 @@ carequeue-frontend.cdx.json
 
 # Local Safety CLI project metadata
 .safety-project.ini
+
+# SQLite and SQLCipher sidecar files
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.sqlcipher
+
+# Production configuration and private key material
+carequeue.env
+*.key
+*.pem
+*.pfx
+*.p12
+*.pvk
+
+# Additional runtime and test output
+*.log
+*.log.*
+.coverage.*
+.hypothesis/
+.pyright/
+.tox/
+.nox/
+
+# Local security audit reports
+/security-audit/
+/security-reports/
+/local_security_audit/
+/local_security_reports/
+betterleaks-*.json
+betterleaks-*.csv
+
+# Locally generated Caddy artifacts
+/deployment/caddy/caddy.exe
+/deployment/caddy/caddy
+/deployment/caddy/output/
+/deployment/caddy/tools/

@@ -16,6 +16,7 @@ class DatabaseEncryptionError(RuntimeError):
 
 
 def _get_sqlcipher_conn(database_path, passphrase: str):
+    conn = None
     try:
         sqlcipher = import_sqlcipher()
         conn = sqlcipher.connect(database_path)
@@ -24,8 +25,12 @@ def _get_sqlcipher_conn(database_path, passphrase: str):
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except SQLCipherProbeError as exc:
+        if conn is not None:
+            conn.close()
         raise DatabaseEncryptionError(str(exc)) from exc
     except Exception as exc:
+        if conn is not None:
+            conn.close()
         raise DatabaseEncryptionError("Unable to open the encrypted database.") from exc
 
     return conn
@@ -43,7 +48,7 @@ def get_conn() -> Any:
     passphrase = settings.sqlcipher_key.strip()
 
     if not passphrase:
-        raise DatabaseEncryptionError("Missing AUTHSTATUS_DATABASE_PASSPHRASE.")
+        raise DatabaseEncryptionError("Missing AUTHSTATUS_SQLCIPHER_KEY.")
 
     return _get_sqlcipher_conn(
         database_path,

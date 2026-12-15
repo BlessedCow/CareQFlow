@@ -5,6 +5,7 @@ from pathlib import Path
 from cryptography.fernet import InvalidToken
 
 from authstatus_api.audit.service import record_audit_event
+from authstatus_api.audit.verification import verify_audit_chain
 from authstatus_api.authorizations.documents import (
     ENCRYPTED_BYTES_PREFIX,
     rotate_encrypted_pdf_bytes,
@@ -276,6 +277,14 @@ def rotate_field_encryption_data() -> dict[str, int]:
 
     fields = sorted(AUTH_IDENTITY_FIELDS & ENCRYPTED_AUTH_FIELDS)
     select_columns = ", ".join(["id", *fields])
+
+    audit_result = verify_audit_chain()
+    if not audit_result["valid"]:
+        raise EncryptionConfigError(
+            "Audit chain verification failed before field key rotation. "
+            "Preserve the original audit chain key in AUTHSTATUS_AUDIT_CHAIN_KEY "
+            "and investigate before retrying."
+        )
 
     counts = {key: 0 for key in FIELD_ROTATION_COUNT_KEYS}
 

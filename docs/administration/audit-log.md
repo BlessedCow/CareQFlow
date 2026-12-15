@@ -1097,3 +1097,18 @@ security.login_mfa_failed
 governance.attestation_accepted
 backup.verify
 ```
+
+
+## Field encryption key rotation
+
+The audit chain uses a domain-separated HMAC key derived from
+`AUTHSTATUS_AUDIT_CHAIN_KEY`, when configured, or the current field encryption
+key otherwise. Before rotating field encryption on an existing installation,
+configure `AUTHSTATUS_AUDIT_CHAIN_KEY` with the key that originally authenticated
+its audit chain. Keep this value stable across future field-key rotations and
+retain it through approved backup and recovery procedures. Never generate a new
+value for an existing chain or print it to a log. The rotation operation checks
+audit integrity before modifying fields; a failure requires investigation, not
+rewriting or deleting audit events. Rollback to an older release requires the
+matching pre-upgrade database and keys because older releases do not recognize
+this setting.

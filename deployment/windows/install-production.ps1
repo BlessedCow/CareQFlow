@@ -34,10 +34,15 @@ param(
 
     [switch]$Force,
 
-    [switch]$SkipPermissionHardening
+    [switch]$SkipPermissionHardening,
+
+    [switch]$DeferServiceActivation
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "ServiceSecurity.ps1")
+if ($SkipPermissionHardening) { throw "Production permission hardening cannot be skipped." }
+Assert-CareQFlowDeploymentRoots -InstallDirectory $InstallDirectory -DataDirectory $DataDirectory
 
 if (-not $SourceDirectory) {
     $SourceDirectory = (
@@ -64,6 +69,63 @@ function Test-Administrator {
     return $currentPrincipal.IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator
     )
+}
+
+function Protect-CareQFlowRuntimeDirectory {
+    param([Parameter(Mandatory)][string]$Path)
+
+    $fullPath = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    if ($fullPath -eq [IO.Path]::GetPathRoot($fullPath).TrimEnd('\')) {
+        throw "The CareQFlow runtime directory cannot be a drive root."
+    }
+
+    $root = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop
+    if (-not $root.PSIsContainer -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "The CareQFlow runtime directory must be a regular directory."
+    }
+
+    $administrators = [Security.Principal.SecurityIdentifier]::new("S-1-5-32-544")
+    $system = [Security.Principal.SecurityIdentifier]::new("S-1-5-18")
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetOwner($administrators)
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($identity in @($administrators, $system)) {
+        $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+            $identity,
+            [Security.AccessControl.FileSystemRights]::FullControl,
+            [Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit",
+            [Security.AccessControl.PropagationFlags]::None,
+            [Security.AccessControl.AccessControlType]::Allow
+        )
+        $acl.AddAccessRule($rule)
+    }
+    Set-Acl -LiteralPath $fullPath -AclObject $acl -ErrorAction Stop
+
+    # Inspect each directory without traversing reparse points before changing descendants.
+    $pending = [Collections.Generic.Stack[string]]::new()
+    $pending.Push($fullPath)
+    while ($pending.Count -gt 0) {
+        foreach ($item in (Get-ChildItem -LiteralPath ($pending.Pop()) -Force -ErrorAction Stop)) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "The CareQFlow runtime directory contains an unsupported reparse point."
+            }
+            if ($item.PSIsContainer) {
+                $pending.Push($item.FullName)
+            }
+        }
+    }
+
+    if (@(Get-ChildItem -LiteralPath $fullPath -Force).Count -gt 0) {
+        $children = Join-Path $fullPath "*"
+        & icacls.exe $children /setowner "*S-1-5-32-544" /T /L | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Unable to restrict ownership of CareQFlow runtime files."
+        }
+        & icacls.exe $children /reset /T /L | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Unable to propagate restricted CareQFlow runtime permissions."
+        }
+    }
 }
 
 function New-FernetKey {
@@ -225,6 +287,8 @@ if (-not (Test-Administrator)) {
     throw "This script must be run from PowerShell as Administrator."
 }
 
+Assert-CareQFlowHostSecurity
+
 try {
     $applicationUri = [Uri]$ApplicationOrigin
 }
@@ -275,6 +339,7 @@ $requiredSourcePaths = @(
     "backend\scripts",
     "backend\requirements.txt",
     "deployment\windows\run-api.ps1",
+    "deployment\windows\ServiceSecurity.ps1",
     "deployment\windows\CareQueueApi.xml",
     "deployment\windows\Caddyfile",
     "deployment\windows\install-api-service.ps1",
@@ -650,6 +715,7 @@ $temporarilyMovedEnvironmentFiles = @()
 $apiServiceWasStoppedForUpgrade = $false
 $caddyServiceWasStoppedForUpgrade = $false
 $serviceStatesRestored = $false
+$securityMigrationStarted = $false
 
 try {
 
@@ -1038,6 +1104,29 @@ try {
         $DataDirectory `
         "Recovery"
 
+    $caddyServiceWasStoppedForUpgrade = Stop-CareQueueService `
+        -Name "CareQueueCaddy" `
+        -DisplayName "CareQFlow HTTPS service"
+
+    $apiServiceWasStoppedForUpgrade = Stop-CareQueueService `
+        -Name "CareQueueApi" `
+        -DisplayName "CareQFlow API service"
+
+    $securityMigrationStarted = $true
+    # Prevent an automatic legacy LocalSystem restart during an interrupted migration.
+    foreach ($name in @('CareQueueApi', 'CareQueueCaddy')) {
+        if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
+            Set-Service -Name $name -StartupType Disabled -ErrorAction Stop
+        }
+    }
+    Suspend-CareQFlowBackupTasks
+    New-Item -ItemType Directory -Path $DataDirectory -Force | Out-Null
+    if (-not $SkipPermissionHardening) {
+        Assert-CareQFlowRegularTree -Path $DataDirectory
+        if (Test-Path -LiteralPath $InstallDirectory) { Assert-CareQFlowRegularTree -Path $InstallDirectory }
+        Protect-CareQFlowRuntimeDirectory -Path $DataDirectory
+    }
+
     $runtimeDirectories = @(
         $DataDirectory,
         $configDirectory,
@@ -1206,13 +1295,6 @@ AUTHSTATUS_CSRF_HEADER_NAME=X-CSRF-Token
     }
 
 
-    $caddyServiceWasStoppedForUpgrade = Stop-CareQueueService `
-        -Name "CareQueueCaddy" `
-        -DisplayName "CareQFlow HTTPS service"
-
-    $apiServiceWasStoppedForUpgrade = Stop-CareQueueService `
-        -Name "CareQueueApi" `
-        -DisplayName "CareQFlow API service"
 
     Write-Host "Installing staged application files..."
 
@@ -1618,6 +1700,9 @@ AUTHSTATUS_CSRF_HEADER_NAME=X-CSRF-Token
         $value = $value.Trim()
 
         if ($name) {
+            if ($name -cnotmatch '^AUTHSTATUS_[A-Z0-9_]+$') {
+                throw "Unsupported variable in CareQFlow production environment."
+            }
             [Environment]::SetEnvironmentVariable(
                 $name,
                 $value,
@@ -1743,83 +1828,47 @@ print('CareQFlow production backend validated.')
     )
 
     if (-not $SkipPermissionHardening) {
-        Write-Host "Restricting runtime directory permissions..."
+        Protect-CareQFlowRuntimeDirectory -Path $DataDirectory
+        Get-Content -LiteralPath $environmentFile -TotalCount 1 -ErrorAction Stop | Out-Null
+    }
 
-        $installerAccount = (
-            [Security.Principal.WindowsIdentity]::GetCurrent()
-        ).Name
-
-        & icacls.exe `
-            $DataDirectory `
-            /reset `
-            /T `
-            /C | Out-Null
-
-        if ($LASTEXITCODE -ne 0) {
-            throw "Unable to reset production runtime permissions."
-        }
-
-        & icacls.exe `
-            $DataDirectory `
-            /inheritance:r | Out-Null
-
-        if ($LASTEXITCODE -ne 0) {
-            throw "Unable to disable inherited runtime permissions."
-        }
-
-        $systemGrant = "SYSTEM:(OI)(CI)F"
-        $administratorsGrant = "BUILTIN\Administrators:(OI)(CI)F"
-        $installerGrant = "${installerAccount}:(OI)(CI)F"
-
-        & icacls.exe `
-            $DataDirectory `
-            /grant:r `
-            $systemGrant `
-            $administratorsGrant `
-            $installerGrant | Out-Null
-
-        if ($LASTEXITCODE -ne 0) {
-            throw "Unable to apply production runtime permissions."
-        }
-
-        $childPath = Join-Path $DataDirectory "*"
-
-        & icacls.exe `
-            $childPath `
-            /reset `
-            /T `
-            /C | Out-Null
-
-        if ($LASTEXITCODE -ne 0) {
-            throw "Unable to propagate production runtime permissions."
-        }
-
-        try {
-            Get-Content `
-                -LiteralPath $environmentFile `
-                -TotalCount 1 `
-                -ErrorAction Stop | Out-Null
-        }
-        catch {
-            throw (
-                "Permission hardening prevented the installing " +
-                "administrator from reading the environment file."
-            )
+    Set-CareQFlowServiceFilesystemPolicy -InstallDirectory $InstallDirectory -DataDirectory $DataDirectory
+    foreach ($name in @("CareQueueApi", "CareQueueCaddy")) {
+        if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
+            Copy-Item -LiteralPath (Join-Path $installedDeploymentDirectory "windows\$name.xml") `
+                -Destination (Join-Path $installedServiceDirectory "$name.xml") -Force
+            Set-CareQFlowVirtualServiceAccount -Name $name
         }
     }
 
-    if ($apiServiceWasStoppedForUpgrade) {
+    foreach ($name in @('CareQueueApi', 'CareQueueCaddy')) {
+        if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
+            Set-Service -Name $name -StartupType Manual -ErrorAction Stop
+        }
+    }
+
+    if (-not $DeferServiceActivation -and $apiServiceWasStoppedForUpgrade) {
         Start-CareQueueService `
             -Name "CareQueueApi" `
             -DisplayName "CareQFlow API service"
     }
 
-    if ($caddyServiceWasStoppedForUpgrade) {
+    if (-not $DeferServiceActivation -and $caddyServiceWasStoppedForUpgrade) {
         Start-CareQueueService `
             -Name "CareQueueCaddy" `
             -DisplayName "CareQFlow HTTPS service"
     }
 
+    # Replace the old privileged task only after the task-specific ACL is prepared.
+    if (-not $DeferServiceActivation -and (Get-Service -Name CareQueueApi -ErrorAction SilentlyContinue)) {
+        & (Join-Path $installedDeploymentDirectory 'windows\install-backup-task.ps1') `
+            -InstallDirectory $InstallDirectory -BackupDirectory $backupDirectory -EnvironmentFile $environmentFile
+        foreach ($name in @('CareQueueApi', 'CareQueueCaddy')) {
+            if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
+                Set-Service -Name $name -StartupType Automatic -ErrorAction Stop
+            }
+        }
+    }
     $serviceStatesRestored = $true
 
 
@@ -1831,7 +1880,10 @@ print('CareQFlow production backend validated.')
     Write-Host "Environment file: $environmentFile"
     Write-Host "Application origin: $normalizedApplicationOrigin"
     Write-Host ""
-    if (
+    if ($DeferServiceActivation) {
+        Write-Host 'Service activation and backup registration deferred to the installer wrapper.'
+    }
+    elseif (
         $apiServiceWasStoppedForUpgrade `
             -or $caddyServiceWasStoppedForUpgrade
     ) {
@@ -1847,7 +1899,7 @@ print('CareQFlow production backend validated.')
     }
 }
 finally {
-    if (-not $serviceStatesRestored) {
+    if (-not $serviceStatesRestored -and -not $securityMigrationStarted) {
         if ($apiServiceWasStoppedForUpgrade) {
             try {
                 Start-CareQueueService `

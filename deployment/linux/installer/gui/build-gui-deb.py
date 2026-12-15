@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import shutil
 import subprocess
@@ -22,6 +23,8 @@ REQUIRED_FILES = (
     "deployment/linux/installer/gui/installer.py",
     "deployment/linux/installer/invoke-install.sh",
     "deployment/linux/install-production.sh",
+    "deployment/linux/vendor/caddy",
+    "deployment/linux/vendor/sha256.txt",
 )
 MAX_TOTAL_BYTES = 600 * 1024 * 1024
 EXCLUDED_DIRECTORIES = frozenset(
@@ -85,6 +88,14 @@ def unpack_release(archive: Path, destination: Path) -> None:
     for required in REQUIRED_FILES:
         if not (destination / required).is_file():
             raise ValueError(f"Linux release is missing: {required}")
+    vendor = destination / "deployment/linux/vendor"
+    expected = (vendor / "sha256.txt").read_text(encoding="ascii").strip()
+    digest = hashlib.sha256()
+    with (vendor / "caddy").open("rb") as binary:
+        for chunk in iter(lambda: binary.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", expected) or digest.hexdigest() != expected.lower():
+        raise ValueError("Packaged Caddy checksum mismatch.")
 
 
 def read_version(release_root: Path) -> str:
@@ -110,7 +121,7 @@ def write_setup_files(package_root: Path, version: str) -> None:
     control.write_text(
         f"Package: {PACKAGE_ID}\n"
         f"Version: {version}\n"
-        "Section: utils\nPriority: optional\nArchitecture: all\n"
+        "Section: utils\nPriority: optional\nArchitecture: amd64\n"
         "Maintainer: CareQFlow Project\n"
         "Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, "
         "sudo, xterm | gnome-terminal | xfce4-terminal | konsole\n"
@@ -164,7 +175,7 @@ def build(archive: Path, output_directory: Path) -> Path:
             if directory.is_dir():
                 directory.chmod(0o755)
         root.chmod(0o755)
-        output = output_directory / f"CareQFlow-Setup-GUI_{version}_all.deb"
+        output = output_directory / f"CareQFlow-Setup-GUI_{version}_amd64.deb"
         subprocess.run(
             ["dpkg-deb", "--build", "--root-owner-group", str(root), str(output)],
             check=True,

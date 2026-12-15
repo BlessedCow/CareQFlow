@@ -16,6 +16,7 @@ def verify_audit_chain() -> dict[str, Any]:
     init_db()
 
     with get_conn() as conn:
+        conn.execute("BEGIN")
         legacy_event_count = conn.execute("""
             SELECT COUNT(*) AS total
             FROM audit_events

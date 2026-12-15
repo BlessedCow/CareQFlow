@@ -138,7 +138,7 @@ validate_root_certificate() {
         -in "${certificate_path}" \
         -noout \
         -text |
-        grep -q "CA:TRUE" \
+        grep "CA:TRUE" >/dev/null \
         || fail \
             "The CareQFlow client trust certificate is not marked " \
             "as a certificate authority."
@@ -303,29 +303,33 @@ EOF
         "${onboarding_path}" \
         "${verification_path}"
 
-    if find "${OUTPUT_DIRECTORY}" \
+    local private_key_files
+    private_key_files="$(find "${OUTPUT_DIRECTORY}" \
         -type f \
         \( \
             -name '*.key' \
             -o -name '*.pfx' \
             -o -name '*.p12' \
             -o -name '*.pem' \
-        \) |
-        grep -q .
-    then
+        \) -print)" || fail "Unable to inspect the client trust export directory."
+
+    if [[ -n "${private_key_files}" ]]; then
         fail \
             "Private key material was detected in the CareQFlow " \
             "client trust export directory."
     fi
 
-    if grep -R -q \
+    local private_key_scan_status=0
+    grep -R \
         --include='*' \
         "BEGIN .*PRIVATE KEY" \
-        "${OUTPUT_DIRECTORY}"
-    then
+        "${OUTPUT_DIRECTORY}" >/dev/null || private_key_scan_status=$?
+    if [[ "${private_key_scan_status}" -eq 0 ]]; then
         fail \
             "Private key content was detected in the CareQFlow " \
             "client trust export directory."
+    elif [[ "${private_key_scan_status}" -ne 1 ]]; then
+        fail "Unable to inspect client trust export file contents."
     fi
 
     printf '%s\n' \
