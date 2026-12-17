@@ -135,3 +135,7 @@ betterleaks-*.csv
 /deployment/caddy/caddy
 /deployment/caddy/output/
 /deployment/caddy/tools/
+
+# Android signing key material
+*.jks
+*.keystore

@@ -951,6 +951,7 @@ function App() {
         currentUser={currentUser}
         canManageUsers={canManageUsers}
         hasSystemAlerts={systemAlerts.pending}
+        walkthroughActive={currentUser.walkthrough_status === "pending" || isReplaying}
         onPageChange={handleWorkspaceNavigation}
         workspaceRef={workspaceRef}
         onToggleDarkMode={() => setDarkMode((currentValue) => !currentValue)}

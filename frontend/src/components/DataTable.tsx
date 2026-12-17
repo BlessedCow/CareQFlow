@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import "../styles/authorization-table.css";
 import type { AuthRequest } from "../types/auth";
 import { format } from "date-fns";
 import { cn } from "../utils/cn";
@@ -322,7 +323,7 @@ const cellClass =
   "border-b border-[var(--cqf-border)] px-2 py-2 align-top text-[13px]";
 const secondaryText = "text-xs text-[color:var(--cqf-text-secondary)]";
 const actionClass =
-  "cqf-action inline-flex min-h-7 items-center gap-1 px-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50";
+  "cqf-action inline-flex min-h-11 sm:min-h-7 items-center gap-1 px-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50";
 
 export function DataTable({
   data,
@@ -442,6 +443,7 @@ export function DataTable({
       : ArrowUpDown;
     return (
       <th
+        role="columnheader"
         scope="col"
         className={headerClass}
         aria-sort={
@@ -494,14 +496,15 @@ export function DataTable({
         role="region"
         aria-label="Authorization table scroll area"
         tabIndex={0}
-        className="max-h-[min(70dvh,680px)] min-w-0 overflow-auto rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border)] focus-visible:outline-2 focus-visible:outline-[color:var(--cqf-focus)]"
+        className="cqf-record-scroll max-h-[min(70dvh,680px)] min-w-0 overflow-auto rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border)] focus-visible:outline-2 focus-visible:outline-[color:var(--cqf-focus)]"
       >
         <table
+          role="table"
           aria-label="Authorization records"
-          className="w-full border-separate border-spacing-0 text-[color:var(--cqf-text)]"
+          className="cqf-record-table w-full border-separate border-spacing-0 text-[color:var(--cqf-text)]"
         >
-          <thead>
-            <tr>
+          <thead role="rowgroup">
+            <tr role="row">
               {renderSortHeader("date", "Date")}
               {renderSortHeader("patientId", "Patient / Payer")}
               {renderSortHeader("facility", "Facility")}
@@ -509,36 +512,39 @@ export function DataTable({
               {renderSortHeader("status", "Status")}
               {renderSortHeader("requestedDays", "Days (Req/Appr)")}
               {isDetailedView && (
-                <th scope="col" className={headerClass}>
+                <th role="columnheader" scope="col" className={cn(headerClass, "cqf-record-static-header")}>
                   Schedule
                 </th>
               )}
               {isDetailedView && (
-                <th scope="col" className={headerClass}>
+                <th role="columnheader" scope="col" className={cn(headerClass, "cqf-record-static-header")}>
                   Turnaround
                 </th>
               )}
               {hasActions && (
-                <th scope="col" className={cn(headerClass, "text-right")}>
+                <th role="columnheader" scope="col" className={cn(headerClass, "text-right", "cqf-record-static-header")}>
                   Actions
                 </th>
               )}
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {paginatedData.map((row) => (
               <tr
                 key={row.id}
+                role="row"
                 onClick={!showActions && onView ? () => onView(row) : undefined}
                 className={cn(
                   "bg-[var(--cqf-surface)] hover:bg-[var(--cqf-surface-hover)] focus-within:bg-[var(--cqf-surface-hover)]",
                   !showActions && onView && "cursor-pointer"
                 )}
               >
-                <td className={cn(cellClass, "whitespace-nowrap tabular-nums")}>
+                <td role="cell" data-label="Date" className={cn(cellClass, "whitespace-nowrap tabular-nums")}>
                   {format(row.date, "MMM d, yyyy")}
                 </td>
                 <td
+                  role="cell"
+                  data-label="Patient / Payer"
                   className={cn(
                     cellClass,
                     "min-w-32 max-w-64 break-words [overflow-wrap:anywhere]"
@@ -567,6 +573,8 @@ export function DataTable({
                   )}
                 </td>
                 <td
+                  role="cell"
+                  data-label="Facility"
                   className={cn(
                     cellClass,
                     "min-w-24 max-w-56 break-words [overflow-wrap:anywhere]"
@@ -575,6 +583,8 @@ export function DataTable({
                   {row.facility}
                 </td>
                 <td
+                  role="cell"
+                  data-label="LOC"
                   className={cn(
                     cellClass,
                     "min-w-12 max-w-28 break-words [overflow-wrap:anywhere]"
@@ -582,7 +592,7 @@ export function DataTable({
                 >
                   {displayLoc(row.loc)}
                 </td>
-                <td className={cn(cellClass, "min-w-28")}>
+                <td role="cell" data-label="Status" className={cn(cellClass, "min-w-28")}>
                   <div className="flex flex-col gap-0.5">
                     <StatusIndicator
                       label={row.status}
@@ -598,7 +608,7 @@ export function DataTable({
                     </span>
                   </div>
                 </td>
-                <td className={cn(cellClass, "whitespace-nowrap tabular-nums")}>
+                <td role="cell" data-label="Days (Req/Appr)" className={cn(cellClass, "whitespace-nowrap tabular-nums")}>
                   <span
                     className={cn(
                       row.approvedDays < row.requestedDays &&
@@ -611,7 +621,7 @@ export function DataTable({
                   </span>
                 </td>
                 {isDetailedView && (
-                  <td className={cn(cellClass, "min-w-36")}>
+                  <td role="cell" data-label="Schedule" className={cn(cellClass, "min-w-36")}>
                     {isClosedStatus(row.status) ? (
                       <div className="flex flex-col gap-0.5">
                         <span className="text-xs font-medium">
@@ -644,13 +654,15 @@ export function DataTable({
                 )}
                 {isDetailedView && (
                   <td
+                    role="cell"
+                    data-label="Turnaround"
                     className={cn(cellClass, "whitespace-nowrap tabular-nums")}
                   >
                     {calculateTurnaroundDays(row.submittedAt, row.decisionAt)}
                   </td>
                 )}
                 {hasActions && (
-                  <td className={cn(cellClass, "min-w-28")}>
+                  <td role="cell" data-label="Actions" className={cn(cellClass, "min-w-28")}>
                     <div className="flex flex-wrap items-center justify-end gap-x-1 gap-y-0.5">
                       {onView && (
                         <button
@@ -747,8 +759,9 @@ export function DataTable({
               </tr>
             ))}
             {paginatedData.length === 0 && (
-              <tr>
+              <tr role="row">
                 <td
+                  role="cell"
                   colSpan={emptyStateColSpan}
                   className="px-3 py-8 text-center text-sm text-[color:var(--cqf-text-secondary)]"
                 >

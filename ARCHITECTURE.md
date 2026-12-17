@@ -960,7 +960,7 @@ deployment/android/
 
 The Android application is a native Kotlin/WebView client. It does not run FastAPI, SQLCipher, Caddy, or a second CareQFlow database on the device. Instead, it connects over HTTPS to an existing CareQFlow host and renders the frontend served by that host.
 
-The client enforces HTTPS, rejects TLS certificate errors, restricts in-app navigation to the configured CareQFlow origin, and allows an administrator or user to configure the approved CareQFlow server URL. When a CareQFlow host uses Caddy's internal certificate authority, the corresponding trusted root certificate must be installed on the approved Android device.
+The client enforces HTTPS, rejects TLS certificate errors, restricts in-app navigation to the configured CareQFlow origin, and allows an administrator or user to configure the approved CareQFlow server URL. The default Android network security policy trusts system CAs only. When a CareQFlow host uses Caddy's internal certificate authority, an administrator must build a deployment-specific APK containing the verified public root CA and exact approved hostnames or IPv4 addresses. The private CA is scoped to those hosts and is not installed into the device-wide user trust store by the app.
 
 This design keeps the host database, audit trail, backup workflow, authentication boundary, and backend logic centralized while allowing Android devices to participate as clients.
 

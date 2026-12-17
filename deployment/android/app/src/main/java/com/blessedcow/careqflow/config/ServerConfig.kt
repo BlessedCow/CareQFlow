@@ -8,24 +8,33 @@ object ServerConfig {
 
     private const val PREFERENCES_NAME = "careqflow_android"
     private const val SERVER_URL_KEY = "server_url"
+    private const val DEFAULT_HTTPS_PORT = 443
+    private const val MAX_PORT = 65535
+    private const val IPV4_OCTET_COUNT = 4
+    private const val MAX_IPV4_OCTET = 255
 
     fun getServerUrl(context: Context): String {
-        val preferences = context.getSharedPreferences(
-            PREFERENCES_NAME,
-            Context.MODE_PRIVATE,
-        )
+        val preferences =
+            context.getSharedPreferences(
+                PREFERENCES_NAME,
+                Context.MODE_PRIVATE,
+            )
 
         return preferences.getString(SERVER_URL_KEY, DEFAULT_SERVER_URL)
             ?: DEFAULT_SERVER_URL
     }
 
-    fun saveServerUrl(context: Context, value: String): String {
+    fun saveServerUrl(
+        context: Context,
+        value: String,
+    ): String {
         val normalized = normalizeServerUrl(value)
 
-        context.getSharedPreferences(
-            PREFERENCES_NAME,
-            Context.MODE_PRIVATE,
-        ).edit()
+        context
+            .getSharedPreferences(
+                PREFERENCES_NAME,
+                Context.MODE_PRIVATE,
+            ).edit()
             .putString(SERVER_URL_KEY, normalized)
             .apply()
 
@@ -39,58 +48,106 @@ object ServerConfig {
             "Enter the CareQFlow server URL."
         }
 
-        val uri = try {
-            URI(trimmed)
-        } catch (_: Exception) {
-            throw IllegalArgumentException("Enter a valid HTTPS URL.")
+        val uri = parseHttpsUri(trimmed)
+
+        require(uri.rawQuery == null && uri.rawFragment == null) {
+            "The server URL cannot contain a query or fragment."
         }
+
+        require(uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") {
+            "Use the CareQFlow server root URL."
+        }
+
+        val host = uri.host.lowercase()
+        val port = if (uri.port == -1) "" else ":${uri.port}"
+
+        return "https://$host$port/"
+    }
+
+    fun isSameOrigin(
+        candidateUrl: String,
+        serverUrl: String,
+    ): Boolean =
+        try {
+            val candidate = parseHttpsUri(candidateUrl)
+            val server = parseHttpsUri(normalizeServerUrl(serverUrl))
+
+            candidate.host.equals(server.host, ignoreCase = true) &&
+                effectivePort(candidate) == effectivePort(server)
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+
+    private fun parseHttpsUri(value: String): URI {
+        val uri =
+            try {
+                URI(value)
+            } catch (_: java.net.URISyntaxException) {
+                throw IllegalArgumentException("Enter a valid HTTPS URL.")
+            }
 
         require(uri.scheme.equals("https", ignoreCase = true)) {
             "CareQFlow requires HTTPS."
         }
 
-        require(!uri.host.isNullOrBlank()) {
-            "Enter a valid CareQFlow host name or IP address."
-        }
-
-        require(uri.userInfo == null) {
+        require(uri.rawUserInfo == null) {
             "Credentials cannot be included in the server URL."
         }
 
-        require(uri.query == null && uri.fragment == null) {
-            "The server URL cannot contain a query or fragment."
+        val host =
+            requireNotNull(uri.host) {
+                "Enter a valid CareQFlow host name or IP address."
+            }
+
+        require(host.isNotBlank() && !host.contains('%')) {
+            "Enter a valid CareQFlow host name or IP address."
         }
 
-        require(uri.path.isNullOrEmpty() || uri.path == "/") {
-            "Use the CareQFlow server root URL."
+        require(uri.port == -1 || uri.port in 1..MAX_PORT) {
+            "Enter a valid server port between 1 and 65535."
         }
 
-        val port = if (uri.port == -1) "" else ":${uri.port}"
-        return "https://${uri.host}$port/"
+        val expectedAuthority =
+            if (uri.port == -1) {
+                host
+            } else {
+                "$host:${uri.port}"
+            }
+
+        require(uri.rawAuthority == expectedAuthority) {
+            "Enter a valid CareQFlow server address."
+        }
+
+        validateNumericHost(host)
+
+        return uri
     }
 
-    fun isSameOrigin(candidateUrl: String, serverUrl: String): Boolean {
-        return try {
-            val candidate = URI(candidateUrl)
-            val server = URI(serverUrl)
+    private fun validateNumericHost(host: String) {
+        if (host.startsWith("[")) {
+            return
+        }
 
-            candidate.scheme.equals(server.scheme, ignoreCase = true) &&
-                candidate.host.equals(server.host, ignoreCase = true) &&
-                effectivePort(candidate) == effectivePort(server)
-        } catch (_: Exception) {
-            false
+        val finalLabel = host.removeSuffix(".").substringAfterLast('.')
+
+        if (!finalLabel.matches(Regex("(?i)([0-9]+|0x[0-9a-f]*)"))) {
+            return
+        }
+
+        val octets = host.split('.')
+
+        require(
+            octets.size == IPV4_OCTET_COUNT &&
+                octets.all { part ->
+                    val octet = part.toIntOrNull()
+                    octet != null &&
+                        octet in 0..MAX_IPV4_OCTET &&
+                        part == octet.toString()
+                },
+        ) {
+            "Use a standard dotted-decimal IPv4 address."
         }
     }
 
-    private fun effectivePort(uri: URI): Int {
-        if (uri.port != -1) {
-            return uri.port
-        }
-
-        return when (uri.scheme.lowercase()) {
-            "https" -> 443
-            "http" -> 80
-            else -> -1
-        }
-    }
+    private fun effectivePort(uri: URI): Int = if (uri.port == -1) DEFAULT_HTTPS_PORT else uri.port
 }

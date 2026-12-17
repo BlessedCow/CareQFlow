@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<menu xmlns:android="http://schemas.android.com/apk/res/android">
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
     <item
         android:id="@+id/action_reload"
         android:title="@string/reload"
-        android:showAsAction="never" />
+        app:showAsAction="never" />
+
     <item
         android:id="@+id/action_server_settings"
         android:title="@string/server_settings"
-        android:showAsAction="never" />
+        app:showAsAction="never" />
 </menu>

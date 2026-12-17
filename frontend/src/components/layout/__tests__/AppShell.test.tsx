@@ -26,7 +26,8 @@ function renderShell(
   darkMode = false,
   walkthroughStatus: CurrentUser["walkthrough_status"] = "completed",
   onReplayWalkthrough?: () => void,
-  hasSystemAlerts = false
+  hasSystemAlerts = false,
+  walkthroughActive = false
 ) {
   const onPageChange = vi.fn();
   const onToggleDarkMode = vi.fn();
@@ -42,6 +43,7 @@ function renderShell(
       }}
       canManageUsers={role === "Admin"}
       hasSystemAlerts={hasSystemAlerts}
+      walkthroughActive={walkthroughActive}
       onPageChange={onPageChange}
       onToggleDarkMode={onToggleDarkMode}
       onReplayWalkthrough={onReplayWalkthrough}
@@ -362,5 +364,37 @@ describe("AppShell walkthrough replay", () => {
         })
       ).toBeEnabled();
     });
+  });
+});
+
+
+describe("AppShell mobile navigation", () => {
+  it("opens the mobile menu, preserves role restrictions, and closes after navigation", () => {
+    const { onPageChange } = renderShell("UR");
+    const toggle = screen.getByRole("button", { name: /^Navigation/ });
+    const navigation = screen.getByRole("navigation", { name: "Main navigation" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("aria-controls", navigation.id);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(navigation).queryByRole("button", { name: "Users" })).not.toBeInTheDocument();
+    fireEvent.click(within(navigation).getByRole("button", { name: "Calendar" }));
+    expect(onPageChange).toHaveBeenCalledWith("calendar");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes the menu with Escape", () => {
+    renderShell("Admin");
+    const toggle = screen.getByRole("button", { name: /^Navigation/ });
+    fireEvent.click(toggle);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Dashboard" }), { key: "Escape" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveFocus();
+  });
+
+  it("keeps walkthrough navigation targets available without a collapsed menu", () => {
+    renderShell("Admin", "dashboard", false, "pending", undefined, false, true);
+    expect(screen.queryByRole("button", { name: /^Navigation/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Users" })).toHaveAttribute("data-walkthrough", "nav-adminUsers");
   });
 });

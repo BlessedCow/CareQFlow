@@ -763,12 +763,15 @@ The Android client:
 - Disables cleartext HTTP traffic.
 - Cancels WebView TLS certificate errors rather than bypassing them.
 - Restricts in-app navigation to the configured CareQFlow origin.
-- Sends unrelated HTTPS links to an external browser rather than loading them inside the CareQFlow WebView.
+- Rejects unrelated navigation rather than automatically opening external websites or applications.
 - Does not enable third-party cookies.
 - Does not enable WebView file access or content access.
-- Allows system and explicitly user-installed certificate authorities so approved devices can trust a CareQFlow host using Caddy's internal CA.
+- Trusts system certificate authorities by default, without globally trusting user-installed certificate authorities.
+- Supports deployment-specific private root CA trust through a build-time resource overlay scoped to exact approved hostnames or IPv4 addresses.
+- Clears local browser state when its packaged trust policy changes.
+- Restricts application backup, device transfer, screenshots and obscured touch input.
 
-Installing a private CareQFlow CA on a client device is a security-sensitive administrative action. Only the intended CareQFlow CA should be trusted, and certificate distribution should occur through an approved process. The Android client must not be modified to ignore certificate errors as a workaround for trust configuration problems.
+Private CA enrollment requires an independently verified fingerprint and the public root certificate only. Do not distribute CA signing keys. Use a separately protected release signing key and verify APK signatures before distribution. Devices must run Android 13 or later and receive current security updates. The Android client must not be modified to ignore certificate errors as a workaround for trust configuration problems. See the [Android deployment guide](deployment/android/README.md) for configuration and signing procedures.
 
 
 ## Service Accounts and Permissions

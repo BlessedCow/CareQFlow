@@ -358,3 +358,26 @@ describe("DataTable work queue", () => {
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
   });
 });
+
+
+describe("DataTable responsive record layout", () => {
+  it("retains labeled cells and a single action set in detailed mode", () => {
+    const record = makeRecord("Approved", 0);
+    const onView = vi.fn();
+    render(
+      <DataTable data={[record]} darkMode={false} workflowViewMode="detailed" onView={onView} />
+    );
+    const table = screen.getByRole("table", { name: "Authorization records" });
+    const rows = within(table).getAllByRole("row");
+    const labels = within(rows[1]).getAllByRole("cell").map((cell) => cell.getAttribute("data-label"));
+    expect(labels).toEqual([
+      "Date", "Patient / Payer", "Facility", "LOC", "Status", "Days (Req/Appr)",
+      "Schedule", "Turnaround", "Actions",
+    ]);
+    const action = within(rows[1]).getByRole("button", {
+      name: "View authorization record for Sample 0",
+    });
+    fireEvent.click(action);
+    expect(onView).toHaveBeenCalledExactlyOnceWith(record);
+  });
+});

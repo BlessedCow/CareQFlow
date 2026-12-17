@@ -47,16 +47,21 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
             android:gravity="end"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            style="?android:attr/buttonBarStyle">
 
             <Button
                 android:id="@+id/cancelButton"
+                style="?android:attr/buttonBarButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:minHeight="48dp"
                 android:text="@string/cancel" />
 
             <Button
                 android:id="@+id/saveButton"
+                style="?android:attr/buttonBarButtonStyle"
+                android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"

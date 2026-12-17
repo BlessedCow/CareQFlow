@@ -9,3 +9,17 @@ captures/
 # Generated build output
 build/
 */build/
+
+# Local signing material and generated deployment resources
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.der
+*.crt
+*.pem
+*.key
+*.apk
+*.aab
+.kotlinc/
+.kotlin/

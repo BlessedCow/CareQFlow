@@ -1,4 +1,5 @@
-import { Activity, BellRing, LogOut, Moon, Sun } from "lucide-react";
+import { Activity, BellRing, ChevronDown, LogOut, Menu, Moon, Sun } from "lucide-react";
+import { useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import type { AppPage } from "../../types/navigation";
 import { cn } from "../../utils/cn";
@@ -10,6 +11,7 @@ interface AppShellProps {
   currentUser: CurrentUser;
   canManageUsers: boolean;
   hasSystemAlerts?: boolean;
+  walkthroughActive?: boolean;
   children: ReactNode;
   workspaceRef?: Ref<HTMLElement>;
   sessionControl?: ReactNode;
@@ -87,6 +89,7 @@ export function AppShell({
   currentUser,
   canManageUsers,
   hasSystemAlerts = false,
+  walkthroughActive = false,
   children,
   workspaceRef,
   sessionControl,
@@ -95,6 +98,9 @@ export function AppShell({
   onReplayWalkthrough,
   onLogout,
 }: AppShellProps) {
+  const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLButtonElement>(null);
+
   const canViewDenialInsights =
     currentUser.role === "Admin" || currentUser.role === "UR";
 
@@ -106,7 +112,7 @@ export function AppShell({
   ];
 
   const headerControlClassName =
-    "inline-flex min-h-9 shrink-0 items-center justify-center gap-2 " +
+    "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 md:min-h-9 " +
     "rounded-[var(--cqf-radius-sm)] px-3 text-sm " +
     "text-[color:var(--cqf-nav-text)] " +
     "hover:bg-[var(--cqf-nav-hover)] " +
@@ -209,10 +215,46 @@ export function AppShell({
           </div>
         </div>
 
+        {!walkthroughActive && (
+          <button
+            ref={mobileMenuRef}
+            type="button"
+            aria-expanded={mobileNavigationOpen}
+            aria-controls="cqf-main-navigation"
+            onClick={() => setMobileNavigationOpen((open) => !open)}
+            className={cn(
+              "flex min-h-11 w-full items-center gap-2 px-3 text-sm font-medium md:hidden",
+              "border-b border-[var(--cqf-nav-hover)] bg-[var(--cqf-nav-secondary)]",
+              "text-[color:var(--cqf-nav-text)] focus-visible:outline-2"
+            )}
+          >
+            <Menu aria-hidden="true" className="h-5 w-5 shrink-0" />
+            Navigation
+            {canManageUsers && currentUser.role === "Admin" && hasSystemAlerts && (
+              <BellRing aria-label="Pending system alerts" role="img" className="h-4 w-4 shrink-0 text-amber-300" />
+            )}
+            <ChevronDown
+              aria-hidden="true"
+              className={cn("ml-auto h-4 w-4 shrink-0", mobileNavigationOpen && "rotate-180")}
+            />
+          </button>
+        )}
         <nav
+          id="cqf-main-navigation"
           aria-label="Main navigation"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && mobileNavigationOpen) {
+              setMobileNavigationOpen(false);
+              mobileMenuRef.current?.focus();
+            }
+          }}
           className={cn(
-            "flex flex-wrap items-stretch px-2 sm:px-4",
+            "items-stretch px-2 sm:px-4 md:flex md:flex-wrap md:overflow-visible md:max-h-none",
+            walkthroughActive
+              ? "flex flex-nowrap overflow-x-auto"
+              : mobileNavigationOpen
+                ? "flex max-h-[40dvh] flex-col overflow-y-auto md:flex-row"
+                : "hidden md:flex",
             "border-b border-[var(--cqf-nav-hover)]",
             "bg-[var(--cqf-nav-secondary)]"
           )}
@@ -229,9 +271,15 @@ export function AppShell({
                 data-walkthrough={`nav-${item.page}`}
                 aria-current={isActive ? "page" : undefined}
                 aria-label={showAlertIndicator ? "Alerts Pending system alerts" : undefined}
-                onClick={() => onPageChange(item.page)}
+                onClick={() => {
+                  setMobileNavigationOpen(false);
+                  onPageChange(item.page);
+                  if (mobileNavigationOpen && mobileMenuRef.current?.getClientRects().length) {
+                    mobileMenuRef.current.focus();
+                  }
+                }}
                 className={cn(
-                  "flex min-h-10 shrink-0 items-center",
+                  "flex min-h-11 shrink-0 items-center md:min-h-10",
                   "whitespace-nowrap border-b-[3px] px-3",
                   "text-[13px]",
                   "focus-visible:outline-2",

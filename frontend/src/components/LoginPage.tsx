@@ -69,13 +69,13 @@ export function LoginPage({ darkMode, onLogin }: LoginPageProps) {
   return (
     <main
       className={cn(
-        "flex min-h-screen items-center justify-center px-4 font-sans",
+        "flex min-h-dvh items-center justify-center px-3 py-4 font-sans sm:px-4",
         darkMode ? "bg-gray-950 text-gray-100" : "bg-gray-50 text-gray-900"
       )}
     >
       <section
         className={cn(
-          "w-full max-w-md rounded-2xl border p-8 shadow-xl",
+          "w-full min-w-0 max-w-md rounded-2xl border p-4 shadow-xl sm:p-8",
           darkMode ? "border-gray-800 bg-gray-900" : "border-gray-200 bg-white"
         )}
       >
@@ -117,7 +117,7 @@ export function LoginPage({ darkMode, onLogin }: LoginPageProps) {
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
                   className={cn(
-                    "w-full rounded-lg border px-3 py-2 outline-none transition-colors",
+                    "min-h-11 w-full rounded-lg border px-3 py-2 text-base outline-none transition-colors",
                     darkMode
                       ? "border-gray-700 bg-gray-950 text-gray-100 focus:border-blue-500"
                       : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
@@ -140,7 +140,7 @@ export function LoginPage({ darkMode, onLogin }: LoginPageProps) {
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   className={cn(
-                    "w-full rounded-lg border px-3 py-2 outline-none transition-colors",
+                    "min-h-11 w-full rounded-lg border px-3 py-2 text-base outline-none transition-colors",
                     darkMode
                       ? "border-gray-700 bg-gray-950 text-gray-100 focus:border-blue-500"
                       : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
@@ -168,7 +168,7 @@ export function LoginPage({ darkMode, onLogin }: LoginPageProps) {
                   value={mfaCode}
                   onChange={(event) => setMfaCode(event.target.value)}
                   className={cn(
-                    "w-full rounded-lg border px-3 py-2 outline-none transition-colors",
+                    "min-h-11 w-full rounded-lg border px-3 py-2 text-base outline-none transition-colors",
                     darkMode
                       ? "border-gray-700 bg-gray-950 text-gray-100 focus:border-blue-500"
                       : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
@@ -190,7 +190,7 @@ export function LoginPage({ darkMode, onLogin }: LoginPageProps) {
             </>
           )}
           {loginError && (
-            <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500">
+            <p role="alert" className="break-words rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500">
               {loginError}
             </p>
           )}
@@ -198,7 +198,7 @@ export function LoginPage({ darkMode, onLogin }: LoginPageProps) {
           <button
             type="submit"
             disabled={isLoggingIn}
-            className="w-full rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="min-h-11 w-full rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isLoggingIn
               ? mfaChallengeToken
@@ -215,7 +215,7 @@ export function LoginPage({ darkMode, onLogin }: LoginPageProps) {
               onClick={handleBackToPassword}
               disabled={isLoggingIn}
               className={cn(
-                "w-full rounded-lg border px-4 py-2 font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                "min-h-11 w-full rounded-lg border px-4 py-2 font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60",
                 darkMode
                   ? "border-gray-700 text-gray-200 hover:bg-gray-800"
                   : "border-gray-300 text-gray-700 hover:bg-gray-100"

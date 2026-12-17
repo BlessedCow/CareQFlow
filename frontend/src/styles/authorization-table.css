@@ -1,0 +1,80 @@
+/* Keep one set of table cells and actions for both desktop and narrow screens. */
+@media (max-width: 639px) {
+  .cqf-record-scroll {
+    max-height: none;
+  }
+
+  .cqf-record-table,
+  .cqf-record-table thead,
+  .cqf-record-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .cqf-record-table thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding: 0.5rem;
+    background: var(--cqf-surface-subtle);
+    border-bottom: 1px solid var(--cqf-border);
+  }
+
+  .cqf-record-table th {
+    position: static;
+    border: 0;
+    padding: 0;
+  }
+
+  .cqf-record-table th button {
+    min-height: 44px;
+    padding: 0.25rem 0.5rem;
+  }
+
+  /* Non-sortable headers remain accessible to assistive technology. */
+  .cqf-record-table th.cqf-record-static-header {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .cqf-record-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0.5rem;
+    border-bottom: 1px solid var(--cqf-border);
+  }
+
+  .cqf-record-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .cqf-record-table td {
+    display: block;
+    min-width: 0;
+    max-width: none;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .cqf-record-table td[data-label]::before {
+    display: block;
+    margin-bottom: 0.25rem;
+    color: var(--cqf-text-secondary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    content: attr(data-label);
+  }
+
+  .cqf-record-table td[data-label="Actions"],
+  .cqf-record-table td[colspan] {
+    grid-column: 1 / -1;
+  }
+
+  .cqf-record-table td[data-label="Actions"] > div {
+    justify-content: flex-start;
+  }
+}

@@ -5,12 +5,20 @@
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
     <string name="server_settings">Server settings</string>
-    <string name="server_settings_description">Enter the HTTPS address of the CareQFlow host. The default is https://careqflow.local/.</string>
+    <string name="server_settings_description">Enter the HTTPS address of the CareQFlow host. The default is https://careqflow.local/. Changing servers clears local browser sessions and preferences.</string>
     <string name="server_url_hint">https://careqflow.local/</string>
     <string name="invalid_server_url">Enter a valid HTTPS CareQFlow server URL.</string>
     <string name="connection_error_title">Unable to connect to CareQFlow</string>
     <string name="connection_error_default">Check that the CareQFlow host is running, reachable on this network, and using a trusted HTTPS certificate.</string>
     <string name="connection_error_detail">Could not reach %1$s. Check that the CareQFlow host is running, reachable on this network, and using a trusted HTTPS certificate.</string>
-    <string name="tls_error_detail">The secure connection could not be verified. CareQFlow did not bypass the certificate error. Install the trusted CareQFlow certificate authority or correct the server certificate before retrying.</string>
+    <string name="tls_error_detail">The secure connection could not be verified. CareQFlow did not bypass the certificate error. Use an app build configured for the approved CareQFlow certificate authority, or ask your administrator to correct the server certificate.</string>
+    <string name="allow_local_network_access">Allow local network access</string>
+    <string name="local_network_permission_denied">Local network access was not granted. To connect to a private server, allow it in Android app settings, then retry. Public HTTPS connections may still be available.</string>
     <string name="blocked_navigation">CareQFlow blocked an unsupported link.</string>
+    <string name="browser_reset_pending">Clearing browser data before connecting to the server…</string>
+    <string name="browser_reset_error">Browser data could not be cleared safely. Retry before connecting to the server.</string>
+    <string name="renderer_error_detail">The browser stopped unexpectedly. Retry to reconnect to CareQFlow.</string>
+    <string name="unsafe_page_error">CareQFlow blocked a page identified as unsafe by Android WebView.</string>
+    <string name="pdf_selection_error">The selected PDF could not be accessed safely. Choose a PDF from a document provider and try again.</string>
+    <string name="pdf_picker_unavailable">No compatible document picker is available.</string>
 </resources>

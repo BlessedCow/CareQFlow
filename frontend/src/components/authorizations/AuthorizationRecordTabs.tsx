@@ -100,7 +100,7 @@ export function AuthorizationRecordTabs({
               onClick={() => activateTab(tab.id)}
               onKeyDown={(event) => handleTabKey(event, index)}
               className={cn(
-                "shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-[13px] font-medium",
+                "min-h-11 shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-[13px] font-medium sm:min-h-0",
                 "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--cqf-focus)]",
                 activeTab === tab.id
                   ? "border-[var(--cqf-accent)] bg-[var(--cqf-accent-subtle)] text-[color:var(--cqf-accent)]"
@@ -120,7 +120,7 @@ export function AuthorizationRecordTabs({
           aria-labelledby={tabId(tab.id)}
           hidden={activeTab !== tab.id}
           tabIndex={activeTab === tab.id ? 0 : -1}
-          className="min-w-0 p-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--cqf-focus)]"
+          className="min-w-0 p-3 sm:p-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--cqf-focus)]"
         >
           {openedTabs.has(tab.id) &&
             (tab.id === "assessments"
