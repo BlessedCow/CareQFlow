@@ -5,6 +5,11 @@ from typing import Any, Literal
 
 from cryptography.fernet import InvalidToken
 
+from authstatus_api.authorizations.assessment_evidence import (
+    MAX_ASSESSMENT_PDF_BYTES,
+    assessment_has_documents,
+    is_pre_admission_assessment,
+)
 from authstatus_api.authorizations.records import get_auth
 from authstatus_api.authorizations.state import (
     current_timestamp,
@@ -56,6 +61,10 @@ class InvalidAuthDocumentError(AuthDocumentError):
 
 
 class AuthDocumentLimitError(AuthDocumentError):
+    pass
+
+
+class RequiredAssessmentDocumentError(AuthDocumentError):
     pass
 
 
@@ -274,6 +283,40 @@ def create_auth_document(
     if get_auth(auth_id) is None:
         return None
 
+    with get_conn() as conn:
+        if not require_writable_auth(conn, auth_id):
+            return None
+
+        if assessment_id is not None and not _assessment_belongs_to_auth(
+            conn, auth_id, assessment_id
+        ):
+            return None
+
+        document = insert_auth_document(
+            conn,
+            auth_id,
+            document_type=document_type,
+            original_filename=original_filename,
+            pdf_bytes=pdf_bytes,
+            assessment_id=assessment_id,
+        )
+
+        if before_commit is not None:
+            before_commit(conn, document)
+
+    return document
+
+
+def insert_auth_document(
+    conn: Any,
+    auth_id: int,
+    *,
+    document_type: str,
+    original_filename: str | None,
+    pdf_bytes: bytes,
+    assessment_id: int | None = None,
+) -> dict[str, Any]:
+    """Insert a document within the caller's writable authorization transaction."""
     normalized_document_type: str
     if assessment_id is None:
         normalized_document_type = normalize_document_type(document_type)
@@ -285,70 +328,61 @@ def create_auth_document(
     validate_pdf_document(pdf_bytes)
     file_size_bytes = len(pdf_bytes)
 
-    with get_conn() as conn:
-        if not require_writable_auth(conn, auth_id):
-            return None
+    if assessment_id is not None and file_size_bytes > MAX_ASSESSMENT_PDF_BYTES:
+        raise AuthDocumentLimitError("The uploaded PDF exceeds the allowed file size.")
 
-        if assessment_id is not None and not _assessment_belongs_to_auth(
-            conn, auth_id, assessment_id
-        ):
-            return None
+    validate_auth_document_storage_limits(
+        conn,
+        auth_id,
+        file_size_bytes=file_size_bytes,
+    )
 
-        validate_auth_document_storage_limits(
-            conn,
+    encrypted_pdf = encrypt_pdf_bytes(pdf_bytes)
+    now = current_timestamp()
+
+    cursor = conn.execute(
+        """
+        INSERT INTO auth_documents (
             auth_id,
-            file_size_bytes=file_size_bytes,
+            assessment_id,
+            document_type,
+            original_filename,
+            content_type,
+            encrypted_pdf,
+            file_size_bytes,
+            created_at,
+            updated_at
         )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            auth_id,
+            assessment_id,
+            normalized_document_type,
+            normalized_filename,
+            PDF_CONTENT_TYPE,
+            encrypted_pdf,
+            file_size_bytes,
+            now,
+            now,
+        ),
+    )
 
-        encrypted_pdf = encrypt_pdf_bytes(pdf_bytes)
-        now = current_timestamp()
+    document_id = int(cursor.lastrowid)
+    row = conn.execute(
+        """
+        SELECT id, auth_id, assessment_id, document_type, original_filename,
+               content_type, file_size_bytes, created_at, updated_at
+        FROM auth_documents
+        WHERE id = ?
+        """,
+        (document_id,),
+    ).fetchone()
 
-        cursor = conn.execute(
-            """
-            INSERT INTO auth_documents (
-                auth_id,
-                assessment_id,
-                document_type,
-                original_filename,
-                content_type,
-                encrypted_pdf,
-                file_size_bytes,
-                created_at,
-                updated_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                auth_id,
-                assessment_id,
-                normalized_document_type,
-                normalized_filename,
-                PDF_CONTENT_TYPE,
-                encrypted_pdf,
-                file_size_bytes,
-                now,
-                now,
-            ),
-        )
+    if row is None:
+        raise RuntimeError("Created authorization document could not be reloaded.")
 
-        document_id = int(cursor.lastrowid)
-        row = conn.execute(
-            """
-            SELECT id, auth_id, assessment_id, document_type, original_filename,
-                   content_type, file_size_bytes, created_at, updated_at
-            FROM auth_documents
-            WHERE id = ?
-            """,
-            (document_id,),
-        ).fetchone()
-
-        if row is None:
-            raise RuntimeError("Created authorization document could not be reloaded.")
-
-        document = _document_row_to_dict(row)
-
-        if before_commit is not None:
-            before_commit(conn, document)
+    document = _document_row_to_dict(row)
 
     return document
 
@@ -431,6 +465,24 @@ def delete_auth_document(
         )
 
         deleted = cursor.rowcount > 0
+
+        if deleted and assessment_id is not None:
+            assessment = conn.execute(
+                """
+                SELECT assessed_at FROM clinical_assessments
+                WHERE auth_id = ? AND id = ?
+                """,
+                (auth_id, assessment_id),
+            ).fetchone()
+
+            if (
+                assessment is not None
+                and is_pre_admission_assessment(conn, auth_id, assessment["assessed_at"])
+                and not assessment_has_documents(conn, auth_id, assessment_id)
+            ):
+                raise RequiredAssessmentDocumentError(
+                    "A pre-admission assessment requires at least one supporting PDF."
+                )
 
         if deleted and before_commit is not None:
             before_commit(conn)

@@ -15,7 +15,10 @@ function isFutureDate(value: string): boolean {
   }
 
   const today = new Date();
-  const localDate = `${String(today.getFullYear()).padStart(4, "0")}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const localDate = `${String(today.getFullYear()).padStart(4, "0")}-${String(
+    today.getMonth() + 1
+  ).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+
   return value > localDate;
 }
 
@@ -45,17 +48,25 @@ export function validateAuthorizationForm(
   }
 
   if (parseDayCount(form.requestedDays) === null) {
-    errors.requestedDays = "Days requested must be a non-negative whole number within the supported range.";
+    errors.requestedDays =
+      "Days requested must be a non-negative whole number within the supported range.";
   }
 
   if (parseDayCount(form.approvedDays) === null) {
-    errors.approvedDays = "Days approved must be a non-negative whole number within the supported range.";
+    errors.approvedDays =
+      "Days approved must be a non-negative whole number within the supported range.";
   }
 
   if (form.dateOfBirth && !isValidIsoDate(form.dateOfBirth)) {
     errors.dateOfBirth = "Date of birth must use YYYY-MM-DD format.";
   } else if (isFutureDate(form.dateOfBirth)) {
     errors.dateOfBirth = "Date of birth cannot be in the future.";
+  }
+
+  if (form.admissionDate && !isValidIsoDate(form.admissionDate)) {
+    errors.admissionDate = "Admission date must use YYYY-MM-DD format.";
+  } else if (isFutureDate(form.admissionDate)) {
+    errors.admissionDate = "Admission date cannot be in the future.";
   }
 
   if (form.startDate && !isValidIsoDate(form.startDate)) {

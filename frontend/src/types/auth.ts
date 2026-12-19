@@ -39,6 +39,7 @@ export interface AuthRequest {
   authNumber: string;
   groupNumber: string;
   dateOfBirth: string;
+  admissionDate?: string;
   date: Date;
   dateStr: string;
   facility: Facility;

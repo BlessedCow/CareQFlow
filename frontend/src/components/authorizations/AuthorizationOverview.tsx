@@ -68,6 +68,10 @@ export function AuthorizationOverview({ auth }: { auth: AuthRequest }) {
         <OverviewGroup
           title="Treatment schedule"
           fields={[
+            {
+              label: "Admission Date",
+              value: formatDateOnly(auth.admissionDate),
+            },
             { label: "Auth Start Date", value: formatDateOnly(auth.dateStr) },
             {
               label: "Programming Days",

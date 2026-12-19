@@ -30,6 +30,10 @@ vi.mock("../../api/clinicalAssessments", async (importOriginal) => ({
   deleteClinicalAssessment: vi.fn(),
 }));
 
+vi.mock("../../api/clinicalAssessmentCatalog", () => ({
+  fetchClinicalAssessmentCatalog: vi.fn(async () => []),
+}));
+
 vi.mock("../../api/assessmentDocuments", () => ({
   fetchAssessmentDocuments: vi.fn(),
   uploadAssessmentDocument: vi.fn(),
@@ -150,7 +154,9 @@ describe("Clinical assessment management", () => {
       <ClinicalAssessmentsSection authId="42" canManage events={[event]} />
     );
     fireEvent.click(
-      await screen.findByRole("button", { name: /Correct details for assessment #1/ })
+      await screen.findByRole("button", {
+        name: /Correct details for assessment #1/,
+      })
     );
     const form = within(
       screen.getByRole("form", { name: "Edit clinical assessment" })
@@ -183,7 +189,9 @@ describe("Clinical assessment management", () => {
     mockList.mockResolvedValueOnce([record]).mockResolvedValueOnce([]);
     render(<ClinicalAssessmentsSection authId="42" canManage />);
     await screen.findByText("No documentation attached");
-    fireEvent.click(screen.getByRole("button", { name: "Delete assessment #1" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete assessment #1" })
+    );
     expect(mockDelete).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel deletion" }));
     expect(mockDelete).not.toHaveBeenCalled();
@@ -285,13 +293,19 @@ describe("Clinical assessment management", () => {
       <ClinicalAssessmentsSection authId="42" canManage />
     );
     fireEvent.click(
-      await screen.findByRole("button", { name: /Correct details for assessment #1/ })
+      await screen.findByRole("button", {
+        name: /Correct details for assessment #1/,
+      })
     );
     expect(screen.getByRole("form")).toBeVisible();
     rerender(<ClinicalAssessmentsSection authId="42" canManage={false} />);
     expect(screen.queryByRole("form")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Add Assessment" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Delete assessment|Upload PDF/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Add Assessment" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Delete assessment|Upload PDF/ })
+    ).not.toBeInTheDocument();
     expect(mockUpdate).not.toHaveBeenCalled();
     expect(screen.getByRole("row", { name: /PHQ-9/ })).toBeVisible();
   });
@@ -333,7 +347,9 @@ describe("Clinical assessment management", () => {
     ]);
     render(<ClinicalAssessmentsSection authId="42" canManage />);
     fireEvent.click(
-      await screen.findByRole("button", { name: /Correct details for assessment #1/ })
+      await screen.findByRole("button", {
+        name: /Correct details for assessment #1/,
+      })
     );
     const form = within(
       screen.getByRole("form", { name: "Edit clinical assessment" })

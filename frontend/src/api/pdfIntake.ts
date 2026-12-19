@@ -42,7 +42,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseCandidate(value: unknown): PdfIntakeCandidate | null {
+export function parsePdfCandidate(value: unknown): PdfIntakeCandidate | null {
   if (value === null) return null;
   if (
     !isRecord(value) ||
@@ -76,7 +76,7 @@ function parsePreview(value: unknown): PdfIntakePreview {
     throw new Error(INVALID_PREVIEW);
   }
   const candidates = Object.fromEntries(
-    candidateFields.map((field) => [field, parseCandidate(value[field])])
+    candidateFields.map((field) => [field, parsePdfCandidate(value[field])])
   ) as Record<(typeof candidateFields)[number], PdfIntakeCandidate | null>;
   if (!value.template_matched && Object.values(candidates).some((candidate) => candidate !== null)) {
     throw new Error(INVALID_PREVIEW);
@@ -89,7 +89,11 @@ function parsePreview(value: unknown): PdfIntakePreview {
   };
 }
 
-async function readPreview(response: Response, signal?: AbortSignal): Promise<PdfIntakePreview> {
+async function readPreview<T>(
+  response: Response,
+  parse: (value: unknown) => T,
+  signal?: AbortSignal
+): Promise<T> {
   if (
     response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json" ||
     !response.body ||
@@ -117,7 +121,7 @@ async function readPreview(response: Response, signal?: AbortSignal): Promise<Pd
       text += decoder.decode(value, { stream: true });
     }
     text += decoder.decode();
-    return parsePreview(JSON.parse(text) as unknown);
+    return parse(JSON.parse(text) as unknown);
   } catch {
     cancel();
     signal?.throwIfAborted();
@@ -149,15 +153,17 @@ function getErrorMessage(status: number): string {
   }
 }
 
-export async function previewPdfIntake(
+export async function requestPdfPreview<T>(
   file: File,
+  endpoint: "preview" | "assessment-preview",
+  parse: (value: unknown) => T,
   signal?: AbortSignal
-): Promise<PdfIntakePreview> {
+): Promise<T> {
   signal?.throwIfAborted();
   let response: Response;
   try {
     response = await authenticatedFetch(
-      `${API_BASE_URL}/api/pdf-intake/preview`,
+      `${API_BASE_URL}/api/pdf-intake/${endpoint}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/pdf" },
@@ -180,5 +186,13 @@ export async function previewPdfIntake(
     }
     throw new Error(message);
   }
-  return readPreview(response, signal);
+  return readPreview(response, parse, signal);
+}
+
+
+export function previewPdfIntake(
+  file: File,
+  signal?: AbortSignal
+): Promise<PdfIntakePreview> {
+  return requestPdfPreview(file, "preview", parsePreview, signal);
 }

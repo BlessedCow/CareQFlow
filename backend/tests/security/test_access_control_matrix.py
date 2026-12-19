@@ -39,6 +39,7 @@ EXPECTED_API_ENDPOINTS = {
     ("GET", "/api/analytics/summary"),
     ("GET", "/api/auths"),
     ("GET", "/api/auths/{auth_id}"),
+    ("GET", "/api/auths/clinical-assessments/instruments"),
     ("GET", "/api/auths/{auth_id}/clinical-assessments"),
     ("GET", "/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents"),
     (
@@ -72,6 +73,7 @@ EXPECTED_API_ENDPOINTS = {
     ("POST", "/api/admin/system/backups/verify"),
     ("POST", "/api/auths"),
     ("POST", "/api/auths/{auth_id}/clinical-assessments"),
+    ("POST", "/api/auths/{auth_id}/clinical-assessments/with-document"),
     ("POST", "/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents"),
     ("POST", "/api/auths/{auth_id}/delete-challenge"),
     ("POST", "/api/auths/{auth_id}/decision-snapshots"),
@@ -84,6 +86,7 @@ EXPECTED_API_ENDPOINTS = {
     ("POST", "/api/governance/attestations"),
     ("POST", "/api/security/session/activity"),
     ("POST", "/api/pdf-intake/preview"),
+    ("POST", "/api/pdf-intake/assessment-preview"),
     ("POST", "/api/registered-options"),
     ("POST", "/api/security/audit-events/verify-integrity"),
     ("POST", "/api/security/change-password"),
@@ -125,6 +128,7 @@ AUTHENTICATED_ENDPOINTS = {
     ("GET", "/api/analytics/summary"),
     ("GET", "/api/auths"),
     ("GET", "/api/auths/{auth_id}"),
+    ("GET", "/api/auths/clinical-assessments/instruments"),
     ("GET", "/api/auths/{auth_id}/clinical-assessments"),
     ("GET", "/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents"),
     (
@@ -170,6 +174,7 @@ ADMIN_UR_ENDPOINTS = {
     ("PATCH", "/api/auths/{auth_id}/loc-episodes/{episode_id}"),
     ("POST", "/api/auths"),
     ("POST", "/api/auths/{auth_id}/clinical-assessments"),
+    ("POST", "/api/auths/{auth_id}/clinical-assessments/with-document"),
     ("POST", "/api/auths/{auth_id}/clinical-assessments/{assessment_id}/documents"),
     ("POST", "/api/auths/{auth_id}/decision-snapshots"),
     ("POST", "/api/auths/{auth_id}/documents"),
@@ -178,6 +183,7 @@ ADMIN_UR_ENDPOINTS = {
     ("POST", "/api/auths/{auth_id}/void"),
     ("POST", "/api/denial-insights/query"),
     ("POST", "/api/pdf-intake/preview"),
+    ("POST", "/api/pdf-intake/assessment-preview"),
 }
 
 ADMIN_ENDPOINTS = {

@@ -19,6 +19,7 @@ function buildAuthorizationPayload(
     auth_number: form.authNumber,
     group_number: form.groupNumber,
     date_of_birth: form.dateOfBirth,
+    admission_date: form.admissionDate,
     facility: form.facility,
     loc: form.loc,
     status: form.status,

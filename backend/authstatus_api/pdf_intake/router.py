@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from threading import BoundedSemaphore
-from typing import NoReturn
+from typing import NoReturn, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.routing import APIRoute
@@ -12,11 +12,16 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 
 from authstatus_api.audit.service import record_audit_event
+from authstatus_api.pdf_intake.assessment_preview import (
+    AssessmentPdfPreviewResponse,
+    parse_assessment_pdf,
+)
 from authstatus_api.pdf_intake.extractor import (
     EncryptedPdfError,
     InvalidPdfError,
     OversizedPdfError,
     PdfExtractionError,
+    PdfTextExtractionResult,
 )
 from authstatus_api.pdf_intake.request_body import (
     PdfRequestBodyTooLargeError,
@@ -138,15 +143,13 @@ def _recheck_preview_access(request: Request, original_user: dict) -> dict:
     return user
 
 
-@router.post(
-    "/preview",
-    response_model=PdfIntakePreviewResponse,
-)
-async def preview_pdf_intake(
+PreviewResult = TypeVar("PreviewResult")
+
+
+async def _extract_and_parse_preview(
     request: Request,
-    response: Response,
-    current_user: dict = PdfIntakeUser,
-) -> PdfIntakePreviewResponse:
+    parser: Callable[[PdfTextExtractionResult], PreviewResult],
+) -> tuple[PdfTextExtractionResult, PreviewResult]:
     content_type = (
         request.headers.get("content-type", "").partition(";")[0].strip().lower()
     )
@@ -168,7 +171,7 @@ async def preview_pdf_intake(
         async with asyncio.timeout(PDF_UPLOAD_TIMEOUT_SECONDS):
             pdf_bytes = await read_pdf_request_body(request)
         extraction_result = await run_in_threadpool(extract_pdf_text_isolated, pdf_bytes)
-        parsed = await run_in_threadpool(parse_pdf_intake, extraction_result)
+        parsed = await run_in_threadpool(parser, extraction_result)
     except TimeoutError:
         _raise_pdf_error(
             status_code=status.HTTP_408_REQUEST_TIMEOUT,
@@ -210,6 +213,20 @@ async def preview_pdf_intake(
     finally:
         _pdf_preview_slots.release()
 
+    return extraction_result, parsed
+
+
+@router.post(
+    "/preview",
+    response_model=PdfIntakePreviewResponse,
+)
+async def preview_pdf_intake(
+    request: Request,
+    response: Response,
+    current_user: dict = PdfIntakeUser,
+) -> PdfIntakePreviewResponse:
+    extraction_result, parsed = await _extract_and_parse_preview(request, parse_pdf_intake)
+
     preview = PdfIntakePreviewResponse(
         template_id=parsed.template_id,
         template_matched=parsed.is_match,
@@ -244,4 +261,38 @@ async def preview_pdf_intake(
         request=request,
     )
 
+    return preview
+
+
+
+@router.post(
+    "/assessment-preview",
+    response_model=AssessmentPdfPreviewResponse,
+)
+async def preview_assessment_pdf(
+    request: Request,
+    response: Response,
+    current_user: dict = PdfIntakeUser,
+) -> AssessmentPdfPreviewResponse:
+    _, preview = await _extract_and_parse_preview(request, parse_assessment_pdf)
+    current_user = await run_in_threadpool(_recheck_preview_access, request, current_user)
+    response.headers.update(NO_STORE_HEADERS)
+
+    record_audit_event(
+        action="clinical_assessment.pdf_preview",
+        resource_type="clinical_assessment",
+        user=current_user,
+        metadata={
+            "candidate_count": sum(
+                candidate is not None
+                for candidate in (
+                    preview.instrument, preview.score, preview.assessed_at,
+                    preview.instrument_version, preview.scoring_method,
+                )
+            ) + len(preview.results),
+            "has_usable_text": preview.has_usable_text,
+            "ambiguous": preview.ambiguous,
+        },
+        request=request,
+    )
     return preview

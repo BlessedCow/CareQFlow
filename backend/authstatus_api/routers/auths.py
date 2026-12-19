@@ -1,11 +1,21 @@
 from __future__ import annotations
 
+import asyncio
+from base64 import b64decode
+from threading import BoundedSemaphore
 from typing import Any, NoReturn
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 from authstatus_api.audit.service import audit_field_names, record_audit_event
+from authstatus_api.authorizations.assessment_evidence import MAX_ASSESSMENT_PDF_BYTES
+from authstatus_api.authorizations.assessment_instruments import (
+    ASSESSMENT_INSTRUMENTS,
+)
 from authstatus_api.authorizations.clinical_assessments import (
     ClinicalAssessmentHasDocumentsError,
     InvalidClinicalAssessmentError,
@@ -24,6 +34,7 @@ from authstatus_api.authorizations.documents import (
     AuthDocumentLimitError,
     InvalidAuthDocumentError,
     InvalidAuthDocumentTypeError,
+    RequiredAssessmentDocumentError,
     create_auth_document,
     delete_auth_document,
     get_auth_document_pdf,
@@ -81,6 +92,8 @@ from authstatus_api.schemas import (
     AuthUpdate,
     AuthVoidRequest,
     ClinicalAssessmentCreate,
+    ClinicalAssessmentInstrument,
+    ClinicalAssessmentInstrumentListResponse,
     ClinicalAssessmentListResponse,
     ClinicalAssessmentRecord,
     ClinicalAssessmentUpdate,
@@ -94,8 +107,13 @@ from authstatus_api.security.auth_delete_challenges import (
     get_active_auth_delete_challenge,
     record_failed_auth_delete_attempt,
 )
-from authstatus_api.security.dependencies import get_current_user, require_role
+from authstatus_api.security.dependencies import (
+    extract_session_token,
+    get_current_user,
+    require_role,
+)
 from authstatus_api.security.mfa import get_user_mfa_secret
+from authstatus_api.security.users import get_user_for_session_token
 
 router = APIRouter(prefix="/api/auths", tags=["auths"])
 ReadAuthUser = Depends(get_current_user)
@@ -108,6 +126,20 @@ NO_STORE_HEADERS = {
     "Pragma": "no-cache",
     "Expires": "0",
 }
+
+
+MAX_ASSESSMENT_PDF_BASE64_LENGTH = 4 * ((MAX_ASSESSMENT_PDF_BYTES + 2) // 3)
+MAX_ASSESSMENT_UPLOAD_BYTES = MAX_ASSESSMENT_PDF_BASE64_LENGTH + 64 * 1024
+ASSESSMENT_UPLOAD_TIMEOUT_SECONDS = 30.0
+_assessment_upload_slots = BoundedSemaphore(2)
+
+
+class AssessmentWithDocumentUpload(BaseModel):
+    assessment: ClinicalAssessmentCreate
+    filename: str = Field(max_length=160)
+    pdf_base64: str = Field(min_length=1, max_length=MAX_ASSESSMENT_PDF_BASE64_LENGTH)
+
+    model_config = ConfigDict(extra="forbid")
 
 
 def _raise_document_error(
@@ -204,6 +236,23 @@ def create_auth_record(
     )
 
     return AuthRecord(**record)
+
+
+@router.get(
+    "/clinical-assessments/instruments",
+    response_model=ClinicalAssessmentInstrumentListResponse,
+    dependencies=[ReadAuthUser],
+)
+def read_clinical_assessment_instruments() -> ClinicalAssessmentInstrumentListResponse:
+    return ClinicalAssessmentInstrumentListResponse(
+        instruments=[
+            ClinicalAssessmentInstrument.model_validate(
+                instrument,
+                from_attributes=True,
+            )
+            for instrument in ASSESSMENT_INSTRUMENTS
+        ]
+    )
 
 
 @router.get("/{auth_id}", response_model=AuthRecord)
@@ -874,6 +923,18 @@ def create_clinical_assessment_record(
     request: Request,
     current_user: dict = WriteAuthUser,
 ) -> ClinicalAssessmentRecord:
+    return _create_clinical_assessment_response(auth_id, payload, request, current_user)
+
+
+def _create_clinical_assessment_response(
+    auth_id: int,
+    payload: ClinicalAssessmentCreate,
+    request: Request,
+    current_user: dict,
+    *,
+    pdf_bytes: bytes | None = None,
+    filename: str | None = None,
+) -> ClinicalAssessmentRecord:
     payload_data = payload.model_dump()
 
     def audit_create_clinical_assessment(
@@ -893,11 +954,39 @@ def create_clinical_assessment_record(
             conn=conn,
         )
 
+    def audit_create_document(conn: object, document: dict) -> None:
+        record_audit_event(
+            action="clinical_assessment_document.create",
+            resource_type="clinical_assessment_document",
+            resource_id=document["id"],
+            user=current_user,
+            metadata={
+                "auth_id": auth_id,
+                "assessment_id": document["assessment_id"],
+                "file_size_bytes": document["file_size_bytes"],
+            },
+            request=request,
+            conn=conn,
+        )
+
     try:
         assessment = create_clinical_assessment(
             auth_id,
             payload_data,
+            pdf_bytes=pdf_bytes,
+            original_filename=filename,
             before_commit=audit_create_clinical_assessment,
+            document_before_commit=audit_create_document,
+        )
+    except AuthDocumentLimitError:
+        _raise_document_error(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Authorization document storage limit exceeded.",
+        )
+    except InvalidAuthDocumentError:
+        _raise_document_error(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The uploaded document must be a PDF.",
         )
     except InvalidClinicalAssessmentError as exc:
         raise HTTPException(
@@ -918,6 +1007,114 @@ def create_clinical_assessment_record(
         )
 
     return ClinicalAssessmentRecord(**assessment)
+
+
+def _save_assessment_upload(
+    auth_id: int,
+    body: bytes,
+    request: Request,
+    original_user: dict,
+) -> ClinicalAssessmentRecord:
+    try:
+        upload = AssessmentWithDocumentUpload.model_validate_json(body)
+        pdf_bytes = b64decode(upload.pdf_base64, validate=True)
+    except (ValidationError, ValueError):
+        _raise_document_error(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid assessment upload.",
+        )
+
+    if len(pdf_bytes) > MAX_ASSESSMENT_PDF_BYTES:
+        _raise_document_error(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="The uploaded PDF exceeds the allowed file size.",
+        )
+
+    user = get_user_for_session_token(extract_session_token(request), touch=False)
+    if user is None or user["id"] != original_user["id"]:
+        _raise_document_error(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+        )
+    user = get_current_user(user)
+    if user["role"] not in {"Admin", "UR"}:
+        _raise_document_error(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Operation not permitted for this role.",
+        )
+
+    return _create_clinical_assessment_response(
+        auth_id,
+        upload.assessment,
+        request,
+        user,
+        pdf_bytes=pdf_bytes,
+        filename=upload.filename,
+    )
+
+
+@router.post(
+    "/{auth_id}/clinical-assessments/with-document",
+    response_model=ClinicalAssessmentRecord,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_clinical_assessment_with_document(
+    auth_id: int,
+    request: Request,
+    response: Response,
+    current_user: dict = WriteAuthUser,
+) -> ClinicalAssessmentRecord:
+    content_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if content_type != "application/json":
+        _raise_document_error(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="The request must contain an assessment and PDF.",
+        )
+
+    if not _assessment_upload_slots.acquire(blocking=False):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Assessment upload capacity is temporarily unavailable.",
+            headers={**NO_STORE_HEADERS, "Retry-After": "1"},
+        )
+
+    try:
+        async with asyncio.timeout(ASSESSMENT_UPLOAD_TIMEOUT_SECONDS):
+            body = await read_pdf_request_body(
+                request,
+                max_size_bytes=MAX_ASSESSMENT_UPLOAD_BYTES,
+            )
+
+        assessment = await run_in_threadpool(
+            _save_assessment_upload,
+            auth_id,
+            body,
+            request,
+            current_user,
+        )
+    except TimeoutError:
+        _raise_document_error(
+            status_code=status.HTTP_408_REQUEST_TIMEOUT,
+            detail="The assessment upload timed out.",
+        )
+    except ClientDisconnect:
+        _raise_document_error(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The assessment upload was interrupted.",
+        )
+    except PdfRequestBodyTooLargeError:
+        _raise_document_error(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="The assessment upload exceeds the allowed size.",
+        )
+    except HTTPException as exc:
+        exc.headers = {**(exc.headers or {}), **NO_STORE_HEADERS}
+        raise
+    finally:
+        _assessment_upload_slots.release()
+
+    response.headers.update(NO_STORE_HEADERS)
+    return assessment
 
 
 @router.patch(
@@ -986,6 +1183,7 @@ def delete_clinical_assessment_record(
     auth_id: int,
     assessment_id: int,
     request: Request,
+    delete_documents: bool = False,
     current_user: dict = WriteAuthUser,
 ) -> DeleteResponse:
     def audit_delete_clinical_assessment(conn: object) -> None:
@@ -999,11 +1197,24 @@ def delete_clinical_assessment_record(
             conn=conn,
         )
 
+    def audit_delete_document(conn: object, document_id: int) -> None:
+        record_audit_event(
+            action="clinical_assessment_document.delete",
+            resource_type="clinical_assessment_document",
+            resource_id=document_id,
+            user=current_user,
+            metadata={"auth_id": auth_id, "assessment_id": assessment_id},
+            request=request,
+            conn=conn,
+        )
+
     try:
         deleted = delete_clinical_assessment(
             auth_id,
             assessment_id,
+            delete_documents=delete_documents,
             before_commit=audit_delete_clinical_assessment,
+            document_before_commit=audit_delete_document,
         )
     except (
         ClinicalAssessmentHasDocumentsError,
@@ -1198,6 +1409,11 @@ def delete_assessment_document_record(
             document_id,
             assessment_id=assessment_id,
             before_commit=audit_delete_document,
+        )
+    except RequiredAssessmentDocumentError as exc:
+        _raise_document_error(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
         )
     except VoidedAuthorizationError as exc:
         raise HTTPException(

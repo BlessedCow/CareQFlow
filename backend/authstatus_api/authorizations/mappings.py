@@ -23,6 +23,7 @@ BOOLEAN_FIELDS = {
 }
 
 OPTIONAL_AUTH_TEXT_FIELDS = {
+    "admission_date",
     "insurance",
     "insurance_plan",
     "portal_name",

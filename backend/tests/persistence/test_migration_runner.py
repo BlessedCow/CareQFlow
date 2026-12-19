@@ -335,6 +335,8 @@ def test_registered_migrations_apply_registered_registry(conn):
         "0017_personal_notes",
         "0018_registered_name_reviews",
         "0019_authorization_query_indexes",
+        "0020_clinical_assessment_results",
+        "0021_authorization_admission_date",
     ]
     assert get_applied_migration_ids(conn) == {
         "0001_security_walkthrough_columns",
@@ -356,6 +358,8 @@ def test_registered_migrations_apply_registered_registry(conn):
         "0017_personal_notes",
         "0018_registered_name_reviews",
         "0019_authorization_query_indexes",
+        "0020_clinical_assessment_results",
+        "0021_authorization_admission_date",
     }
 
     governance_triggers = {row["name"] for row in conn.execute("""
@@ -750,6 +754,8 @@ def test_init_db_applies_registered_migrations_in_order(
         "0017_personal_notes",
         "0018_registered_name_reviews",
         "0019_authorization_query_indexes",
+        "0020_clinical_assessment_results",
+        "0021_authorization_admission_date",
     ]
 
     assert user_row is not None
@@ -1028,6 +1034,8 @@ def test_init_db_upgrades_legacy_database_through_all_registered_migrations(
         "0017_personal_notes",
         "0018_registered_name_reviews",
         "0019_authorization_query_indexes",
+        "0020_clinical_assessment_results",
+        "0021_authorization_admission_date",
     ]
 
     assert user_row is not None
@@ -2715,6 +2723,13 @@ def test_authorization_query_indexes_upgrade_preserves_existing_rows(conn, monke
     from authstatus_api.persistence import migration_runner
     from authstatus_api.persistence.schema import initialize_schema
 
+    migrations = tuple(
+        migration
+        for migration in migration_runner.MIGRATIONS
+        if migration.migration_id <= "0019_authorization_query_indexes"
+    )
+    monkeypatch.setattr(migration_runner, "MIGRATIONS", migrations)
+
     with monkeypatch.context() as patch:
         patch.setattr(migration_runner, "MIGRATIONS", migration_runner.MIGRATIONS[:-1])
         initialize_schema(conn)
@@ -2730,12 +2745,22 @@ def test_authorization_query_indexes_upgrade_preserves_existing_rows(conn, monke
         """)
     before = [tuple(row) for row in conn.execute("SELECT * FROM clinical_assessments")]
 
-    assert migration_runner.run_registered_migrations(conn) == ["0019_authorization_query_indexes"]
+    assert migration_runner.run_registered_migrations(conn) == [
+        "0019_authorization_query_indexes"
+    ]
     assert migration_runner.run_registered_migrations(conn) == []
-    assert [tuple(row) for row in conn.execute("SELECT * FROM clinical_assessments")] == before
-    assert conn.execute("SELECT client_name FROM auths WHERE id = 1").fetchone()[0] == "enc:synthetic"
+    assert [
+        tuple(row) for row in conn.execute("SELECT * FROM clinical_assessments")
+    ] == before
+    assert (
+        conn.execute("SELECT client_name FROM auths WHERE id = 1").fetchone()[0]
+        == "enc:synthetic"
+    )
 
-    indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    indexes = {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")
+    }
     assert {
         "idx_auth_events_auth_date",
         "idx_auth_documents_auth_assessment",
@@ -2744,3 +2769,330 @@ def test_authorization_query_indexes_upgrade_preserves_existing_rows(conn, monke
         "idx_auth_decision_snapshots_auth_date",
         "idx_auth_decision_snapshots_follow_up_root",
     } <= indexes
+
+
+def test_clinical_assessment_results_upgrade_preserves_existing_records(
+    conn,
+    monkeypatch,
+):
+    from authstatus_api.persistence import migration_runner
+    from authstatus_api.persistence.schema import initialize_schema
+
+    conn.execute("PRAGMA foreign_keys = ON")
+
+    migration_id = "0020_clinical_assessment_results"
+    migration = next(
+        item
+        for item in migration_runner.MIGRATIONS
+        if item.migration_id == migration_id
+    )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            migration_runner,
+            "MIGRATIONS",
+            tuple(
+                item
+                for item in migration_runner.MIGRATIONS
+                if item.migration_id < migration_id
+            ),
+        )
+        initialize_schema(conn)
+
+    conn.execute("""
+        INSERT INTO auths (
+            id, facility, client_name, loc, submission_methods,
+            auth_type, status, created_at, updated_at
+        )
+        VALUES (
+            1, 'Test Facility', 'enc:synthetic', 'RTC', 'Fax',
+            'Initial', 'Pending', '2026', '2026'
+        )
+        """)
+
+    conn.execute("""
+        INSERT INTO auth_events (
+            id, auth_id, event_type, event_date,
+            created_at, updated_at
+        )
+        VALUES (
+            1, 1, 'Concurrent Review', '2026-12-01',
+            '2026', '2026'
+        )
+        """)
+
+    conn.execute("""
+        INSERT INTO clinical_assessments (
+            id, auth_id, auth_event_id, instrument, score,
+            assessed_at, loc, source, created_at, updated_at
+        )
+        VALUES (
+            1, 1, 1, 'PHQ-9', 15,
+            '2026-12-01', 'RTC', 'manual', '2026', '2026'
+        )
+        """)
+
+    conn.execute("""
+        INSERT INTO auth_documents (
+            id, auth_id, assessment_id, document_type,
+            original_filename, content_type, encrypted_pdf,
+            file_size_bytes, created_at, updated_at
+        )
+        VALUES (
+            1, 1, 1, 'clinical_assessment',
+            'assessment.pdf', 'application/pdf', X'00',
+            1, '2026', '2026'
+        )
+        """)
+
+    original_assessment = dict(conn.execute("""
+            SELECT *
+            FROM clinical_assessments
+            WHERE id = 1
+            """).fetchone())
+
+    original_document = dict(conn.execute("""
+            SELECT *
+            FROM auth_documents
+            WHERE id = 1
+            """).fetchone())
+
+    assert run_migrations(conn, [migration]) == [migration_id]
+    assert run_migrations(conn, [migration]) == []
+
+    migrated_assessment = dict(conn.execute("""
+            SELECT *
+            FROM clinical_assessments
+            WHERE id = 1
+            """).fetchone())
+
+    migrated_document = dict(conn.execute("""
+            SELECT *
+            FROM auth_documents
+            WHERE id = 1
+            """).fetchone())
+
+    assert {
+        key: migrated_assessment[key] for key in original_assessment
+    } == original_assessment
+
+    assert migrated_assessment["instrument_version"] is None
+    assert migrated_assessment["scoring_method"] is None
+    assert migrated_document == original_document
+
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+    indexes = {row["name"] for row in conn.execute("""
+            SELECT name
+            FROM sqlite_master
+            WHERE type = 'index'
+            """)}
+
+    assert "idx_clinical_assessments_auth_date" in indexes
+
+    triggers = {row["name"] for row in conn.execute("""
+            SELECT name
+            FROM sqlite_master
+            WHERE type = 'trigger'
+            """)}
+
+    assert {
+        "auth_documents_assessment_owner_insert",
+        "auth_documents_assessment_owner_update",
+        "clinical_assessments_document_owner_update",
+    } <= triggers
+
+    with pytest.raises(IntegrityError):
+        conn.execute("""
+            DELETE FROM clinical_assessments
+            WHERE id = 1
+            """)
+
+
+def test_clinical_assessment_results_supports_structured_values(conn):
+    from authstatus_api.persistence.schema import initialize_schema
+
+    conn.execute("PRAGMA foreign_keys = ON")
+    initialize_schema(conn)
+
+    conn.execute("""
+        INSERT INTO auths (
+            id, facility, client_name, loc, submission_methods,
+            auth_type, status, created_at, updated_at
+        )
+        VALUES (
+            1, 'Test Facility', 'enc:synthetic', 'RTC', 'Fax',
+            'Initial', 'Pending', '2026', '2026'
+        )
+        """)
+
+    conn.execute("""
+        INSERT INTO clinical_assessments (
+            id, auth_id, instrument, score, assessed_at,
+            instrument_version, scoring_method, created_at, updated_at
+        )
+        VALUES (
+            1, 1, 'Synthetic Composite', NULL, '2026-12-01',
+            '1', 'manual', '2026', '2026'
+        )
+        """)
+
+    conn.executemany(
+        """
+        INSERT INTO clinical_assessment_results (
+            assessment_id,
+            component_key,
+            numeric_value,
+            coded_value
+        )
+        VALUES (?, ?, ?, ?)
+        """,
+        [
+            (1, "component_a", 10, None),
+            (1, "component_b", 5.5, None),
+            (1, "screening_result", None, "not_applicable"),
+        ],
+    )
+
+    results = conn.execute("""
+        SELECT component_key, numeric_value, coded_value
+        FROM clinical_assessment_results
+        WHERE assessment_id = 1
+        ORDER BY component_key
+        """).fetchall()
+
+    assert [tuple(row) for row in results] == [
+        ("component_a", 10.0, None),
+        ("component_b", 5.5, None),
+        ("screening_result", None, "not_applicable"),
+    ]
+
+    conn.execute("""
+        DELETE FROM clinical_assessments
+        WHERE id = 1
+        """)
+
+    result_count = conn.execute("""
+        SELECT COUNT(*)
+        FROM clinical_assessment_results
+        """).fetchone()[0]
+
+    assert result_count == 0
+
+
+@pytest.mark.parametrize(
+    ("assessment_id", "component_key", "numeric_value", "coded_value"),
+    [
+        (1, "component_a", 5, None),
+        (1, "missing_result", None, None),
+        (1, "multiple_values", 5, "present"),
+        (1, "", 5, None),
+        (1, "empty_code", None, ""),
+        (1, "infinite_score", float("inf"), None),
+        (9999, "orphan_result", 5, None),
+    ],
+)
+def test_clinical_assessment_results_rejects_invalid_components(
+    conn,
+    assessment_id,
+    component_key,
+    numeric_value,
+    coded_value,
+):
+    from authstatus_api.persistence.schema import initialize_schema
+
+    conn.execute("PRAGMA foreign_keys = ON")
+    initialize_schema(conn)
+
+    conn.execute("""
+        INSERT INTO auths (
+            id, facility, client_name, loc, submission_methods,
+            auth_type, status, created_at, updated_at
+        )
+        VALUES (
+            1, 'Test Facility', 'enc:synthetic', 'RTC', 'Fax',
+            'Initial', 'Pending', '2026', '2026'
+        )
+        """)
+
+    conn.execute("""
+        INSERT INTO clinical_assessments (
+            id, auth_id, instrument, score,
+            assessed_at, created_at, updated_at
+        )
+        VALUES (
+            1, 1, 'Synthetic Composite', NULL,
+            '2026-12-01', '2026', '2026'
+        )
+        """)
+
+    conn.execute("""
+        INSERT INTO clinical_assessment_results (
+            assessment_id, component_key, numeric_value
+        )
+        VALUES (1, 'component_a', 10)
+        """)
+
+    with pytest.raises(IntegrityError):
+        conn.execute(
+            """
+            INSERT INTO clinical_assessment_results (
+                assessment_id,
+                component_key,
+                numeric_value,
+                coded_value
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                assessment_id,
+                component_key,
+                numeric_value,
+                coded_value,
+            ),
+        )
+
+
+def test_admission_date_upgrade_preserves_existing_authorizations(
+    conn,
+    monkeypatch,
+):
+    from authstatus_api.persistence import migration_runner
+    from authstatus_api.persistence.schema import initialize_schema
+
+    migration_id = "0021_authorization_admission_date"
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            migration_runner,
+            "MIGRATIONS",
+            tuple(
+                item
+                for item in migration_runner.MIGRATIONS
+                if item.migration_id < migration_id
+            ),
+        )
+        initialize_schema(conn)
+
+    conn.execute("""
+        INSERT INTO auths (
+            id, facility, client_name, loc, submission_methods,
+            auth_type, status, auth_start_date, created_at, updated_at
+        )
+        VALUES (
+            1, 'Test Facility', 'enc:synthetic', 'RTC', 'Fax',
+            'Initial', 'Pending', '2026-12-05', '2026', '2026'
+        )
+        """)
+
+    before = dict(conn.execute("SELECT * FROM auths WHERE id = 1").fetchone())
+
+    assert "admission_date" not in before
+
+    assert migration_runner.run_registered_migrations(conn) == [migration_id]
+    assert migration_runner.run_registered_migrations(conn) == []
+
+    after = dict(conn.execute("SELECT * FROM auths WHERE id = 1").fetchone())
+
+    assert after.pop("admission_date") is None
+    assert after == before

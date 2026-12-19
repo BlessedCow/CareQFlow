@@ -58,13 +58,16 @@ export function AuthorizationReadOnlyView({
   onManageDenialFollowUp,
 }: AuthorizationReadOnlyViewProps) {
   const canEdit = canEditRecord && !auth.isVoided;
-  const recordEvents = events.filter((event) => String(event.authId) === auth.id);
+  const recordEvents = events.filter(
+    (event) => String(event.authId) === auth.id
+  );
   const labelClass =
     "text-xs font-medium text-[color:var(--cqf-text-secondary)]";
   const valueClass = "mt-1 break-words text-[13px] font-medium";
   const showDenialFollowUpAction =
     canEdit &&
-    (getFollowUpItems([auth]).length > 0 || recordEvents.some(isDeniedTimelineEvent));
+    (getFollowUpItems([auth]).length > 0 ||
+      recordEvents.some(isDeniedTimelineEvent));
 
   const summaryFields = [
     ["Payer Auth / Reference Number", formatValue(auth.authNumber)],
@@ -154,6 +157,7 @@ export function AuthorizationReadOnlyView({
         assessments: (active) => (
           <ClinicalAssessmentsSection
             authId={auth.id}
+            admissionDate={auth.admissionDate}
             canManage={canEdit}
             events={recordEvents}
             active={active}
@@ -168,7 +172,11 @@ export function AuthorizationReadOnlyView({
           />
         ),
         decisions: (
-          <DecisionHistorySection authId={auth.id} darkMode={darkMode} workflowViewMode={workflowViewMode} />
+          <DecisionHistorySection
+            authId={auth.id}
+            darkMode={darkMode}
+            workflowViewMode={workflowViewMode}
+          />
         ),
       }}
     />

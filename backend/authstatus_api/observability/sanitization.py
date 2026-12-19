@@ -7,6 +7,7 @@ from typing import Any
 REDACTED_VALUE = "[REDACTED]"
 
 SENSITIVE_FIELD_NAMES = {
+    "admission_date",
     "appeal_notes",
     "auth_number",
     "authorization",

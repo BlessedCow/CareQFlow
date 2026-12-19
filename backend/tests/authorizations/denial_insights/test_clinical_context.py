@@ -467,3 +467,98 @@ def test_clinical_history_ignores_future_scores():
     assert result["clinical_score_change"] == 5.0
     assert result["clinical_assessment_count"] == 2
     assert result["clinical_max_score"] == 30.0
+
+
+def test_clinical_context_excludes_component_only_assessments():
+    auth = _create_auth()
+
+    create_clinical_assessment(
+        auth["id"],
+        {
+            "instrument": "PHQ-9",
+            "score": 15,
+            "assessed_at": "2026-12-01",
+        },
+    )
+
+    create_clinical_assessment(
+        auth["id"],
+        {
+            "instrument": "Synthetic Composite",
+            "score": None,
+            "assessed_at": "2026-12-02",
+            "results": [
+                {
+                    "component_key": "component_a",
+                    "numeric_value": 5,
+                },
+            ],
+        },
+    )
+
+    snapshot = _create_snapshot(
+        auth["id"],
+        decision_at="2026-12-03",
+    )
+
+    result = enrich_snapshots_with_clinical_context([snapshot])
+
+    assert result[0]["clinical_instrument"] == "PHQ-9"
+    assert result[0]["clinical_latest_score"] == 15
+    assert result[0]["clinical_assessment_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("first_identity", "second_identity"),
+    [
+        (
+            {"instrument_version": "1"},
+            {"instrument_version": "2"},
+        ),
+        (
+            {"scoring_method": "method_a"},
+            {"scoring_method": "method_b"},
+        ),
+        (
+            {},
+            {"scoring_method": "method_a"},
+        ),
+    ],
+)
+def test_clinical_context_does_not_compare_incompatible_scores(
+    first_identity,
+    second_identity,
+):
+    auth = _create_auth()
+
+    create_clinical_assessment(
+        auth["id"],
+        {
+            "instrument": "Synthetic Assessment",
+            "score": 12,
+            "assessed_at": "2026-12-01",
+            **first_identity,
+        },
+    )
+
+    create_clinical_assessment(
+        auth["id"],
+        {
+            "instrument": "Synthetic Assessment",
+            "score": 20,
+            "assessed_at": "2026-12-02",
+            **second_identity,
+        },
+    )
+
+    snapshot = _create_snapshot(
+        auth["id"],
+        decision_at="2026-12-03",
+    )
+
+    result = enrich_snapshots_with_clinical_context([snapshot])
+
+    assert result[0]["clinical_latest_score"] == 20
+    assert result[0]["clinical_assessment_count"] == 1
+    assert result[0]["clinical_score_change"] is None
+    assert result[0]["clinical_score_trend"] is None

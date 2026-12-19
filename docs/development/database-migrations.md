@@ -63,6 +63,7 @@ The current registered migration sequence is:
 0017_personal_notes
 0018_registered_name_reviews
 0019_authorization_query_indexes
+0020_clinical_assessment_results
 ```
 
 Applied migrations are recorded in:

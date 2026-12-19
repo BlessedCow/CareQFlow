@@ -1,9 +1,28 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
+from math import isfinite
 from typing import Any
 
+from authstatus_api.authorizations.assessment_evidence import (
+    assessment_has_documents,
+    is_pre_admission_assessment,
+)
+from authstatus_api.authorizations.assessment_instruments import (
+    get_assessment_instrument,
+    validate_registered_assessment,
+)
+from authstatus_api.authorizations.assessment_results import (
+    load_assessment_results,
+    normalize_assessment_metadata,
+    normalize_assessment_results,
+    replace_assessment_results,
+)
+from authstatus_api.authorizations.documents import (
+    ASSESSMENT_DOCUMENT_TYPE,
+    insert_auth_document,
+)
 from authstatus_api.authorizations.state import (
     current_timestamp,
     require_writable_auth,
@@ -40,6 +59,24 @@ def _parse_timestamp(value: str) -> str:
     return normalized
 
 
+def _validate_assessment_date(
+    conn: Any,
+    auth_id: int,
+    assessed_at: str,
+    *,
+    has_supporting_pdf: bool = False,
+) -> None:
+    assessed_date = datetime.fromisoformat(assessed_at).date()
+
+    if assessed_date > date.today():
+        raise InvalidClinicalAssessmentError("Assessment date cannot be in the future.")
+
+    if not has_supporting_pdf and is_pre_admission_assessment(conn, auth_id, assessed_at):
+        raise InvalidClinicalAssessmentError(
+            "A pre-admission assessment requires a supporting PDF."
+        )
+
+
 def _auth_exists(conn: Any, auth_id: int) -> bool:
     row = conn.execute(
         "SELECT 1 FROM auths WHERE id = ?",
@@ -69,7 +106,10 @@ def _auth_event_belongs_to_auth(
     return row is not None
 
 
-def _row_to_dict(row: Any) -> dict[str, Any]:
+def _row_to_dict(
+    row: Any,
+    results: list[dict[str, Any]],
+) -> dict[str, Any]:
     return {
         "id": int(row["id"]),
         "auth_id": int(row["auth_id"]),
@@ -77,10 +117,13 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
             int(row["auth_event_id"]) if row["auth_event_id"] is not None else None
         ),
         "instrument": str(row["instrument"]),
-        "score": float(row["score"]),
+        "score": (float(row["score"]) if row["score"] is not None else None),
         "assessed_at": str(row["assessed_at"]),
         "loc": (str(row["loc"]) if row["loc"] is not None else None),
         "source": str(row["source"]),
+        "instrument_version": row["instrument_version"],
+        "scoring_method": row["scoring_method"],
+        "results": results,
         "created_at": str(row["created_at"]),
         "updated_at": str(row["updated_at"]),
     }
@@ -95,7 +138,10 @@ def _prepare_assessment_values(
         "instrument",
         existing["instrument"] if existing is not None else "",
     )
-    instrument = str(instrument_value).strip()
+    if not isinstance(instrument_value, str):
+        raise InvalidClinicalAssessmentError("instrument must be a string.")
+
+    instrument = instrument_value.strip()
 
     if not instrument:
         raise InvalidClinicalAssessmentError("instrument is required.")
@@ -105,13 +151,98 @@ def _prepare_assessment_values(
         existing["score"] if existing is not None else None,
     )
 
-    if score_value is None:
-        raise InvalidClinicalAssessmentError("score is required.")
+    score: float | None = None
+
+    if score_value is not None:
+        try:
+            score = float(score_value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise InvalidClinicalAssessmentError("score must be numeric.") from exc
+
+        if not isfinite(score):
+            raise InvalidClinicalAssessmentError("score must be finite.")
 
     try:
-        score = float(score_value)
-    except (TypeError, ValueError) as exc:
-        raise InvalidClinicalAssessmentError("score must be numeric.") from exc
+        instrument_version = normalize_assessment_metadata(
+            payload.get(
+                "instrument_version",
+                existing["instrument_version"] if existing is not None else None,
+            ),
+            "instrument_version",
+        )
+        scoring_method = normalize_assessment_metadata(
+            payload.get(
+                "scoring_method",
+                existing["scoring_method"] if existing is not None else None,
+            ),
+            "scoring_method",
+        )
+        results = normalize_assessment_results(
+            payload.get(
+                "results",
+                existing["results"] if existing is not None else [],
+            )
+        )
+    except ValueError as exc:
+        raise InvalidClinicalAssessmentError(str(exc)) from exc
+
+    if score is None and not results:
+        raise InvalidClinicalAssessmentError(
+            "An overall score or component results are required."
+        )
+
+    instrument_changed = existing is None or instrument != existing["instrument"]
+    score_changed = existing is None or score != existing["score"]
+
+    definition = get_assessment_instrument(instrument)
+
+    registered_values_changed = (
+        existing is None
+        or instrument_changed
+        or score_changed
+        or instrument_version != existing["instrument_version"]
+        or scoring_method != existing["scoring_method"]
+        or results != existing["results"]
+    )
+
+    if definition is not None:
+        if registered_values_changed:
+            try:
+                validate_registered_assessment(
+                    definition,
+                    score=score,
+                    instrument_version=instrument_version,
+                    scoring_method=scoring_method,
+                    results=results,
+                )
+            except ValueError as exc:
+                raise InvalidClinicalAssessmentError(str(exc)) from exc
+
+        if instrument_changed:
+            instrument = definition.instrument
+
+    if existing is not None and existing["results"]:
+        identity_changed = (
+            instrument != existing["instrument"]
+            or instrument_version != existing["instrument_version"]
+            or scoring_method != existing["scoring_method"]
+        )
+
+        if identity_changed and "results" not in payload:
+            raise InvalidClinicalAssessmentError(
+                "Component results must be supplied when changing the "
+                "instrument, instrument version or scoring method."
+            )
+
+        if (
+            identity_changed
+            and existing["score"] is not None
+            and "score" not in payload
+        ):
+            raise InvalidClinicalAssessmentError(
+                "The overall score must be supplied when changing the "
+                "instrument, instrument version or scoring method."
+            )
 
     assessed_at_value = payload.get(
         "assessed_at",
@@ -153,6 +284,9 @@ def _prepare_assessment_values(
         "auth_event_id": auth_event_id,
         "loc": loc,
         "source": source,
+        "instrument_version": instrument_version,
+        "scoring_method": scoring_method,
+        "results": results,
     }
 
 
@@ -160,7 +294,10 @@ def create_clinical_assessment(
     auth_id: int,
     payload: dict[str, Any],
     *,
+    pdf_bytes: bytes | None = None,
+    original_filename: str | None = None,
     before_commit: Callable[[Any, dict[str, Any]], None] | None = None,
+    document_before_commit: Callable[[Any, dict[str, Any]], None] | None = None,
 ) -> dict[str, Any] | None:
     init_db()
 
@@ -170,6 +307,13 @@ def create_clinical_assessment(
     with get_conn() as conn:
         if not require_writable_auth(conn, auth_id):
             return None
+
+        _validate_assessment_date(
+            conn,
+            auth_id,
+            prepared["assessed_at"],
+            has_supporting_pdf=pdf_bytes is not None,
+        )
 
         auth_event_id = prepared["auth_event_id"]
 
@@ -192,10 +336,12 @@ def create_clinical_assessment(
                 assessed_at,
                 loc,
                 source,
+                instrument_version,
+                scoring_method,
                 created_at,
                 updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 auth_id,
@@ -205,12 +351,20 @@ def create_clinical_assessment(
                 prepared["assessed_at"],
                 prepared["loc"],
                 prepared["source"],
+                prepared["instrument_version"],
+                prepared["scoring_method"],
                 now,
                 now,
             ),
         )
 
         assessment_id = int(cursor.lastrowid)
+
+        replace_assessment_results(
+            conn,
+            assessment_id,
+            prepared["results"],
+        )
 
         row = conn.execute(
             """
@@ -227,10 +381,23 @@ def create_clinical_assessment(
         if row is None:
             raise RuntimeError("Created clinical assessment could not be reloaded.")
 
-        assessment = _row_to_dict(row)
+        assessment = _row_to_dict(row, prepared["results"])
 
         if before_commit is not None:
             before_commit(conn, assessment)
+
+        if pdf_bytes is not None:
+            document = insert_auth_document(
+                conn,
+                auth_id,
+                document_type=ASSESSMENT_DOCUMENT_TYPE,
+                assessment_id=assessment_id,
+                original_filename=original_filename,
+                pdf_bytes=pdf_bytes,
+            )
+
+            if document_before_commit is not None:
+                document_before_commit(conn, document)
 
     return get_clinical_assessment(
         auth_id,
@@ -244,6 +411,8 @@ def list_clinical_assessments(
     init_db()
 
     with get_conn() as conn:
+        conn.execute("BEGIN")
+
         if not _auth_exists(conn, auth_id):
             return None
 
@@ -257,7 +426,15 @@ def list_clinical_assessments(
             (auth_id,),
         ).fetchall()
 
-    return [_row_to_dict(row) for row in rows]
+        results = load_assessment_results(conn, auth_id)
+
+        return [
+            _row_to_dict(
+                row,
+                results.get(int(row["id"]), []),
+            )
+            for row in rows
+        ]
 
 
 def get_clinical_assessment(
@@ -267,6 +444,8 @@ def get_clinical_assessment(
     init_db()
 
     with get_conn() as conn:
+        conn.execute("BEGIN")
+
         row = conn.execute(
             """
             SELECT *
@@ -279,10 +458,19 @@ def get_clinical_assessment(
             ),
         ).fetchone()
 
-    if row is None:
-        return None
+        if row is None:
+            return None
 
-    return _row_to_dict(row)
+        results = load_assessment_results(
+            conn,
+            auth_id,
+            assessment_id,
+        )
+
+        return _row_to_dict(
+            row,
+            results.get(assessment_id, []),
+        )
 
 
 def update_clinical_assessment(
@@ -313,10 +501,27 @@ def update_clinical_assessment(
         if row is None:
             return None
 
+        existing_results = load_assessment_results(
+            conn,
+            auth_id,
+            assessment_id,
+        )
+
         prepared = _prepare_assessment_values(
             payload,
-            existing=row,
+            existing=_row_to_dict(
+                row,
+                existing_results.get(assessment_id, []),
+            ),
         )
+
+        if prepared["assessed_at"] != row["assessed_at"]:
+            _validate_assessment_date(
+                conn,
+                auth_id,
+                prepared["assessed_at"],
+                has_supporting_pdf=assessment_has_documents(conn, auth_id, assessment_id),
+            )
 
         auth_event_id = prepared["auth_event_id"]
 
@@ -339,6 +544,8 @@ def update_clinical_assessment(
                 assessed_at = ?,
                 loc = ?,
                 source = ?,
+                instrument_version = ?,
+                scoring_method = ?,
                 updated_at = ?
             WHERE auth_id = ? AND id = ?
             """,
@@ -349,12 +556,19 @@ def update_clinical_assessment(
                 prepared["assessed_at"],
                 prepared["loc"],
                 prepared["source"],
+                prepared["instrument_version"],
+                prepared["scoring_method"],
                 current_timestamp(),
                 auth_id,
                 assessment_id,
             ),
         )
-
+        if "results" in payload:
+            replace_assessment_results(
+                conn,
+                assessment_id,
+                prepared["results"],
+            )
         updated_row = conn.execute(
             """
             SELECT *
@@ -370,7 +584,10 @@ def update_clinical_assessment(
         if updated_row is None:
             raise RuntimeError("Updated clinical assessment could not be reloaded.")
 
-        assessment = _row_to_dict(updated_row)
+        assessment = _row_to_dict(
+            updated_row,
+            prepared["results"],
+        )
 
         if before_commit is not None:
             before_commit(conn, assessment)
@@ -385,7 +602,9 @@ def delete_clinical_assessment(
     auth_id: int,
     assessment_id: int,
     *,
+    delete_documents: bool = False,
     before_commit: Callable[[Any], None] | None = None,
+    document_before_commit: Callable[[Any, int], None] | None = None,
 ) -> bool:
     init_db()
 
@@ -393,19 +612,29 @@ def delete_clinical_assessment(
         if not require_writable_auth(conn, auth_id):
             return False
 
-        linked_document = conn.execute(
+        linked_documents = conn.execute(
             """
-            SELECT 1 FROM auth_documents
+            SELECT id FROM auth_documents
             WHERE auth_id = ? AND assessment_id = ?
-            LIMIT 1
+            ORDER BY id
             """,
             (auth_id, assessment_id),
-        ).fetchone()
+        ).fetchall()
 
-        if linked_document is not None:
+        if linked_documents and not delete_documents:
             raise ClinicalAssessmentHasDocumentsError(
                 "Remove supporting documents before deleting this assessment."
             )
+
+        if linked_documents:
+            conn.execute(
+                "DELETE FROM auth_documents WHERE auth_id = ? AND assessment_id = ?",
+                (auth_id, assessment_id),
+            )
+
+            if document_before_commit is not None:
+                for document in linked_documents:
+                    document_before_commit(conn, int(document["id"]))
 
         cursor = conn.execute(
             """

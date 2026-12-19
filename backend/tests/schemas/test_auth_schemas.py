@@ -214,3 +214,35 @@ def test_auth_update_accepts_retro_review_context():
     assert update.retro_reviewed_to == "2026-06-10"
     assert update.retro_reviewed_loc == "RTC"
     assert update.retro_reason == "Authorization not obtained before service."
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["2026-02-30", "12/01/2026", "20261201", "9999-12-31"],
+)
+def test_admission_date_rejects_invalid_values(value):
+    payload = valid_auth_payload()
+    payload["admission_date"] = value
+
+    with pytest.raises(ValidationError):
+        AuthCreate.model_validate(payload)
+
+    with pytest.raises(ValidationError):
+        AuthUpdate.model_validate({"admission_date": value})
+
+
+def test_admission_date_is_independent_of_authorization_start_date():
+    payload = valid_auth_payload()
+    payload["admission_date"] = "2026-01-03"
+    payload["auth_start_date"] = "2026-01-01"
+
+    auth = AuthCreate.model_validate(payload)
+
+    assert auth.admission_date == "2026-01-03"
+    assert auth.auth_start_date == "2026-01-01"
+
+
+def test_admission_date_is_optional():
+    auth = AuthCreate.model_validate(valid_auth_payload())
+
+    assert auth.admission_date == ""

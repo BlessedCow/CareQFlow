@@ -35,6 +35,26 @@ def validate_optional_date(
     return normalized_value
 
 
+def validate_admission_date(value: str | None) -> str | None:
+    normalized = validate_optional_date(
+        value,
+        field_name="admission_date",
+    )
+
+    if not normalized:
+        return normalized
+
+    parsed_date = date.fromisoformat(normalized)
+
+    if parsed_date.isoformat() != normalized:
+        raise ValueError("Admission date must use YYYY-MM-DD format.")
+
+    if parsed_date > date.today():
+        raise ValueError("Admission date cannot be in the future.")
+
+    return normalized
+
+
 def validate_date_range(
     start_value: str | None,
     end_value: str | None,
@@ -55,6 +75,7 @@ class AuthBase(BaseModel):
     auth_number: str = ""
     group_number: str = ""
     date_of_birth: str = ""
+    admission_date: str = ""
     loc: str
     insurance: str = ""
     insurance_plan: str = ""
@@ -154,6 +175,11 @@ class AuthBase(BaseModel):
 
         return value
 
+    @field_validator("admission_date")
+    @classmethod
+    def validate_admission_date_field(cls, value: str) -> str:
+        return validate_admission_date(value) or ""
+
     @model_validator(mode="after")
     def validate_authorization_dates(self) -> AuthBase:
         validate_date_range(
@@ -175,6 +201,7 @@ class AuthUpdate(BaseModel):
     auth_number: str | None = None
     group_number: str | None = None
     date_of_birth: str | None = None
+    admission_date: str | None = None
     loc: str | None = None
     insurance: str | None = None
     insurance_plan: str | None = None
@@ -275,6 +302,11 @@ class AuthUpdate(BaseModel):
             raise ValueError("Date of birth cannot be in the future.")
 
         return value
+
+    @field_validator("admission_date")
+    @classmethod
+    def validate_admission_date_field(cls, value: str | None) -> str | None:
+        return validate_admission_date(value)
 
     @model_validator(mode="after")
     def validate_authorization_dates(self) -> AuthUpdate:
@@ -486,13 +518,82 @@ class AuthLocEpisodeListResponse(BaseModel):
     episodes: list[AuthLocEpisodeRecord]
 
 
+class ClinicalAssessmentScoreBand(BaseModel):
+    max_score: float
+    label: str
+
+
+class ClinicalAssessmentComponentDefinition(BaseModel):
+    component_key: str
+    label: str
+    min_score: float | None = None
+    max_score: float | None = None
+    whole_number: bool = True
+    score_step: int | None = None
+    allowed_scores: list[int] = Field(default_factory=list)
+    coded_values: list[str] = Field(default_factory=list)
+    required: bool = True
+    score_bands: list[ClinicalAssessmentScoreBand] = Field(
+        default_factory=list,
+    )
+
+
+class ClinicalAssessmentResultFormat(BaseModel):
+    scoring_method: str
+    label: str
+    components: list[ClinicalAssessmentComponentDefinition]
+
+
+class ClinicalAssessmentInstrument(BaseModel):
+    instrument: str
+    category: str
+    min_score: float | None = None
+    max_score: float | None = None
+    whole_number: bool
+    version_required: bool = False
+    version_options: list[str] = Field(default_factory=list)
+    aliases: list[str] = Field(default_factory=list)
+    score_guidance: str | None = None
+    score_bands: list[ClinicalAssessmentScoreBand] = Field(
+        default_factory=list,
+    )
+    result_formats: list[ClinicalAssessmentResultFormat] = Field(
+        default_factory=list,
+    )
+    optional_components: list[ClinicalAssessmentComponentDefinition] = Field(
+        default_factory=list,
+    )
+
+
+class ClinicalAssessmentInstrumentListResponse(BaseModel):
+    instruments: list[ClinicalAssessmentInstrument]
+
+
+class ClinicalAssessmentResult(BaseModel):
+    component_key: str = Field(min_length=1, max_length=64)
+    numeric_value: float | None = Field(
+        default=None,
+        strict=True,
+        allow_inf_nan=False,
+    )
+    coded_value: str | None = Field(default=None, max_length=64)
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class ClinicalAssessmentBase(BaseModel):
     instrument: str
-    score: float
+    score: float | None
     assessed_at: str
     auth_event_id: int | None = None
     loc: str | None = None
     source: str = "manual"
+    instrument_version: str | None = Field(default=None, max_length=64)
+    scoring_method: str | None = Field(default=None, max_length=64)
+    results: list[ClinicalAssessmentResult] = Field(
+        default_factory=list,
+        max_length=64,
+    )
 
     model_config = ConfigDict(extra="forbid")
 
@@ -508,6 +609,12 @@ class ClinicalAssessmentUpdate(BaseModel):
     auth_event_id: int | None = None
     loc: str | None = None
     source: str | None = None
+    instrument_version: str | None = Field(default=None, max_length=64)
+    scoring_method: str | None = Field(default=None, max_length=64)
+    results: list[ClinicalAssessmentResult] = Field(
+        default_factory=list,
+        max_length=64,
+    )
 
     model_config = ConfigDict(extra="forbid")
 

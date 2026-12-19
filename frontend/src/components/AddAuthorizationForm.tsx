@@ -209,7 +209,9 @@ export function AddAuthorizationForm({
     onFieldChange(field, value);
     if (field === "facility" || field === "insurance") {
       setCustomNames((current) =>
-        current[field] === undefined ? current : { ...current, [field]: undefined }
+        current[field] === undefined
+          ? current
+          : { ...current, [field]: undefined }
       );
     }
 
@@ -224,7 +226,10 @@ export function AddAuthorizationForm({
 
   const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     if (
-      isCreatingAuth || form.payerReviewRequired || pdfReviewActive || hasPendingName
+      isCreatingAuth ||
+      form.payerReviewRequired ||
+      pdfReviewActive ||
+      hasPendingName
     ) {
       event.preventDefault();
       return;
@@ -296,12 +301,16 @@ export function AddAuthorizationForm({
     for (const field of ["facility", "insurance"] as const) {
       const value = values[field]?.trim();
       if (!value) continue;
-      const options = field === "facility" ? registeredFacilities : registeredInsurances;
+      const options =
+        field === "facility" ? registeredFacilities : registeredInsurances;
       const name = findRegisteredName(value, options) ?? value;
       handleFieldChange(field, name);
       if (
-        field === "insurance" && name !== form.insurance &&
-        (values.memberId?.trim() || values.groupNumber?.trim() || values.phoneNumber?.trim())
+        field === "insurance" &&
+        name !== form.insurance &&
+        (values.memberId?.trim() ||
+          values.groupNumber?.trim() ||
+          values.phoneNumber?.trim())
       ) {
         onFieldChange("payerReviewRequired", true);
       }
@@ -313,10 +322,12 @@ export function AddAuthorizationForm({
   };
   const renderCustomName = (field: "facility" | "insurance") => {
     const label = field === "facility" ? "Facility" : "Insurance";
-    const options = field === "facility" ? registeredFacilities : registeredInsurances;
+    const options =
+      field === "facility" ? registeredFacilities : registeredInsurances;
     const draft = customNames[field];
     const disabled = isCreatingAuth || pdfReviewActive;
-    const close = () => setCustomNames((current) => ({ ...current, [field]: undefined }));
+    const close = () =>
+      setCustomNames((current) => ({ ...current, [field]: undefined }));
     return (
       <div className="space-y-2">
         {form[field].trim() && !findRegisteredName(form[field], options) && (
@@ -325,7 +336,12 @@ export function AddAuthorizationForm({
           </p>
         )}
         {draft === undefined ? (
-          <Button disabled={disabled} onClick={() => setCustomNames((current) => ({ ...current, [field]: "" }))}>
+          <Button
+            disabled={disabled}
+            onClick={() =>
+              setCustomNames((current) => ({ ...current, [field]: "" }))
+            }
+          >
             Enter another {field}
           </Button>
         ) : (
@@ -350,7 +366,9 @@ export function AddAuthorizationForm({
               disabled={disabled}
               onChoose={(value) => handleFieldChange(field, value)}
             />
-            <Button disabled={disabled} onClick={close}>Cancel {field} entry</Button>
+            <Button disabled={disabled} onClick={close}>
+              Cancel {field} entry
+            </Button>
           </>
         )}
       </div>
@@ -459,7 +477,6 @@ export function AddAuthorizationForm({
                   saving. No authorization has been saved by PDF intake.
                 </Notice>
               ) : null}
-
             </div>
           </SectionPanel>
         </div>
@@ -863,6 +880,39 @@ export function AddAuthorizationForm({
                 className="text-xs text-[color:var(--cqf-danger)]"
               >
                 {formErrors.approvedDays}
+              </p>
+            )}
+          </label>
+
+          <label className="block min-w-0 space-y-1 text-[13px]">
+            <span
+              id={`${formId}-admissionDate-label`}
+              className="font-medium text-[color:var(--cqf-text-secondary)]"
+            >
+              Admission Date
+            </span>
+            <input
+              aria-labelledby={`${formId}-admissionDate-label`}
+              aria-invalid={!!formErrors.admissionDate}
+              aria-describedby={
+                formErrors.admissionDate
+                  ? `${formId}-admissionDate-error`
+                  : undefined
+              }
+              type="date"
+              value={form.admissionDate}
+              onChange={(event) =>
+                handleFieldChange("admissionDate", event.target.value)
+              }
+              className={formControlClass}
+            />
+            {formErrors.admissionDate && (
+              <p
+                id={`${formId}-admissionDate-error`}
+                role="alert"
+                className="text-xs text-[color:var(--cqf-danger)]"
+              >
+                {formErrors.admissionDate}
               </p>
             )}
           </label>
@@ -1303,9 +1353,7 @@ export function AddAuthorizationForm({
           )}
         </div>
       </SectionPanel>
-      <div
-        className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--cqf-border)] py-3"
-      >
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--cqf-border)] py-3">
         {pdfReviewActive && (
           <p className="mr-auto text-xs text-[color:var(--cqf-text-secondary)]">
             Finish or cancel PDF intake before saving.
@@ -1324,7 +1372,10 @@ export function AddAuthorizationForm({
           data-walkthrough="auth-submit"
           variant="primary"
           disabled={
-            isCreatingAuth || form.payerReviewRequired || pdfReviewActive || hasPendingName
+            isCreatingAuth ||
+            form.payerReviewRequired ||
+            pdfReviewActive ||
+            hasPendingName
           }
         >
           {isCreatingAuth ? "Saving..." : submitLabel}

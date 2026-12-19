@@ -278,3 +278,12 @@ def add_authorization_query_indexes(conn: Any) -> None:
         ON auth_decision_snapshots (root_snapshot_id)
         WHERE snapshot_role = 'follow_up'
         """)
+
+
+def add_authorization_admission_date(conn: Any) -> None:
+    columns = {
+        str(row["name"]) for row in conn.execute("PRAGMA table_info(auths)").fetchall()
+    }
+
+    if "admission_date" not in columns:
+        conn.execute("ALTER TABLE auths ADD COLUMN admission_date TEXT")

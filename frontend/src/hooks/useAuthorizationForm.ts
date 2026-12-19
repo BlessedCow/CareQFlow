@@ -13,6 +13,7 @@ export interface NewAuthFormState {
   authNumber: string;
   groupNumber: string;
   dateOfBirth: string;
+  admissionDate: string;
   facility: string;
   loc: string;
   status: string;
@@ -68,6 +69,7 @@ export const DEFAULT_AUTH_FORM: NewAuthFormState = {
   authNumber: "",
   groupNumber: "",
   dateOfBirth: "",
+  admissionDate: "",
   facility: "",
   loc: "DTX",
   status: "Pending",
@@ -150,6 +152,7 @@ export function getAuthFormFromAuth(auth: AuthRequest): NewAuthFormState {
     authNumber: auth.authNumber,
     groupNumber: auth.groupNumber,
     dateOfBirth: auth.dateOfBirth,
+    admissionDate: auth.admissionDate ?? "",
     facility: auth.facility,
     loc: normalizeFormLoc(auth.loc),
     status: auth.status,

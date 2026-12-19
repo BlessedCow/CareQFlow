@@ -21,6 +21,7 @@ ENCRYPTED_AUTH_FIELDS = {
     "auth_number",
     "group_number",
     "date_of_birth",
+    "admission_date",
     "insurance_phone",
     "insurance_fax",
     "fax_numbers",

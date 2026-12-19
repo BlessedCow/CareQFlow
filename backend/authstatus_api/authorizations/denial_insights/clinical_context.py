@@ -27,6 +27,8 @@ def _assessment_row_to_dict(row: Any) -> dict[str, Any]:
         "instrument": str(row["instrument"]),
         "score": float(row["score"]),
         "assessed_at": str(row["assessed_at"]),
+        "instrument_version": row["instrument_version"],
+        "scoring_method": row["scoring_method"],
     }
 
 
@@ -72,6 +74,8 @@ def _select_latest_assessment(
         assessment
         for assessment in eligible
         if assessment["instrument"] == latest["instrument"]
+        and assessment["instrument_version"] == latest["instrument_version"]
+        and assessment["scoring_method"] == latest["scoring_method"]
     ]
 
     same_instrument.sort(
@@ -140,9 +144,12 @@ def enrich_snapshots_with_clinical_context(
             auth_event_id,
             instrument,
             score,
-            assessed_at
+            assessed_at,
+            instrument_version,
+            scoring_method
         FROM clinical_assessments
         WHERE auth_id IN ({placeholders})
+          AND score IS NOT NULL
         ORDER BY auth_id, assessed_at, id
         """  # nosec B608
 

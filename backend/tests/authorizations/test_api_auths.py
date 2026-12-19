@@ -2596,3 +2596,45 @@ def test_voided_auth_event_mutations_return_conflict(
     assert row is not None
     assert row["is_voided"] == 1
     assert stored_event is not None
+
+
+def test_admission_date_is_persisted_and_encrypted(client, auth_headers):
+    payload = make_payload()
+    payload["admission_date"] = "2026-01-01"
+
+    response = client.post(
+        "/api/auths",
+        json=payload,
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 201
+    assert response.json()["admission_date"] == "2026-01-01"
+
+    auth_id = response.json()["id"]
+
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT admission_date FROM auths WHERE id = ?",
+            (auth_id,),
+        ).fetchone()
+
+    assert row["admission_date"].startswith(ENCRYPTED_TEXT_PREFIX)
+    assert "2026-01-01" not in row["admission_date"]
+
+    response = client.patch(
+        f"/api/auths/{auth_id}",
+        json={"admission_date": "2026-01-02"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["admission_date"] == "2026-01-02"
+
+    response = client.get(
+        f"/api/auths/{auth_id}",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["admission_date"] == "2026-01-02"

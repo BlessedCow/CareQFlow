@@ -3,6 +3,7 @@ import type { AuthEvent } from "../../api/authEvents";
 import {
   fetchClinicalAssessments,
   createClinicalAssessment,
+  createClinicalAssessmentWithDocument,
   updateClinicalAssessment,
   deleteClinicalAssessment,
   ClinicalAssessmentMutationError,
@@ -15,7 +16,16 @@ import {
   deleteAssessmentDocument,
   type AssessmentDocumentRecord,
 } from "../../api/assessmentDocuments";
+import {
+  fetchClinicalAssessmentCatalog,
+  type ClinicalAssessmentInstrument,
+} from "../../api/clinicalAssessmentCatalog";
 import { ClinicalAssessmentForm } from "./ClinicalAssessmentForm";
+import {
+  getAssessmentDateError,
+  isPreAdmissionAssessment,
+} from "./assessmentDateValidation";
+import { AssessmentResultDisplay } from "./AssessmentResultDisplay";
 import { AssessmentPdfViewer } from "./AssessmentPdfViewer";
 import { AssessmentDialog } from "./AssessmentDialog";
 import { validateAssessmentPdf } from "./assessmentPdf";
@@ -29,6 +39,7 @@ import {
 
 interface ClinicalAssessmentsSectionProps {
   authId: string;
+  admissionDate?: string;
   canManage?: boolean;
   events?: AuthEvent[];
   active?: boolean;
@@ -44,8 +55,13 @@ type LoadState =
 type Dialog =
   | { kind: "add" }
   | {
-      kind: "correct" | "upload" | "delete-assessment";
+      kind: "correct" | "upload";
       assessment: ClinicalAssessmentRecord;
+    }
+  | {
+      kind: "delete-assessment";
+      assessment: ClinicalAssessmentRecord;
+      deleteDocuments?: boolean;
     }
   | { kind: "delete-pdf"; document: AssessmentDocumentRecord };
 
@@ -73,12 +89,17 @@ export function ClinicalAssessmentsSection(
 
 function AssessmentWorkspace({
   authId,
+  admissionDate,
   canManage = false,
   events = [],
   active = true,
   pdfViewingAllowed = true,
 }: ClinicalAssessmentsSectionProps) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [catalog, setCatalog] = useState<ClinicalAssessmentInstrument[] | null>(
+    null
+  );
+  const [catalogFailed, setCatalogFailed] = useState(false);
   const [evidence, setEvidence] = useState<Record<number, Evidence>>({});
   const [version, setVersion] = useState(0);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -89,6 +110,7 @@ function AssessmentWorkspace({
   const returnFocus = useRef<HTMLElement | null>(null);
   const mounted = useRef(false);
   const inFlight = useRef(false);
+  const uploadController = useRef<AbortController | null>(null);
   const manageRef = useRef(canManage);
   const [viewing, setViewing] = useState<AssessmentDocumentRecord | null>(null);
   const viewerFocus = useRef<HTMLElement | null>(null);
@@ -96,22 +118,48 @@ function AssessmentWorkspace({
   const viewerAvailable = active && pdfViewingAllowed;
 
   useLayoutEffect(() => {
-    if (!viewerAvailable) setViewing(null);
+    if (!viewerAvailable) {
+      setViewing(null);
+      setDialog(null);
+      setFile(null);
+      uploadController.current?.abort();
+    }
   }, [viewerAvailable]);
 
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      uploadController.current?.abort();
     };
   }, []);
   useLayoutEffect(() => {
     manageRef.current = canManage;
     if (!canManage) {
+      uploadController.current?.abort();
       setDialog(null);
       setFile(null);
     }
   }, [canManage]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    setCatalog(null);
+    setCatalogFailed(false);
+
+    void fetchClinicalAssessmentCatalog(controller.signal)
+      .then((instruments) => {
+        if (controller.signal.aborted) return;
+        setCatalog(instruments);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setCatalogFailed(true);
+      });
+
+    return () => controller.abort();
+  }, [version]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -154,6 +202,8 @@ function AssessmentWorkspace({
   );
   const canWrite =
     canManage &&
+    active &&
+    pdfViewingAllowed &&
     state.status === "ready" &&
     !busy &&
     !requiresRefresh &&
@@ -161,6 +211,11 @@ function AssessmentWorkspace({
   const isLoading = state.status === "loading";
   const rowControlsDisabled =
     busy || requiresRefresh || dialog !== null || viewing !== null;
+
+  function hasEvidence(assessmentId: number): boolean {
+    const current = evidence[assessmentId];
+    return current?.status === "ready" && current.documents.length > 0;
+  }
 
   function reload() {
     setEvidence({});
@@ -174,6 +229,13 @@ function AssessmentWorkspace({
   }
   function openDialog(next: Dialog) {
     if (!canWrite || dialog !== null) return;
+
+    if (
+      (next.kind === "add" || next.kind === "correct") &&
+      catalog === null
+    ) {
+      return;
+    }
     returnFocus.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -251,37 +313,31 @@ function AssessmentWorkspace({
     inFlight.current = true;
     setBusy(true);
     setError(null);
-    let created: ClinicalAssessmentRecord | undefined;
+    const controller = selected ? new AbortController() : null;
+    uploadController.current = controller;
+
     try {
-      created = await createClinicalAssessment(authId, payload);
-      if (!mounted.current) return;
-      if (selected && !manageRef.current) {
-        closeDialog();
-        setError(
-          "Assessment saved. PDF was not uploaded because modification permission was removed."
+      if (selected) {
+        await createClinicalAssessmentWithDocument(
+          authId, payload, selected, controller?.signal
         );
-        reload();
-        return;
+      } else {
+        await createClinicalAssessment(authId, payload);
       }
-      if (selected)
-        await uploadAssessmentDocument(authId, created.id, selected);
       if (!mounted.current) return;
       closeDialog();
       reload();
     } catch (cause) {
       if (!mounted.current) return;
-      if (created) {
-        closeDialog();
-        setRequiresRefresh(true);
-        setError(
-          "Assessment saved, but its PDF upload could not be confirmed. Refresh assessments and check its supporting documents before uploading again. Do not create another assessment."
-        );
-      } else if (
+      if (
+        !controller?.signal.aborted &&
         cause instanceof ClinicalAssessmentMutationError &&
-        [400, 422].includes(cause.status)
+        [400, 413, 415, 422].includes(cause.status)
       ) {
         setError(
-          "The assessment was rejected. Check the entered values, including the date and timeline event."
+          cause.status === 413
+            ? "The assessment was not saved because a document size or storage limit was exceeded."
+            : "The assessment was rejected. Check the entered values and supporting PDF."
         );
       } else {
         closeDialog();
@@ -291,6 +347,7 @@ function AssessmentWorkspace({
         );
       }
     } finally {
+      uploadController.current = null;
       inFlight.current = false;
       if (mounted.current) setBusy(false);
     }
@@ -321,6 +378,23 @@ function AssessmentWorkspace({
         </Button>
       </div>
       {error && !dialog && <Notice tone="danger">{error}</Notice>}
+
+      {!admissionDate && (
+        <Notice tone="warning">
+          No admission date is recorded for this authorization.
+          Assessment dates cannot be checked against the admission date
+          until it is provided.
+        </Notice>
+      )}
+
+      {catalogFailed && (
+        <Notice tone="warning">
+          Assessment instrument definitions are unavailable.
+          Existing results and documents remain accessible.
+          Select Refresh assessments before recording or correcting results.
+        </Notice>
+      )}
+
       {isLoading && <Notice>Loading clinical assessments...</Notice>}
       {state.status === "error" && (
         <Notice tone="danger">
@@ -344,7 +418,7 @@ function AssessmentWorkspace({
                   <tr>
                     {[
                       "Instrument",
-                      "Score",
+                      "Results",
                       "Assessed at",
                       "Entered at",
                       "Level of care",
@@ -366,6 +440,18 @@ function AssessmentWorkspace({
                         ? attachments.documents
                         : undefined;
                     const empty = documents?.length === 0;
+                    const preAdmission = isPreAdmissionAssessment(
+                      assessment.assessed_at,
+                      admissionDate
+                    );
+                    const dateError = getAssessmentDateError(
+                      assessment.assessed_at,
+                      admissionDate,
+                      documents === undefined || documents.length > 0
+                    );
+                    const protectedPdf = preAdmission && documents?.length === 1;
+                    const deleteTogether = preAdmission && !!documents?.length;
+
                     return (
                       <tr key={assessment.id}>
                         <th
@@ -378,7 +464,11 @@ function AssessmentWorkspace({
                               className="text-left font-medium text-[color:var(--cqf-accent)] underline underline-offset-2 disabled:opacity-50"
                               aria-label={`Correct details for assessment #${assessment.id}: ${assessment.instrument}`}
                               title="Correct assessment details"
-                              disabled={!canWrite || rowControlsDisabled}
+                              disabled={
+                                !canWrite ||
+                                rowControlsDisabled ||
+                                catalog === null
+                              }
                               onClick={() =>
                                 openDialog({ kind: "correct", assessment })
                               }
@@ -389,13 +479,24 @@ function AssessmentWorkspace({
                             formatValue(assessment.instrument)
                           )}
                         </th>
-                        <td
-                          className={`${cellClass} tabular-nums font-semibold`}
-                        >
-                          {formatValue(assessment.score)}
+                        <td className={cellClass}>
+                          <AssessmentResultDisplay
+                            assessment={assessment}
+                            catalog={catalog ?? []}
+                          />
                         </td>
                         <td className={`${cellClass} whitespace-nowrap`}>
                           {formatAssessmentDate(assessment.assessed_at)}
+                          {preAdmission && !dateError && (
+                            <div className="mt-1 text-xs text-[color:var(--cqf-text-secondary)]">
+                              Pre-admission assessment
+                            </div>
+                          )}
+                          {dateError && (
+                            <div className="mt-1 max-w-48 whitespace-normal text-xs text-[color:var(--cqf-warning)]">
+                              {dateError}
+                            </div>
+                          )}
                         </td>
                         <td className={`${cellClass} whitespace-nowrap`}>
                           {formatDateTime(assessment.created_at)}
@@ -474,7 +575,7 @@ function AssessmentWorkspace({
                                       <Button
                                         variant="danger"
                                         disabled={
-                                          !canWrite || rowControlsDisabled
+                                          !canWrite || rowControlsDisabled || protectedPdf
                                         }
                                         aria-label={`Delete PDF ${record.original_filename}`}
                                         onClick={() =>
@@ -492,25 +593,42 @@ function AssessmentWorkspace({
                               ))}
                             </ul>
                           )}
+                          {canManage && preAdmission && !!documents?.length && (
+                            <div className="mt-2 space-y-1">
+                              {protectedPdf && (
+                                <p className="text-xs text-[color:var(--cqf-text-secondary)]">
+                                  At least one supporting PDF is required.
+                                </p>
+                              )}
+                              <Button
+                                disabled={!canWrite || rowControlsDisabled}
+                                aria-label={`Upload PDF for assessment #${assessment.id}`}
+                                onClick={() => openDialog({ kind: "upload", assessment })}
+                              >
+                                Upload additional PDF
+                              </Button>
+                            </div>
+                          )}
                         </td>
                         {canManage && (
                           <td className={cellClass}>
                             <Button
                               variant="danger"
                               disabled={
-                                !canWrite || rowControlsDisabled || !empty
+                                !canWrite || rowControlsDisabled || (!empty && !deleteTogether)
                               }
                               aria-label={`Delete assessment #${assessment.id}`}
                               onClick={() =>
                                 openDialog({
                                   kind: "delete-assessment",
                                   assessment,
+                                  deleteDocuments: deleteTogether,
                                 })
                               }
                             >
-                              Delete Assessment
+                              {deleteTogether ? "Delete Assessment and PDFs" : "Delete Assessment"}
                             </Button>
-                            {documents && documents.length > 0 && (
+                            {!deleteTogether && documents && documents.length > 0 && (
                               <p className="mt-1 text-xs text-[color:var(--cqf-text-secondary)]">
                                 Remove supporting PDFs first.
                               </p>
@@ -531,9 +649,13 @@ function AssessmentWorkspace({
             </p>
             {canManage && (
               <Button
-                variant="primary"
-                disabled={!canWrite || dialog !== null}
-                onClick={() => openDialog({ kind: "add" })}
+              variant="primary"
+              disabled={
+                !canWrite ||
+                dialog !== null ||
+                catalog === null
+              }
+              onClick={() => openDialog({ kind: "add" })}
               >
                 <span aria-hidden="true">+</span> Add Assessment
               </Button>
@@ -573,6 +695,12 @@ function AssessmentWorkspace({
               assessment={
                 dialog.kind === "correct" ? dialog.assessment : undefined
               }
+              catalog={catalog ?? []}
+              admissionDate={admissionDate}
+              hasSupportingPdf={
+                dialog.kind === "correct" &&
+                hasEvidence(dialog.assessment.id)
+              }
               events={availableEvents}
               busy={busy}
               onSave={(payload, selected) =>
@@ -611,7 +739,8 @@ function AssessmentWorkspace({
                       file &&
                       !validateAssessmentPdf(file) &&
                       current?.status === "ready" &&
-                      current.documents.length === 0
+                      (current.documents.length === 0 ||
+                        isPreAdmissionAssessment(dialog.assessment.assessed_at, admissionDate))
                     ) {
                       void write(
                         () =>
@@ -665,7 +794,8 @@ function AssessmentWorkspace({
               <p className="text-sm">
                 Permanently delete the {dialog.assessment.instrument} assessment
                 dated {formatAssessmentDate(dialog.assessment.assessed_at)}?
-                This removes the recorded score and assessment information.
+                This removes all recorded results and assessment information.
+                {dialog.deleteDocuments && " All supporting PDFs will also be permanently deleted."}
               </p>
               <div className="flex justify-end gap-2">
                 <Button disabled={busy} onClick={closeDialog}>
@@ -677,12 +807,16 @@ function AssessmentWorkspace({
                   onClick={() =>
                     void write(
                       () =>
-                        deleteClinicalAssessment(authId, dialog.assessment.id),
+                        dialog.deleteDocuments
+                          ? deleteClinicalAssessment(authId, dialog.assessment.id, true)
+                          : deleteClinicalAssessment(authId, dialog.assessment.id),
                       "delete-assessment"
                     )
                   }
                 >
-                  Confirm delete assessment
+                  {dialog.deleteDocuments
+                    ? "Confirm delete assessment and PDFs"
+                    : "Confirm delete assessment"}
                 </Button>
               </div>
             </div>

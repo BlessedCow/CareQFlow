@@ -17,6 +17,7 @@ function mapApiAuthToAuthRequest(item: any): AuthRequest {
     authNumber: item.auth_number ?? "",
     groupNumber: item.group_number ?? "",
     dateOfBirth: item.date_of_birth ?? "",
+    admissionDate: item.admission_date ?? "",
     facility: item.facility ?? "Unknown Facility",
     status: item.status ?? "Pending",
     payer: item.insurance ?? "Unknown Insurance",
@@ -147,6 +148,7 @@ export interface CreateAuthRequestPayload {
   auth_number?: string;
   group_number?: string;
   date_of_birth?: string;
+  admission_date?: string;
   facility: string;
   loc: string;
   status: string;

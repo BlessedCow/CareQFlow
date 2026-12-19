@@ -38,6 +38,7 @@ AUTH_TABLE_COLUMNS = {
     "auth_number",
     "group_number",
     "date_of_birth",
+    "admission_date",
     "loc",
     "insurance",
     "insurance_plan",

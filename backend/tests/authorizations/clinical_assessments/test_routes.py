@@ -950,3 +950,600 @@ def test_assessment_document_mutations_roll_back_on_audit_failure(
             (auth_id, assessment_id),
         ).fetchall()
     assert [row["id"] for row in rows] == [document_id]
+
+
+def test_read_clinical_assessment_instrument_catalog(client, auth_headers):
+    response = client.get(
+        "/api/auths/clinical-assessments/instruments",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+
+    instruments = {
+        instrument["instrument"]: instrument
+        for instrument in response.json()["instruments"]
+    }
+
+    assert instruments["AUDIT"]["max_score"] == 40
+    assert instruments["AUDIT-C"]["max_score"] == 12
+    assert instruments["BDI-II"]["max_score"] == 63
+    assert instruments["MoCA Standard"]["max_score"] == 30
+    assert instruments["MoCA Standard"]["whole_number"] is True
+
+
+def test_clinical_assessment_instrument_catalog_requires_authentication(client):
+    response = client.get(
+        "/api/auths/clinical-assessments/instruments",
+    )
+
+    assert response.status_code == 401
+
+
+def test_create_clinical_assessment_rejects_out_of_range_score(
+    client,
+    auth_headers,
+):
+    auth_id = _create_auth(client, auth_headers)
+
+    response = client.post(
+        f"/api/auths/{auth_id}/clinical-assessments",
+        json={
+            "instrument": "MoCA Standard",
+            "score": 31,
+            "assessed_at": "2026-12-01",
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 400
+    assert "score must be" in response.json()["detail"]
+
+
+def test_update_clinical_assessment_rejects_out_of_range_score(
+    client,
+    auth_headers,
+):
+    auth_id = _create_auth(client, auth_headers)
+    response = client.post(
+        f"/api/auths/{auth_id}/clinical-assessments",
+        json={
+            "instrument": "BDI-II",
+            "score": 20,
+            "assessed_at": "2026-12-01",
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 201
+
+    assessment_id = response.json()["id"]
+    response = client.patch(
+        f"/api/auths/{auth_id}/clinical-assessments/{assessment_id}",
+        json={"score": 64},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 400
+
+
+def test_structured_assessment_api_round_trip(client, auth_headers):
+    auth_id = _create_auth(client, auth_headers)
+    path = f"/api/auths/{auth_id}/clinical-assessments"
+
+    response = client.post(
+        path,
+        headers=auth_headers,
+        json={
+            "instrument": "Synthetic Composite",
+            "score": None,
+            "assessed_at": "2026-12-01",
+            "instrument_version": "1",
+            "scoring_method": "manual",
+            "results": [
+                {
+                    "component_key": "component_a",
+                    "numeric_value": 12,
+                },
+            ],
+        },
+    )
+
+    assert response.status_code == 201
+
+    assessment = response.json()
+
+    assert assessment["score"] is None
+    assert assessment["instrument_version"] == "1"
+    assert assessment["results"][0]["numeric_value"] == 12
+
+    response = client.patch(
+        f"{path}/{assessment['id']}",
+        headers=auth_headers,
+        json={"loc": "PHP"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["results"] == assessment["results"]
+
+    response = client.get(path, headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["assessments"][0]["results"] == assessment["results"]
+
+
+def test_structured_assessment_update_rolls_back_on_audit_failure(
+    client,
+    auth_headers,
+    monkeypatch,
+):
+    auth_id = _create_auth(client, auth_headers)
+    path = f"/api/auths/{auth_id}/clinical-assessments"
+
+    response = client.post(
+        path,
+        headers=auth_headers,
+        json={
+            "instrument": "Synthetic Composite",
+            "score": None,
+            "assessed_at": "2026-12-01",
+            "results": [
+                {
+                    "component_key": "component_a",
+                    "numeric_value": 12,
+                },
+            ],
+        },
+    )
+
+    assert response.status_code == 201
+    assessment = response.json()
+
+    def fail_audit_write(**kwargs):
+        raise RuntimeError("Synthetic audit write failure.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            auths_router,
+            "record_audit_event",
+            fail_audit_write,
+        )
+
+        with pytest.raises(
+            RuntimeError,
+            match="Synthetic audit write failure.",
+        ):
+            client.patch(
+                f"{path}/{assessment['id']}",
+                headers=auth_headers,
+                json={
+                    "results": [
+                        {
+                            "component_key": "component_b",
+                            "numeric_value": 20,
+                        },
+                    ],
+                },
+            )
+
+    response = client.get(path, headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["assessments"] == [assessment]
+
+
+def test_instrument_catalog_exposes_structured_result_definitions(
+    client,
+    auth_headers,
+):
+    response = client.get(
+        "/api/auths/clinical-assessments/instruments",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+
+    instruments = {item["instrument"]: item for item in response.json()["instruments"]}
+
+    dass = instruments["DASS-21"]
+
+    assert dass["min_score"] is None
+    assert dass["max_score"] is None
+
+    formats = {item["scoring_method"]: item for item in dass["result_formats"]}
+
+    assert set(formats) == {
+        "raw_subscale",
+        "doubled_subscale",
+    }
+
+    assert len(formats["raw_subscale"]["components"]) == 3
+    assert len(formats["doubled_subscale"]["components"]) == 3
+
+    assert all(
+        component["max_score"] == 42
+        for component in formats["doubled_subscale"]["components"]
+    )
+
+    assert instruments["MDQ"]["version_required"] is True
+    assert instruments["MDQ"]["version_options"] == ["Standard"]
+
+    assert instruments["C-SSRS"]["version_required"] is True
+    assert "Screener" in instruments["C-SSRS"]["version_options"]
+    assert "SSRS" in instruments["C-SSRS"]["aliases"]
+
+    assert instruments["DLA-20 Average"]["whole_number"] is False
+
+    assert instruments["PCL-5"]["max_score"] == 80
+    assert instruments["PC-PTSD-5"]["max_score"] == 5
+
+    assert instruments["PHQ-9"]["score_bands"][-1] == {
+        "max_score": 27,
+        "label": "Severe depressive symptoms",
+    }
+
+    assert instruments["COWS"]["score_bands"][-1] == {
+        "max_score": 48,
+        "label": "Severe opioid withdrawal score",
+    }
+
+    assert instruments["CIWA-Ar"]["score_bands"][-1] == {
+        "max_score": 67,
+        "label": "Severe-range alcohol withdrawal score",
+    }
+
+    assert instruments["PCL-5"]["score_guidance"]
+    assert instruments["PCL-5"]["score_bands"] == []
+
+    assert instruments["CIWA-B"]["score_guidance"]
+    assert instruments["CIWA-B"]["score_bands"] == []
+
+    assert instruments["PC-PTSD-5"]["score_guidance"]
+    assert len(instruments["PC-PTSD-5"]["score_bands"]) == 3
+
+
+def test_create_dass_assessment_endpoint(client, auth_headers):
+    auth_id = _create_auth(client, auth_headers)
+
+    response = client.post(
+        f"/api/auths/{auth_id}/clinical-assessments",
+        headers=auth_headers,
+        json={
+            "instrument": "DASS-21",
+            "score": None,
+            "assessed_at": "2026-12-01",
+            "scoring_method": "raw_subscale",
+            "results": [
+                {
+                    "component_key": "depression",
+                    "numeric_value": 10,
+                },
+                {
+                    "component_key": "anxiety",
+                    "numeric_value": 5,
+                },
+                {
+                    "component_key": "stress",
+                    "numeric_value": 15,
+                },
+            ],
+        },
+    )
+
+    assert response.status_code == 201
+
+    assessment = response.json()
+
+    assert assessment["instrument"] == "DASS-21"
+    assert assessment["score"] is None
+    assert assessment["scoring_method"] == "raw_subscale"
+    assert len(assessment["results"]) == 3
+
+
+@pytest.mark.parametrize(
+    ("assessed_at", "expected_status"),
+    [
+        ("2026-01-01", 400),
+        ("2026-01-02", 201),
+        ("2026-01-03", 201),
+        ("2026-01-03T08:30:00-08:00", 201),
+        ("9999-12-31", 400),
+    ],
+)
+def test_assessment_admission_date_boundaries(
+    client,
+    auth_headers,
+    assessed_at,
+    expected_status,
+):
+    auth_id = _create_auth(client, auth_headers)
+
+    response = client.patch(
+        f"/api/auths/{auth_id}",
+        json={
+            "admission_date": "2026-01-02",
+            "auth_start_date": "2026-01-05",
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+
+    payload = _assessment_payload()
+    payload["assessed_at"] = assessed_at
+
+    response = client.post(
+        f"/api/auths/{auth_id}/clinical-assessments",
+        json=payload,
+        headers=auth_headers,
+    )
+
+    assert response.status_code == expected_status
+
+
+def test_assessment_rejects_date_correction_before_admission(
+    client,
+    auth_headers,
+):
+    auth_id = _create_auth(client, auth_headers)
+
+    response = client.patch(
+        f"/api/auths/{auth_id}",
+        json={"admission_date": "2026-01-02"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+
+    payload = _assessment_payload()
+    payload["assessed_at"] = "2026-01-03"
+
+    response = client.post(
+        f"/api/auths/{auth_id}/clinical-assessments",
+        json=payload,
+        headers=auth_headers,
+    )
+    assert response.status_code == 201
+
+    assessment_id = response.json()["id"]
+
+    response = client.patch(
+        f"/api/auths/{auth_id}/clinical-assessments/{assessment_id}",
+        json={"assessed_at": "2026-01-01"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 400
+
+    response = client.get(
+        f"/api/auths/{auth_id}/clinical-assessments",
+        headers=auth_headers,
+    )
+
+    assert response.json()["assessments"][0]["assessed_at"] == "2026-01-03"
+
+
+def test_existing_assessment_is_preserved_after_admission_date_is_recorded(
+    client,
+    auth_headers,
+):
+    auth_id = _create_auth(client, auth_headers)
+
+    payload = _assessment_payload()
+    payload["assessed_at"] = "2026-01-01"
+
+    response = client.post(
+        f"/api/auths/{auth_id}/clinical-assessments",
+        json=payload,
+        headers=auth_headers,
+    )
+    assert response.status_code == 201
+
+    assessment = response.json()
+
+    response = client.patch(
+        f"/api/auths/{auth_id}",
+        json={"admission_date": "2026-01-02"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+
+    response = client.get(
+        f"/api/auths/{auth_id}/clinical-assessments",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["assessments"] == [assessment]
+
+
+def _pre_admission_upload(client, auth_headers, *, pdf_bytes=b"%PDF-1.7\nsynthetic evidence"):
+    from base64 import b64encode
+
+    auth_id = _create_auth(client, auth_headers)
+    response = client.patch(
+        f"/api/auths/{auth_id}",
+        json={"admission_date": "2026-01-02"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+
+    path = f"/api/auths/{auth_id}/clinical-assessments"
+    payload = {**_assessment_payload(), "assessed_at": "2026-01-01T09:30:00"}
+    upload = {
+        "assessment": payload,
+        "filename": "evidence.pdf",
+        "pdf_base64": b64encode(pdf_bytes).decode("ascii"),
+    }
+    return auth_id, path, upload
+
+
+def test_pre_admission_assessment_with_document(client, auth_headers):
+    auth_id, path, upload = _pre_admission_upload(client, auth_headers)
+
+    response = client.post(
+        f"{path}/with-document", json=upload, headers=auth_headers
+    )
+    assert response.status_code == 201
+    assert response.headers["cache-control"] == "no-store, private"
+
+    assessment_id = response.json()["id"]
+    document_path = f"{path}/{assessment_id}/documents"
+    documents = client.get(document_path, headers=auth_headers).json()["documents"]
+    assert len(documents) == 1
+    document = documents[0]
+    assert document["assessment_id"] == assessment_id
+    assert document["auth_id"] == auth_id
+
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT encrypted_pdf FROM auth_documents WHERE id = ?",
+            (document["id"],),
+        ).fetchone()
+        assert bytes(row["encrypted_pdf"]).startswith(b"enc:")
+        assert b"synthetic evidence" not in bytes(row["encrypted_pdf"])
+
+        audits = conn.execute(
+            """
+            SELECT action, metadata FROM audit_events
+            WHERE action IN ('clinical_assessment.create', 'clinical_assessment_document.create')
+            ORDER BY id
+            """
+        ).fetchall()
+
+    assert [row["action"] for row in audits] == [
+        "clinical_assessment.create",
+        "clinical_assessment_document.create",
+    ]
+    for row in audits:
+        assert "evidence.pdf" not in row["metadata"]
+        assert "pdf_base64" not in row["metadata"]
+
+
+@pytest.mark.parametrize("failure", ["invalid_pdf", "invalid_base64", "future", "quota"])
+def test_assessment_upload_rejection_leaves_no_assessment_or_document(
+    client, auth_headers, monkeypatch, failure
+):
+    auth_id, path, upload = _pre_admission_upload(
+        client,
+        auth_headers,
+        pdf_bytes=b"not a PDF" if failure == "invalid_pdf" else b"%PDF-1.7\nsynthetic evidence",
+    )
+
+    expected_status = 422
+    if failure == "invalid_base64":
+        upload["pdf_base64"] = "!!!"
+    elif failure == "future":
+        upload["assessment"]["assessed_at"] = "9999-12-31"
+        expected_status = 400
+    elif failure == "quota":
+        monkeypatch.setattr(
+            "authstatus_api.authorizations.documents.MAX_AUTH_DOCUMENTS_PER_AUTH", 0
+        )
+        expected_status = 413
+
+    response = client.post(
+        f"{path}/with-document", json=upload, headers=auth_headers
+    )
+
+    assert response.status_code == expected_status
+    assert response.headers["cache-control"] == "no-store, private"
+    with get_conn() as conn:
+        for table in ("clinical_assessments", "auth_documents"):
+            row = conn.execute(
+                f"SELECT COUNT(*) AS count FROM {table} WHERE auth_id = ?",
+                (auth_id,),
+            ).fetchone()
+            assert row["count"] == 0
+
+
+def test_pre_admission_last_document_is_protected(client, auth_headers):
+    _, path, upload = _pre_admission_upload(client, auth_headers)
+
+    created = client.post(
+        f"{path}/with-document", json=upload, headers=auth_headers
+    )
+    assert created.status_code == 201
+    assessment_path = f"{path}/{created.json()['id']}"
+    documents_path = f"{assessment_path}/documents"
+    first = client.get(documents_path, headers=auth_headers).json()["documents"][0]
+    second = _upload_assessment_document(client, auth_headers, documents_path)
+    assert second.status_code == 201
+
+    assert client.delete(
+        f"{documents_path}/{second.json()['id']}", headers=auth_headers
+    ).status_code == 200
+
+    assert client.delete(
+        f"{documents_path}/{first['id']}", headers=auth_headers
+    ).status_code == 409
+
+    assert client.get(documents_path, headers=auth_headers).json() == {
+        "documents": [first]
+    }
+
+    assert client.delete(assessment_path, headers=auth_headers).status_code == 409
+    assert client.delete(
+        assessment_path,
+        params={"delete_documents": "true"},
+        headers=auth_headers,
+    ).status_code == 200
+
+    assert client.get(path, headers=auth_headers).json() == {"assessments": []}
+
+
+def test_date_correction_before_admission_with_existing_pdf(client, auth_headers):
+    _, path, upload = _pre_admission_upload(client, auth_headers)
+    upload["assessment"]["assessed_at"] = "2026-01-03"
+
+    created = client.post(
+        f"{path}/with-document", json=upload, headers=auth_headers
+    )
+    assert created.status_code == 201
+    assessment_path = f"{path}/{created.json()['id']}"
+
+    updated = client.patch(
+        assessment_path,
+        json={"assessed_at": "2026-01-01"},
+        headers=auth_headers,
+    )
+    assert updated.status_code == 200
+    assert updated.json()["assessed_at"] == "2026-01-01"
+
+
+def test_assessment_upload_rolls_back_when_document_audit_fails(
+    client, auth_headers, monkeypatch
+):
+    auth_id, path, upload = _pre_admission_upload(client, auth_headers)
+    original_audit = auths_router.record_audit_event
+
+    def fail_document_audit(**kwargs):
+        if kwargs["action"] == "clinical_assessment_document.create":
+            raise RuntimeError("Synthetic document audit failure.")
+        return original_audit(**kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(auths_router, "record_audit_event", fail_document_audit)
+        with pytest.raises(RuntimeError, match="Synthetic document audit failure"):
+            client.post(f"{path}/with-document", json=upload, headers=auth_headers)
+
+    with get_conn() as conn:
+        for table in ("clinical_assessments", "auth_documents"):
+            row = conn.execute(
+                f"SELECT COUNT(*) AS count FROM {table} WHERE auth_id = ?",
+                (auth_id,),
+            ).fetchone()
+            assert row["count"] == 0
+
+        count = conn.execute(
+            "SELECT COUNT(*) AS count FROM audit_events WHERE action = 'clinical_assessment.create'"
+        ).fetchone()["count"]
+        assert count == 0
+
+
+def test_assessment_upload_requires_authentication_and_csrf(client, auth_headers):
+    _, path, upload = _pre_admission_upload(client, auth_headers)
+    assert client.post(f"{path}/with-document", json=upload).status_code == 403
+    client.cookies.clear()
+    assert client.post(
+        f"{path}/with-document", json=upload, headers=auth_headers
+    ).status_code == 401

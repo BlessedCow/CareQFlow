@@ -18,6 +18,10 @@ vi.mock("../../api/clinicalAssessments", async (importOriginal) => ({
   deleteClinicalAssessment: vi.fn(),
 }));
 
+vi.mock("../../api/clinicalAssessmentCatalog", () => ({
+  fetchClinicalAssessmentCatalog: vi.fn(async () => []),
+}));
+
 vi.mock("../../api/assessmentDocuments", () => ({
   fetchAssessmentDocuments: vi.fn().mockResolvedValue([]),
   uploadAssessmentDocument: vi.fn(),
@@ -161,13 +165,20 @@ describe("AuthorizationReadOnlyView record workspace", () => {
   });
 
   it("uses the selected authorization LOC for events without recorded decision LOC", () => {
-    render(<AuthorizationReadOnlyView {...makeProps({
-      auth: makeRecord({ loc: "PHP" }),
-      events: [makeEvent({ recordedDecisionLoc: null })],
-    })} />);
+    render(
+      <AuthorizationReadOnlyView
+        {...makeProps({
+          auth: makeRecord({ loc: "PHP" }),
+          events: [makeEvent({ recordedDecisionLoc: null })],
+        })}
+      />
+    );
     const panel = within(selectTab("Timeline"));
-    expect(panel.getByText("Current authorization LOC: PHP (reference)").closest("li"))
-      .toHaveClass("border-l-[color:var(--cqf-chart-php)]");
+    expect(
+      panel
+        .getByText("Current authorization LOC: PHP (reference)")
+        .closest("li")
+    ).toHaveClass("border-l-[color:var(--cqf-chart-php)]");
   });
 
   it("mounts documents and decision history only on first activation and retains them", () => {
@@ -177,13 +188,21 @@ describe("AuthorizationReadOnlyView record workspace", () => {
     selectTab("Timeline");
     expect(screen.queryByText("Documents for 1")).not.toBeInTheDocument();
     expect(screen.queryByText("Decisions for 1")).not.toBeInTheDocument();
-    const documents = within(selectTab("Documents")).getByText("Documents for 1");
+    const documents = within(selectTab("Documents")).getByText(
+      "Documents for 1"
+    );
     expect(screen.queryByText("Decisions for 1")).not.toBeInTheDocument();
-    const decisions = within(selectTab("Decision History")).getByText("Decisions for 1");
+    const decisions = within(selectTab("Decision History")).getByText(
+      "Decisions for 1"
+    );
     expect(documents).not.toBeVisible();
-    expect(within(selectTab("Documents")).getByText("Documents for 1")).toBe(documents);
+    expect(within(selectTab("Documents")).getByText("Documents for 1")).toBe(
+      documents
+    );
     expect(decisions).not.toBeVisible();
-    expect(within(selectTab("Decision History")).getByText("Decisions for 1")).toBe(decisions);
+    expect(
+      within(selectTab("Decision History")).getByText("Decisions for 1")
+    ).toBe(decisions);
   });
 
   it("resets deferred panels when switching authorizations", () => {
@@ -191,24 +210,51 @@ describe("AuthorizationReadOnlyView record workspace", () => {
     const { rerender } = render(<AuthorizationReadOnlyView {...props} />);
     selectTab("Documents");
     selectTab("Decision History");
-    rerender(<AuthorizationReadOnlyView {...props} auth={makeRecord({ id: "2" })} />);
-    for (const text of ["Documents for 1", "Decisions for 1", "Documents for 2", "Decisions for 2"]) {
+    rerender(
+      <AuthorizationReadOnlyView {...props} auth={makeRecord({ id: "2" })} />
+    );
+    for (const text of [
+      "Documents for 1",
+      "Decisions for 1",
+      "Documents for 2",
+      "Decisions for 2",
+    ]) {
       expect(screen.queryByText(text)).not.toBeInTheDocument();
     }
-    expect(within(selectTab("Decision History")).getByText("Decisions for 2")).toBeVisible();
+    expect(
+      within(selectTab("Decision History")).getByText("Decisions for 2")
+    ).toBeVisible();
     expect(screen.queryByText("Documents for 2")).not.toBeInTheDocument();
-    expect(within(selectTab("Documents")).getByText("Documents for 2")).toBeVisible();
+    expect(
+      within(selectTab("Documents")).getByText("Documents for 2")
+    ).toBeVisible();
   });
 
   it("excludes timeline events and denial actions belonging to another authorization", () => {
-    render(<AuthorizationReadOnlyView {...makeProps({
-      events: [makeEvent(), makeEvent({ id: 99, authId: 2, outcome: "Denied", notes: "Different record note" })],
-    })} />);
-    expect(screen.queryByRole("button", { name: "Manage Denial / P2P / Retro" })).not.toBeInTheDocument();
+    render(
+      <AuthorizationReadOnlyView
+        {...makeProps({
+          events: [
+            makeEvent(),
+            makeEvent({
+              id: 99,
+              authId: 2,
+              outcome: "Denied",
+              notes: "Different record note",
+            }),
+          ],
+        })}
+      />
+    );
+    expect(
+      screen.queryByRole("button", { name: "Manage Denial / P2P / Retro" })
+    ).not.toBeInTheDocument();
     const panel = within(selectTab("Timeline"));
     expect(panel.getByText("Sample timeline note")).toBeVisible();
     expect(panel.queryByText("Different record note")).not.toBeInTheDocument();
-    expect(panel.queryByRole("button", { name: "Track Denial / P2P / Retro" })).not.toBeInTheDocument();
+    expect(
+      panel.queryByRole("button", { name: "Track Denial / P2P / Retro" })
+    ).not.toBeInTheDocument();
   });
 
   it("supports keyboard tab navigation and associated panel IDs", () => {
@@ -318,9 +364,18 @@ describe("AuthorizationReadOnlyView record workspace", () => {
   );
 
   it("opens follow-up tracking for a historical record with details but no requested flag", () => {
-    const props = makeProps({ auth: makeRecord({ status: "Approved", p2pRequested: false, p2pOutcome: "Overturned", p2pDecidedAt: "2026-01-10" }) });
+    const props = makeProps({
+      auth: makeRecord({
+        status: "Approved",
+        p2pRequested: false,
+        p2pOutcome: "Overturned",
+        p2pDecidedAt: "2026-01-10",
+      }),
+    });
     render(<AuthorizationReadOnlyView {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Manage Denial / P2P / Retro" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Manage Denial / P2P / Retro" })
+    );
     expect(props.onManageDenialFollowUp).toHaveBeenCalledWith(props.auth);
   });
 
@@ -359,8 +414,16 @@ describe("AuthorizationReadOnlyView record workspace", () => {
       />
     );
     expect(screen.getByText("Unable to load timeline")).toBeVisible();
-    expect(screen.queryByText("No timeline events recorded yet.")).not.toBeInTheDocument();
-    rerender(<AuthorizationReadOnlyView {...props} isLoadingEvents={false} eventsError={null} />);
+    expect(
+      screen.queryByText("No timeline events recorded yet.")
+    ).not.toBeInTheDocument();
+    rerender(
+      <AuthorizationReadOnlyView
+        {...props}
+        isLoadingEvents={false}
+        eventsError={null}
+      />
+    );
     expect(screen.getByText("No timeline events recorded yet.")).toBeVisible();
   });
 });
@@ -628,9 +691,9 @@ describe("Authorization clinical assessment history", () => {
     const props = makeProps();
     const { rerender } = render(<AuthorizationReadOnlyView {...props} />);
     const oldPanel = within(selectTab("Clinical Assessments"));
-    expect(oldPanel.getByRole("status")).toHaveTextContent(
-      "Loading clinical assessments..."
-    );
+    expect(
+      oldPanel.getByText("Loading clinical assessments...")
+    ).toBeVisible();
     expect(
       oldPanel.getByRole("button", { name: "Refresh assessments" })
     ).toBeDisabled();
@@ -674,7 +737,11 @@ describe("Authorization clinical assessment history", () => {
       expect(panel.getByText("Not provided")).toBeVisible();
       expect(await panel.findByText("No documentation attached")).toBeVisible();
       expect(panel.getAllByRole("button")).toHaveLength(1);
-      expect(fetchAssessmentDocuments).toHaveBeenCalledWith("1", makeAssessment().id, expect.any(AbortSignal));
+      expect(fetchAssessmentDocuments).toHaveBeenCalledWith(
+        "1",
+        makeAssessment().id,
+        expect.any(AbortSignal)
+      );
       expect(
         panel.queryByRole("button", {
           name: /Correct details|Delete assessment|Add Assessment|Upload PDF/,

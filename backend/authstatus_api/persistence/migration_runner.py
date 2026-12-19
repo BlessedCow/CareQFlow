@@ -12,10 +12,14 @@ from authstatus_api.notes.tables import (
 from authstatus_api.persistence.migration_steps.assessment_documents import (
     add_assessment_document_link,
 )
+from authstatus_api.persistence.migration_steps.assessment_results import (
+    add_clinical_assessment_results,
+)
 from authstatus_api.persistence.migration_steps.audit import (
     add_audit_event_columns,
 )
 from authstatus_api.persistence.migration_steps.authorizations import (
+    add_authorization_admission_date,
     add_authorization_analytics_columns,
     add_authorization_query_indexes,
     add_authorization_void_columns,
@@ -219,6 +223,14 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(
         migration_id="0019_authorization_query_indexes",
         apply=add_authorization_query_indexes,
+    ),
+    Migration(
+        migration_id="0020_clinical_assessment_results",
+        apply=add_clinical_assessment_results,
+    ),
+    Migration(
+        migration_id="0021_authorization_admission_date",
+        apply=add_authorization_admission_date,
     ),
 )
 

@@ -580,3 +580,80 @@ def test_pdf_preview_rejects_oversized_candidate_without_disclosing_value(client
     assert response.status_code == 422
     assert response.headers["cache-control"] == "no-store, private"
     assert "Private synthetic value" not in response.text
+
+
+@pytest.mark.parametrize("role", ["Admin", "UR"])
+def test_assessment_pdf_preview_does_not_save_or_disclose_raw_text(client, role):
+    username = f"{role.lower()}@example.com"
+    create_user(username, "password value", role=role)
+    text = "PHQ-9\nTotal Score: 15\nAssessment Date: 2026-12-01\nPatient: Synthetic Private Name"
+    extracted = PdfTextExtractionResult(1, (text,), text, True, ())
+
+    with patch("authstatus_api.pdf_intake.router.extract_pdf_text_isolated", return_value=extracted):
+        response = client.post(
+            "/api/pdf-intake/assessment-preview",
+            content=b"%PDF-1.7 synthetic content",
+            headers=auth_headers_for(client, username, "password value"),
+        )
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store, private"
+    data = response.json()
+    assert data["instrument"]["value"] == "PHQ-9"
+    assert data["score"]["value"] == "15.0"
+    assert data["assessed_at"]["value"] == "2026-12-01"
+    assert data["score"]["needs_review"] is True
+    assert "Synthetic Private Name" not in response.text
+    assert "combined_text" not in data
+    with get_conn() as conn:
+        assert conn.execute("SELECT COUNT(*) AS count FROM clinical_assessments").fetchone()["count"] == 0
+        assert conn.execute("SELECT COUNT(*) AS count FROM auth_documents").fetchone()["count"] == 0
+        row = conn.execute("""
+            SELECT metadata FROM audit_events
+            WHERE action = 'clinical_assessment.pdf_preview'
+            """).fetchone()
+    assert json.loads(row["metadata"]) == {
+        "candidate_count": 3,
+        "has_usable_text": True,
+        "ambiguous": False,
+    }
+
+
+def test_assessment_preview_rejects_read_only_and_missing_csrf(client):
+    path = "/api/pdf-intake/assessment-preview"
+    create_user("readonly@example.com", "password value", role="Read Only")
+    headers = auth_headers_for(client, "readonly@example.com", "password value")
+    with patch("authstatus_api.pdf_intake.router.read_pdf_request_body") as read_mock:
+        assert client.post(path, content=b"%PDF-1.7", headers=headers).status_code == 403
+        read_mock.assert_not_called()
+
+    assert client.post("/api/security/logout", headers=headers).status_code == 200
+    create_user("ur@example.com", "password value", role="UR")
+    headers = auth_headers_for(client, "ur@example.com", "password value")
+    del headers["X-CSRF-Token"]
+    with patch("authstatus_api.pdf_intake.router.read_pdf_request_body") as read_mock:
+        assert client.post(path, content=b"%PDF-1.7", headers=headers).status_code == 403
+        read_mock.assert_not_called()
+
+
+def test_assessment_preview_rechecks_session_after_extraction(client):
+    create_user("ur@example.com", "password value", role="UR")
+    headers = auth_headers_for(client, "ur@example.com", "password value")
+    token = client.cookies.get("carequeue_session")
+    assert token is not None
+    text = "PHQ-9\nTotal Score: 15"
+
+    def revoke_during_extraction(_pdf_bytes):
+        assert revoke_session(token)
+        return PdfTextExtractionResult(1, (text,), text, True, ())
+
+    with patch(
+        "authstatus_api.pdf_intake.router.extract_pdf_text_isolated",
+        side_effect=revoke_during_extraction,
+    ):
+        response = client.post(
+            "/api/pdf-intake/assessment-preview", content=b"%PDF-1.7", headers=headers
+        )
+    assert response.status_code == 401
+    assert response.headers["cache-control"] == "no-store, private"
+    assert "PHQ-9" not in response.text
