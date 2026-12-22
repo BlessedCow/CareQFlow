@@ -1,8 +1,8 @@
 # CareQFlow
 
-**Local-first utilization review and prior authorization management.**
+**Human-led. Evidence-driven. Deterministic by design.**
 
-CareQFlow brings authorization tracking, payer decisions, follow-up work, clinical assessments and review deadlines into a private, self-hosted application for healthcare teams.
+CareQFlow is a local-first, self-hosted application for utilization review and prior authorization management. Healthcare teams use it to track payer decisions, review clinical assessments and manage follow-up work and deadlines.
 
 [Features](#features) · [Installation](#installation) · [Demo data](#demo-data) · [Documentation](#documentation) · [License](#license)
 
@@ -18,7 +18,7 @@ CareQFlow brings authorization tracking, payer decisions, follow-up work, clinic
 
 ## Installation
 
-Obtain the appropriate versioned package from [GitHub Releases](https://github.com/BlessedCow/CareQueue/releases). The application release is **0.7.3**; use matching release assets when published.
+Obtain the appropriate versioned package from [GitHub Releases](https://github.com/BlessedCow/CareQFlow/releases). Use the assets and checksums from the same release.
 
 | Platform | Installation | Guide |
 | --- | --- | --- |

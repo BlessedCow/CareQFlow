@@ -31,6 +31,9 @@ from authstatus_api.persistence.migration_steps.authorizations import (
     create_authorization_loc_episodes_table,
     create_clinical_assessments_table,
 )
+from authstatus_api.persistence.migration_steps.decision_clinical_context import (
+    create_decision_clinical_context_table,
+)
 from authstatus_api.persistence.migration_steps.governance import (
     enforce_append_only_governance_attestations,
 )
@@ -231,6 +234,10 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(
         migration_id="0021_authorization_admission_date",
         apply=add_authorization_admission_date,
+    ),
+    Migration(
+        migration_id="0022_decision_clinical_context",
+        apply=create_decision_clinical_context_table,
     ),
 )
 

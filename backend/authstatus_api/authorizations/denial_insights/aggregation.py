@@ -17,6 +17,7 @@ DIMENSION_FIELDS = frozenset(
         "source",
         "days_at_current_loc",
         "total_treatment_days",
+        "clinical_context_origin",
         "clinical_instrument",
         "clinical_latest_score",
         "clinical_score_age_days",

@@ -5,7 +5,8 @@
 
 - [Current State](#current-state)
 - [Recently Completed](#recently-completed)
-- [Next Priorities](#next-priorities)
+- [Product Priorities](#product-priorities)
+- [Release Readiness](#release-readiness)
 - [Later Work](#later-work)
 - [Release Philosophy](#release-philosophy)
 
@@ -13,7 +14,7 @@
 
 CareQFlow is under active development. The core authorization workflow, local authentication, MFA, session hardening, governance controls, encrypted storage and backups, PDF-assisted intake, packaged Windows and Linux deployment workflows, Windows and Linux Secure LAN hosting and client onboarding, an Android client, controlled upgrades, and failed-upgrade rollback workflows are in place.
 
-The current focus is release hardening, deployment validation, upgrade safety, maintainability, broader testing, and operational maturity.
+The current focus is preserving the evidence behind each authorization decision and making historical outcomes easier to compare by payer and facility.
 
 This roadmap summarizes current direction rather than serving as a complete changelog.
 
@@ -263,7 +264,37 @@ Recent security work includes:
 - Service-aware production upgrades
 - Trusted production origin and host validation
 
-## Next Priorities
+## Product Priorities
+
+These priorities cover new work and improvements to existing features. Reviewers remain responsible for interpreting clinical evidence and recording decisions.
+
+| Priority | Feature | Goal |
+| --- | --- | --- |
+| Critical | Decision snapshots | Preserve the context of each decision and its relationship to later reviews. |
+| Critical | Denial analytics | Show how outcomes, sample sizes and denominators contribute to each rate. |
+| Critical | Payer-specific analytics | Compare plans and payers using the names recorded at the time of review. |
+| Critical | Facility-specific analytics | Compare facilities across equivalent review types and periods. |
+| Critical | Historical clinical assessments | Keep dated results accessible by authorization and review period. |
+| Critical | Clinical evidence provenance | Trace scores to their sources and distinguish captured evidence from later reconstruction. |
+| Critical | Data quality validation | Flag conflicting dates, missing values and incompatible scoring methods. |
+| High | Longitudinal assessment graphs | Chart comparable results by instrument, version and scoring method. |
+| High | Authorization duration analysis | Compare requested, approved and denied days by review type and level of care. |
+| High | Payer reviewer tracking | Associate reviewers with the relevant payer decisions. |
+| High | Peer-to-peer outcomes | Separate pending reviews from completed reviews and their outcomes. |
+| High | Appeal overturn analysis | Link appeals to the original decision and show which cases count toward the overturn rate. |
+| High | Deterministic PDF extraction | Identify the source of each proposed value and require human review before saving. |
+| Low | Android expansion | Extend client features as the core workflows mature. |
+| Low | Additional installer functionality | Defer new setup options while continuing to validate supported installations. |
+
+AI integration, predictive denial modeling and automated medical necessity determinations are outside the product scope.
+
+### Deterministic PDF intake
+
+Prioritize repeatable local extraction, explicit conflict warnings, clearer review messages and synthetic tests for malformed files and additional payer and facility layouts. Reviewers must confirm extracted values before saving them.
+
+## Release Readiness
+
+The following checks and maintenance work apply to supported platforms regardless of feature priority.
 
 ### 1. Clean-machine release validation
 
@@ -534,20 +565,6 @@ Future identity-management work may include:
 - Administrative review of active sessions and trusted devices
 
 These features should preserve the current backend-enforced authorization and audit boundaries.
-
-### PDF intake
-
-Future PDF intake improvements include:
-
-- Additional payer and facility templates
-- Improved confidence scoring
-- Better detection of conflicting values
-- More malformed-PDF tests
-- Clearer review messages
-- Optional local OCR evaluation without telemetry
-- Synthetic fixtures for more document layouts
-
-Any OCR or extraction expansion should remain local by default and must preserve the current requirement for human review before extracted values are committed.
 
 ### Linux deployment
 

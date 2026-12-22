@@ -4,6 +4,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from authstatus_api.authorizations.denial_insights.clinical_context import (
+    capture_snapshot_clinical_context,
+)
 from authstatus_api.authorizations.state import (
     current_timestamp,
     require_writable_auth,
@@ -584,6 +587,7 @@ def _create_automatic_follow_up_snapshot(
             )
 
             snapshot_id = int(cursor.lastrowid)
+            capture_snapshot_clinical_context(conn, snapshot_id)
 
     return get_auth_decision_snapshot(
         auth_id,
@@ -1197,6 +1201,7 @@ def create_auth_decision_snapshot(
             )
 
         snapshot = _row_to_dict(row)
+        capture_snapshot_clinical_context(conn, snapshot_id)
 
         if before_commit is not None:
             before_commit(conn, snapshot)

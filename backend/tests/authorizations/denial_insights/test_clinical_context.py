@@ -4,16 +4,23 @@ import pytest
 
 from authstatus_api.authorizations.clinical_assessments import (
     create_clinical_assessment,
+    delete_clinical_assessment,
+    update_clinical_assessment,
 )
 from authstatus_api.authorizations.decision_snapshots import (
+    _create_automatic_follow_up_snapshot,
     create_auth_decision_snapshot,
 )
 from authstatus_api.authorizations.denial_insights.clinical_context import (
     enrich_snapshots_with_clinical_context,
 )
+from authstatus_api.authorizations.denial_insights.repository import (
+    build_denial_insights,
+)
 from authstatus_api.authorizations.events import create_auth_event
 from authstatus_api.authorizations.records import create_auth
 from authstatus_api.crypto import generate_encryption_key
+from authstatus_api.persistence.connections import get_conn
 from authstatus_api.settings import get_settings
 
 
@@ -562,3 +569,129 @@ def test_clinical_context_does_not_compare_incompatible_scores(
     assert result[0]["clinical_assessment_count"] == 1
     assert result[0]["clinical_score_change"] is None
     assert result[0]["clinical_score_trend"] is None
+
+
+def test_captured_score_history_survives_edits_deletion_and_late_entry():
+    auth_id = _create_auth()["id"]
+    first = create_clinical_assessment(
+        auth_id,
+        {"instrument": "PHQ-9", "score": 8, "assessed_at": "2025-04-01"},
+    )
+    latest = create_clinical_assessment(
+        auth_id,
+        {"instrument": "PHQ-9", "score": 12, "assessed_at": "2025-04-02", "source": "imported"},
+    )
+    original = _create_snapshot(auth_id, decision_at="2025-04-04")
+
+    assert update_clinical_assessment(auth_id, first["id"], {"score": 6})
+    assert delete_clinical_assessment(auth_id, latest["id"])
+    create_clinical_assessment(
+        auth_id,
+        {"instrument": "PHQ-9", "score": 4, "assessed_at": "2025-04-03"},
+    )
+    subsequent = _create_snapshot(auth_id, decision_at="2025-04-05")
+
+    earlier, later = enrich_snapshots_with_clinical_context([original, subsequent])
+    assert earlier["clinical_context_origin"] == "Captured with decision"
+    assert earlier["clinical_latest_score"] == 12
+    assert earlier["clinical_min_score"] == 8
+    assert earlier["clinical_max_score"] == 12
+    assert earlier["clinical_score_change"] == 4
+    assert earlier["clinical_score_trend"] == "increasing"
+    assert earlier["clinical_score_age_days"] == 2
+    assert earlier["clinical_assessment_count"] == 2
+    assert later["clinical_latest_score"] == 4
+    assert later["clinical_score_change"] == -2
+    assert later["clinical_score_trend"] == "decreasing"
+
+    with get_conn() as conn:
+        saved = conn.execute(
+            "SELECT * FROM decision_clinical_context WHERE snapshot_id = ?",
+            (original["id"],),
+        ).fetchone()
+    assert saved["assessment_id"] == latest["id"]
+    assert saved["assessment_source"] == "imported"
+    assert saved["assessment_updated_at"] == latest["updated_at"]
+    assert "assessment_id" not in earlier
+    assert "assessment_source" not in earlier
+
+
+def test_missing_score_stays_empty_and_legacy_context_is_labeled():
+    auth_id = _create_auth()["id"]
+    _create_snapshot(auth_id, decision_at="2025-04-04")
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO auth_decision_snapshots (
+                auth_id, facility, loc, auth_type, outcome, decision_at, created_at, updated_at
+            ) VALUES (?, 'Facility A', 'RTC', 'Concurrent', 'Denied', '2025-04-04', '2025', '2025')
+            """,
+            (auth_id,),
+        )
+    create_clinical_assessment(
+        auth_id,
+        {"instrument": "PHQ-9", "score": 7, "assessed_at": "2025-04-03"},
+    )
+    _create_snapshot(auth_id, decision_at="2025-04-05")
+
+    result = build_denial_insights(dimensions=["clinical_context_origin", "clinical_latest_score"])
+    assert result["summary"]["decision_count"] == 3
+    assert result["baseline"]["decision_count"] == 3
+    assert {
+        (group["dimensions"]["clinical_context_origin"], group["dimensions"]["clinical_latest_score"])
+        for group in result["groups"]
+    } == {
+        ("No eligible score at capture", "Unknown"),
+        ("Reconstructed from current records", "7.0"),
+        ("Captured with decision", "7.0"),
+    }
+
+
+def test_follow_up_context_uses_follow_up_time_and_preserves_first_capture():
+    auth_id = _create_auth()["id"]
+    root = _create_snapshot(auth_id, decision_at="2025-04-01")
+    assessment = create_clinical_assessment(
+        auth_id,
+        {"instrument": "GAD-7", "score": 9, "assessed_at": "2025-04-02T08:00:00-07:00"},
+    )
+    create_clinical_assessment(
+        auth_id,
+        {"instrument": "GAD-7", "score": 13, "assessed_at": "2025-04-02T15:00:01+00:00"},
+    )
+    values = {
+        "review_type": "p2p",
+        "outcome": "P2P Upheld",
+        "follow_up_decision_at": "2025-04-02T15:00:00+00:00",
+        "auth_event_id": None,
+    }
+    follow_up = _create_automatic_follow_up_snapshot(auth_id, **values)
+    assert update_clinical_assessment(auth_id, assessment["id"], {"score": 11})
+    repeated = _create_automatic_follow_up_snapshot(auth_id, **values)
+    assert repeated["id"] == follow_up["id"]
+
+    earlier, later = enrich_snapshots_with_clinical_context([root, repeated])
+    assert earlier["clinical_latest_score"] is None
+    assert later["clinical_latest_score"] == 9
+    assert later["clinical_score_age_days"] == 0
+    assert later["clinical_assessment_count"] == 1
+
+
+def test_snapshot_and_context_roll_back_together():
+    auth_id = _create_auth()["id"]
+
+    def reject_snapshot(conn, snapshot):
+        assert conn.execute(
+            "SELECT 1 FROM decision_clinical_context WHERE snapshot_id = ?",
+            (snapshot["id"],),
+        ).fetchone()
+        raise RuntimeError("Snapshot rejected")
+
+    with pytest.raises(RuntimeError, match="Snapshot rejected"):
+        create_auth_decision_snapshot(
+            auth_id,
+            {"outcome": "Denied", "decision_at": "2025-04-04"},
+            before_commit=reject_snapshot,
+        )
+    with get_conn() as conn:
+        assert not conn.execute("SELECT 1 FROM auth_decision_snapshots").fetchone()
+        assert not conn.execute("SELECT 1 FROM decision_clinical_context").fetchone()

@@ -181,6 +181,20 @@ describe("DenialInsightsPage", () => {
     await waitFor(() => expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith({ dimensions: ["insurance"] }, expect.any(AbortSignal)));
   });
 
+  it("groups by the origin of the clinical score", async () => {
+    render(<DenialInsightsPage darkMode={false} />);
+    await screen.findByText("Payer A");
+    fireEvent.click(screen.getByText(/^Clinical assessment dimensions/));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Clinical Score Origin" }));
+
+    await waitFor(() => {
+      expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith(
+        { dimensions: ["insurance", "clinical_context_origin"] },
+        expect.any(AbortSignal)
+      );
+    });
+  });
+
   it("supports multiple dimensions", async () => {
     render(<DenialInsightsPage darkMode={false} />);
 

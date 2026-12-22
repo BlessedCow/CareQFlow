@@ -36,6 +36,10 @@ const DIMENSION_OPTIONS: {
     label: "Total Treatment Days",
   },
   {
+    value: "clinical_context_origin",
+    label: "Clinical Score Origin",
+  },
+  {
     value: "clinical_instrument",
     label: "Clinical Assessment",
   },
@@ -225,6 +229,10 @@ export function DenialInsightsPage({
             <div className="mt-1 grid gap-1 sm:grid-cols-2 xl:grid-cols-3">{DIMENSION_OPTIONS.filter((option) => !option.value.startsWith("clinical_")).map(renderDimension)}</div>
             <details className="mt-2 rounded border border-[var(--cqf-border)] p-2">
               <summary className="cursor-pointer text-sm font-medium">Clinical assessment dimensions ({dimensions.filter((dimension) => dimension.startsWith("clinical_")).length} selected)</summary>
+              <p className="mt-2 text-xs text-[color:var(--cqf-text-secondary)]">
+                Group by Clinical Score Origin to separate scores saved with a decision from older
+                results reconstructed from current records. A saved score does not establish what the payer reviewed.
+              </p>
               <div className="mt-2 grid gap-1 sm:grid-cols-2 xl:grid-cols-3">{DIMENSION_OPTIONS.filter((option) => option.value.startsWith("clinical_")).map(renderDimension)}</div>
             </details>
             <p className="mt-2 text-xs text-[color:var(--cqf-text-secondary)]">Select one to five dimensions.</p>

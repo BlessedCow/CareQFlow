@@ -378,7 +378,19 @@ The calendar is a view of authorization data, not a separate master record.
 
 ## Follow-up Decisions and Clinical History
 
-Use the Denials and follow-up workspace for denied authorizations, peer-to-peer reviews, appeals and retro authorization work. Decision history preserves the decision context and links follow-up snapshots to their originating decision. Review the captured context rather than treating the latest editable record as historical evidence. Clinical assessments and attached PDFs can be reviewed within the authorization detail workspace. Denial Insights summarizes decision outcomes and patterns; it is not a clinical recommendation engine.
+Use the Denials and follow-up workspace for denied authorizations, peer-to-peer reviews, appeals and retro authorizations. Decision history links follow-ups to their originating decision. Review assessments and attached PDFs in the authorization detail workspace.
+
+When CareQFlow saves a new decision snapshot, it also saves a summary of the eligible numeric scores already recorded for that authorization. The cutoff is the decision time for an original review and the follow-up time for a subsequent review. The most recent eligible score linked to the same event takes precedence. If none exists, CareQFlow uses the latest eligible score for the authorization. Trends compare results with the same instrument, version and scoring method.
+
+In **Denial Insights**, expand **Clinical assessment dimensions** and select **Clinical Score Origin** to distinguish three cases.
+
+| Origin | Meaning |
+| --- | --- |
+| Captured with decision | The snapshot retains the score and summary even if someone later corrects or deletes the assessment. |
+| No eligible score at capture | No eligible numeric score was available. Adding a backdated score later leaves this snapshot unchanged. |
+| Reconstructed from current records | The decision has no saved score summary. Results come from the current assessment history and can change with edits. |
+
+A snapshot records what was available in CareQFlow when someone saved the decision. It does not establish which records the payer received or reviewed. The summary excludes PDF contents, notes and assessments that have only component results.
 
 ## Timeline Events
 

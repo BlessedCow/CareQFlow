@@ -337,6 +337,7 @@ def test_registered_migrations_apply_registered_registry(conn):
         "0019_authorization_query_indexes",
         "0020_clinical_assessment_results",
         "0021_authorization_admission_date",
+        "0022_decision_clinical_context",
     ]
     assert get_applied_migration_ids(conn) == {
         "0001_security_walkthrough_columns",
@@ -360,6 +361,7 @@ def test_registered_migrations_apply_registered_registry(conn):
         "0019_authorization_query_indexes",
         "0020_clinical_assessment_results",
         "0021_authorization_admission_date",
+        "0022_decision_clinical_context",
     }
 
     governance_triggers = {row["name"] for row in conn.execute("""
@@ -756,6 +758,7 @@ def test_init_db_applies_registered_migrations_in_order(
         "0019_authorization_query_indexes",
         "0020_clinical_assessment_results",
         "0021_authorization_admission_date",
+        "0022_decision_clinical_context",
     ]
 
     assert user_row is not None
@@ -1036,6 +1039,7 @@ def test_init_db_upgrades_legacy_database_through_all_registered_migrations(
         "0019_authorization_query_indexes",
         "0020_clinical_assessment_results",
         "0021_authorization_admission_date",
+        "0022_decision_clinical_context",
     ]
 
     assert user_row is not None
@@ -3089,10 +3093,56 @@ def test_admission_date_upgrade_preserves_existing_authorizations(
 
     assert "admission_date" not in before
 
-    assert migration_runner.run_registered_migrations(conn) == [migration_id]
-    assert migration_runner.run_registered_migrations(conn) == []
+    migration = next(item for item in migration_runner.MIGRATIONS if item.migration_id == migration_id)
+    assert run_migrations(conn, [migration]) == [migration_id]
+    assert run_migrations(conn, [migration]) == []
 
     after = dict(conn.execute("SELECT * FROM auths WHERE id = 1").fetchone())
 
     assert after.pop("admission_date") is None
     assert after == before
+
+
+def test_clinical_context_upgrade_preserves_old_decisions_and_protects_new_evidence(
+    conn,
+    monkeypatch,
+):
+    from authstatus_api.persistence import migration_runner
+    from authstatus_api.persistence.schema import initialize_schema
+
+    conn.execute("PRAGMA foreign_keys = ON")
+    migration_id = "0022_decision_clinical_context"
+    migration = next(item for item in migration_runner.MIGRATIONS if item.migration_id == migration_id)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            migration_runner,
+            "MIGRATIONS",
+            tuple(item for item in migration_runner.MIGRATIONS if item.migration_id < migration_id),
+        )
+        initialize_schema(conn)
+
+    conn.execute("""
+        INSERT INTO auths (
+            facility, client_name, loc, submission_methods, auth_type, status, created_at, updated_at
+        ) VALUES ('Facility A', 'enc:synthetic', 'RTC', 'Fax', 'Initial', 'Pending', '2025', '2025')
+        """)
+    conn.execute("""
+        INSERT INTO auth_decision_snapshots (
+            auth_id, facility, loc, auth_type, outcome, decision_at, created_at, updated_at
+        ) VALUES (1, 'Facility A', 'RTC', 'Initial', 'Denied', '2025-04-04', '2025', '2025')
+        """)
+    before = dict(conn.execute("SELECT * FROM auth_decision_snapshots").fetchone())
+    assert run_migrations(conn, [migration]) == [migration_id]
+    assert run_migrations(conn, [migration]) == []
+    assert dict(conn.execute("SELECT * FROM auth_decision_snapshots").fetchone()) == before
+    assert not conn.execute("SELECT 1 FROM decision_clinical_context").fetchone()
+
+    conn.execute(
+        "INSERT INTO decision_clinical_context (snapshot_id, clinical_assessment_count) VALUES (1, 0)"
+    )
+    with pytest.raises(IntegrityError):
+        conn.execute("UPDATE decision_clinical_context SET assessment_source = 'manual'")
+    with pytest.raises(IntegrityError):
+        conn.execute("DELETE FROM decision_clinical_context")
+    conn.execute("DELETE FROM auth_decision_snapshots WHERE id = 1")
+    assert not conn.execute("SELECT 1 FROM decision_clinical_context").fetchone()
