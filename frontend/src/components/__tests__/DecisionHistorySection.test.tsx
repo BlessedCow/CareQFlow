@@ -62,6 +62,29 @@ const appeal: AuthDecisionSnapshot = {
   follow_up_decision_at: "2026-09-04T15:00:00+00:00",
 };
 
+const savedEvidence: NonNullable<AuthDecisionSnapshot["clinical_evidence"]> = {
+  origin: "captured",
+  assessment_state: "matches",
+  assessment_id: 4,
+  assessment_event_id: null,
+  source: "imported",
+  assessed_at: "2026-08-31",
+  instrument: "PHQ-9",
+  instrument_version: null,
+  scoring_method: null,
+  score: 12,
+  age_days: 1,
+  previous_score: 0,
+  previous_score_calculated: false,
+  change: 12,
+  trend: "increasing",
+  count: 2,
+  minimum: 0,
+  maximum: 12,
+  matching_time_count: 1,
+  documents: [{ id: 7, still_linked: true }, { id: 9, still_linked: false }],
+};
+
 function showHistory(authId = "1") {
   return render(<DecisionHistorySection authId={authId} darkMode={false} />);
 }
@@ -142,6 +165,80 @@ describe("DecisionHistorySection", () => {
     view.rerender(<DecisionHistorySection authId="1" darkMode={false} workflowViewMode="detailed" />);
     expect(screen.getByText("Recorded context for decision #10")).toBeVisible();
     expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the frozen numeric evidence and document links in relaxed view", async () => {
+    mockFetch.mockResolvedValue([{ ...root, clinical_evidence: savedEvidence }]);
+    render(<DecisionHistorySection authId="1" darkMode={false} workflowViewMode="relaxed" />);
+    const summary = await screen.findByText("Clinical evidence for decision #10");
+    expect(screen.getByText("Captured with decision")).toBeVisible();
+    expect(screen.getByText("Saved score")).not.toBeVisible();
+    fireEvent.click(summary.closest("summary")!);
+    expect(screen.getByText("Saved score").nextElementSibling).toHaveTextContent("12");
+    expect(screen.getByText("Previous score").nextElementSibling).toHaveTextContent("0");
+    expect(screen.getByText("Score change").nextElementSibling).toHaveTextContent("+12");
+    expect(screen.getByText("Assessed at").nextElementSibling).toHaveTextContent(
+      new Date("2026-08-31T00:00:00").toLocaleDateString()
+    );
+    expect(screen.getByText("Entry source").nextElementSibling).toHaveTextContent("Imported");
+    expect(screen.getByText("PDF #7 · Still linked")).toBeVisible();
+    expect(screen.getByText("PDF #9 · No longer linked")).toBeVisible();
+    expect(screen.queryByText("Recorded context for decision #10")).not.toBeInTheDocument();
+  });
+
+  it.each(["modified", "deleted"] as const)("keeps the captured score when the source is %s", async (state) => {
+    mockFetch.mockResolvedValue([{
+      ...root,
+      clinical_evidence: {
+        ...savedEvidence, assessment_state: state, previous_score_calculated: true,
+        documents: null, matching_time_count: null,
+      },
+    }]);
+    showHistory();
+    fireEvent.click((await screen.findByText("Clinical evidence for decision #10")).closest("summary")!);
+    expect(screen.getByText(new RegExp(`source assessment was ${state}`))).toBeVisible();
+    expect(screen.getByText("Saved score").nextElementSibling).toHaveTextContent("12");
+    expect(screen.getByText("Previous score (calculated)")).toBeVisible();
+    expect(screen.getByText("Historical PDF links were not recorded.")).toBeVisible();
+  });
+
+  it("separates an empty capture from reconstructed and follow-up scores", async () => {
+    mockFetch.mockResolvedValue([
+      {
+        ...root,
+        clinical_evidence: {
+          ...savedEvidence, origin: "no_score", assessment_state: null, score: null, assessment_id: null,
+          count: 0, assessed_at: null, instrument: null, source: null, previous_score: null,
+          age_days: null, minimum: null, maximum: null, trend: null, change: null,
+          matching_time_count: null, documents: null,
+        },
+      },
+      { ...p2p, clinical_evidence: { ...savedEvidence, documents: [], matching_time_count: 2 } },
+      {
+        ...appeal,
+        clinical_evidence: {
+          ...savedEvidence, origin: "reconstructed", assessment_state: null, documents: null,
+        },
+      },
+    ]);
+    showHistory();
+    for (const id of [10, 11, 12]) {
+      fireEvent.click((await screen.findByText(`Clinical evidence for decision #${id}`)).closest("summary")!);
+    }
+    expect(screen.getByText("No eligible score at capture")).toBeVisible();
+    expect(screen.getByText(/No eligible numeric score was recorded/)).toBeVisible();
+    expect(screen.getByText("Reconstructed from current records")).toBeVisible();
+    expect(screen.getByText("Reconstructed score")).toBeVisible();
+    expect(screen.getByText(/Check for duplicate entries/)).toBeVisible();
+    expect(screen.getByText(/No PDF was linked/)).toBeVisible();
+    expect(screen.getAllByText("Saved score")).toHaveLength(1);
+  });
+
+  it("does not infer a capture from missing evidence", async () => {
+    mockFetch.mockResolvedValue([root]);
+    showHistory();
+    expect(await screen.findByText("Evidence unavailable")).toBeVisible();
+    expect(screen.queryByText("No eligible score at capture")).not.toBeInTheDocument();
   });
 
   it("shows an empty state when no decisions exist", async () => {

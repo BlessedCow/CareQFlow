@@ -64,3 +64,23 @@ def create_decision_clinical_context_table(conn: Any) -> None:
             SELECT RAISE(ABORT, 'Captured clinical context belongs to an existing decision');
         END
         """)
+
+
+def add_decision_evidence_details(conn: Any) -> None:
+    # NULL preserves the distinction between unknown history and a known empty list.
+    conn.execute("""
+        ALTER TABLE decision_clinical_context ADD COLUMN previous_score REAL
+            CHECK (previous_score IS NULL OR (
+                clinical_assessment_count >= 2
+                AND previous_score BETWEEN clinical_min_score AND clinical_max_score
+            ))
+        """)
+    conn.execute("""
+        ALTER TABLE decision_clinical_context ADD COLUMN matching_time_count INTEGER
+            CHECK (matching_time_count IS NULL
+                OR matching_time_count BETWEEN 1 AND clinical_assessment_count)
+        """)
+    conn.execute("""
+        ALTER TABLE decision_clinical_context ADD COLUMN document_ids_json TEXT
+            CHECK (document_ids_json IS NULL OR assessment_id IS NOT NULL)
+        """)

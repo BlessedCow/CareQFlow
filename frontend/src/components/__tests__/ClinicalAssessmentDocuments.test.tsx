@@ -168,7 +168,8 @@ describe("Clinical assessment document workflow", () => {
     documents.mockResolvedValue([record]);
     const pending = deferred<ClinicalAssessmentRecord>();
     createWithDocument.mockReturnValueOnce(pending.promise);
-    render(<ClinicalAssessmentsSection authId="42" canManage />);
+    const onRecordsChanged = vi.fn();
+    render(<ClinicalAssessmentsSection authId="42" canManage onRecordsChanged={onRecordsChanged} />);
     await screen.findByText(/No clinical assessments recorded/);
     const file = pdf();
     const form = fillAdd(file);
@@ -186,6 +187,9 @@ describe("Clinical assessment document workflow", () => {
       pending.resolve(assessment);
     });
     expect(await screen.findByText("sample.pdf")).toBeVisible();
+    expect(screen.getByText("Assessment #7")).toBeVisible();
+    expect(screen.getByText(/^PDF #5 ·/)).toBeVisible();
+    expect(onRecordsChanged).toHaveBeenCalledTimes(1);
     expect(upload).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });

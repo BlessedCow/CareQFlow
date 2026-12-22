@@ -338,6 +338,7 @@ def test_registered_migrations_apply_registered_registry(conn):
         "0020_clinical_assessment_results",
         "0021_authorization_admission_date",
         "0022_decision_clinical_context",
+        "0023_decision_evidence_details",
     ]
     assert get_applied_migration_ids(conn) == {
         "0001_security_walkthrough_columns",
@@ -362,6 +363,7 @@ def test_registered_migrations_apply_registered_registry(conn):
         "0020_clinical_assessment_results",
         "0021_authorization_admission_date",
         "0022_decision_clinical_context",
+        "0023_decision_evidence_details",
     }
 
     governance_triggers = {row["name"] for row in conn.execute("""
@@ -759,6 +761,7 @@ def test_init_db_applies_registered_migrations_in_order(
         "0020_clinical_assessment_results",
         "0021_authorization_admission_date",
         "0022_decision_clinical_context",
+        "0023_decision_evidence_details",
     ]
 
     assert user_row is not None
@@ -1040,6 +1043,7 @@ def test_init_db_upgrades_legacy_database_through_all_registered_migrations(
         "0020_clinical_assessment_results",
         "0021_authorization_admission_date",
         "0022_decision_clinical_context",
+        "0023_decision_evidence_details",
     ]
 
     assert user_row is not None
@@ -3146,3 +3150,56 @@ def test_clinical_context_upgrade_preserves_old_decisions_and_protects_new_evide
         conn.execute("DELETE FROM decision_clinical_context")
     conn.execute("DELETE FROM auth_decision_snapshots WHERE id = 1")
     assert not conn.execute("SELECT 1 FROM decision_clinical_context").fetchone()
+
+
+def test_decision_evidence_upgrade_preserves_existing_captures(conn, monkeypatch):
+    from authstatus_api.authorizations.decision_evidence import attach_decision_evidence
+    from authstatus_api.persistence import migration_runner
+    from authstatus_api.persistence.schema import initialize_schema
+
+    migration_id = "0023_decision_evidence_details"
+    migration = next(item for item in migration_runner.MIGRATIONS if item.migration_id == migration_id)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            migration_runner,
+            "MIGRATIONS",
+            tuple(item for item in migration_runner.MIGRATIONS if item.migration_id < migration_id),
+        )
+        initialize_schema(conn)
+
+    conn.execute("""
+        INSERT INTO auths (
+            facility, client_name, loc, submission_methods, auth_type, status, created_at, updated_at
+        ) VALUES ('Facility A', 'enc:synthetic', 'RTC', 'Fax', 'Initial', 'Pending', '2025', '2025')
+        """)
+    conn.execute("""
+        INSERT INTO auth_decision_snapshots (
+            auth_id, facility, loc, auth_type, outcome, decision_at, created_at, updated_at
+        ) VALUES (1, 'Facility A', 'RTC', 'Initial', 'Denied', '2025-04-04', '2025', '2025')
+        """)
+    conn.execute("""
+        INSERT INTO decision_clinical_context (
+            snapshot_id, assessment_id, assessment_source, assessed_at, assessment_updated_at,
+            clinical_instrument, clinical_latest_score, clinical_score_age_days,
+            clinical_score_change, clinical_score_trend, clinical_assessment_count,
+            clinical_min_score, clinical_max_score
+        ) VALUES (1, 10, 'manual', '2025-04-02', '2025-04-02', 'PHQ-9', 8, 2, -4, 'decreasing', 2, 8, 12)
+        """)
+
+    assert run_migrations(conn, [migration]) == [migration_id]
+    assert run_migrations(conn, [migration]) == []
+    saved = conn.execute("SELECT * FROM decision_clinical_context").fetchone()
+    assert saved["previous_score"] is None
+    assert saved["matching_time_count"] is None
+    assert saved["document_ids_json"] is None
+    snapshots = [{"id": 1, "auth_id": 1}]
+    attach_decision_evidence(conn, 1, snapshots)
+    evidence = snapshots[0]["clinical_evidence"]
+    assert evidence["origin"] == "captured"
+    assert evidence["assessment_state"] == "deleted"
+    assert evidence["score"] == 8
+    assert evidence["previous_score"] == 12
+    assert evidence["previous_score_calculated"] is True
+    assert evidence["documents"] is None
+    with pytest.raises(IntegrityError):
+        conn.execute("UPDATE decision_clinical_context SET previous_score = 10 WHERE snapshot_id = 1")

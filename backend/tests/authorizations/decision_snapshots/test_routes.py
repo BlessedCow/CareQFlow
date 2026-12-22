@@ -189,6 +189,46 @@ def test_list_decision_snapshots_endpoint(client, auth_headers):
     assert len(response.json()["snapshots"]) == 1
 
 
+def test_snapshot_evidence_is_read_only_and_excluded_from_audit_metadata(client, auth_headers):
+    auth_id = _create_auth(client, auth_headers)
+    url = f"/api/auths/{auth_id}/decision-snapshots"
+    payload = {
+        "facility": "Facility A",
+        "loc": "RTC",
+        "auth_type": "Concurrent",
+        "outcome": "Denied",
+        "decision_at": "2025-04-04",
+    }
+    forged = client.post(
+        url,
+        json={**payload, "clinical_evidence": {"score": 19}},
+        headers=auth_headers,
+    )
+    assert forged.status_code == 422
+    assessment = client.post(
+        f"/api/auths/{auth_id}/clinical-assessments",
+        json={"instrument": "PHQ-9", "score": 7, "assessed_at": "2025-04-02"},
+        headers=auth_headers,
+    )
+    assert assessment.status_code == 201
+    created = client.post(url, json=payload, headers=auth_headers)
+    assert created.status_code == 201
+    assert "clinical_evidence" not in created.json()
+    response = client.get(url)
+    assert response.status_code == 200
+    assert "no-store" in response.headers["cache-control"]
+    evidence = response.json()["snapshots"][0]["clinical_evidence"]
+    assert evidence["score"] == 7
+    assert evidence["assessment_id"] == assessment.json()["id"]
+    assert evidence["documents"] == []
+    with get_conn() as conn:
+        row = conn.execute("""
+            SELECT metadata FROM audit_events WHERE action = 'auth_decision_snapshot.list'
+            ORDER BY id DESC LIMIT 1
+            """).fetchone()
+    assert json.loads(row["metadata"]) == {"auth_id": auth_id, "result_count": 1}
+
+
 def test_list_decision_snapshots_writes_phi_read_audit_event(
     client,
     auth_headers,
@@ -358,6 +398,7 @@ def test_read_only_user_can_view_snapshots(
     )
 
     assert response.status_code == 200
+    assert response.json()["snapshots"][0]["clinical_evidence"]["origin"] == "no_score"
 
 
 def test_read_only_user_cannot_create_snapshot(

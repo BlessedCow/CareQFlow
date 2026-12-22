@@ -53,6 +53,23 @@ describe("authorization decision snapshots API", () => {
     );
   });
 
+  it("keeps a zero score and isolates malformed evidence without losing other decisions", async () => {
+    const evidence = {
+      origin: "captured", assessment_state: "matches", assessment_id: 3, assessment_event_id: null,
+      source: "manual", assessed_at: "2025-04-01", instrument: "PHQ-9", instrument_version: null,
+      scoring_method: null, score: 0, age_days: 0, previous_score: null, previous_score_calculated: false,
+      change: null, trend: null, count: 1, minimum: 0, maximum: 0, matching_time_count: 1, documents: [],
+    };
+    const snapshots = [
+      { id: 1, auth_id: 42, clinical_evidence: evidence },
+      { id: 2, auth_id: 42, clinical_evidence: { ...evidence, documents: [{ id: -1, still_linked: true }] } },
+      { id: 3, auth_id: 42, clinical_evidence: { ...evidence, origin: "no_score" } },
+    ];
+    mockedAuthenticatedFetch.mockResolvedValue(new Response(JSON.stringify({ snapshots })));
+    const result = await fetchAuthDecisionSnapshots("42");
+    expect(result.map((item) => item.clinical_evidence)).toEqual([evidence, null, null]);
+  });
+
   it("returns the backend detail when loading fails", async () => {
     mockedAuthenticatedFetch.mockResolvedValue(
       new Response(

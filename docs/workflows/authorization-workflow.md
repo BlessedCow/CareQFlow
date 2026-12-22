@@ -382,6 +382,17 @@ Use the Denials and follow-up workspace for denied authorizations, peer-to-peer 
 
 When CareQFlow saves a new decision snapshot, it also saves a summary of the eligible numeric scores already recorded for that authorization. The cutoff is the decision time for an original review and the follow-up time for a subsequent review. The most recent eligible score linked to the same event takes precedence. If none exists, CareQFlow uses the latest eligible score for the authorization. Trends compare results with the same instrument, version and scoring method.
 
+Open **Decision History** and expand **Clinical evidence** under the decision you want to inspect. The panel is available in both workflow views. Each follow-up has its own assessment cutoff even when it inherits coverage details from the original decision.
+
+- **Captured with decision** shows the saved numeric result, assessment ID, entry source and comparable score history. If the selected assessment changes or is deleted, the panel flags the change and retains the saved values. The comparison covers the selected assessment only.
+- **No eligible score at capture** stays empty even if an earlier assessment is entered later.
+- **Reconstructed from current records** uses today's assessment history for an older decision. A reconstructed score can change.
+- **Evidence unavailable** means the evidence could not be loaded or interpreted reliably. Use **Refresh decisions** to check again.
+
+A calculated previous score comes from the saved score minus the recorded change. A warning about matching dates or times identifies possible duplicates. Review those entries in **Clinical Assessments** before interpreting the change. The highest assessment ID breaks a timestamp tie.
+
+**Supporting PDFs at capture** lists the document IDs linked to the selected assessment when the snapshot was saved. Match each number to the PDF in **Clinical Assessments**. A later attachment does not become part of a saved decision. A removed attachment retains its historical reference without retaining a copy of the file. Older captures without document history show that the links were not recorded. The entry source describes how the assessment was entered. An imported source alone does not identify a specific PDF.
+
 In **Denial Insights**, expand **Clinical assessment dimensions** and select **Clinical Score Origin** to distinguish three cases.
 
 | Origin | Meaning |

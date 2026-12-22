@@ -44,6 +44,7 @@ interface ClinicalAssessmentsSectionProps {
   events?: AuthEvent[];
   active?: boolean;
   pdfViewingAllowed?: boolean;
+  onRecordsChanged?: () => void;
 }
 
 type Evidence =
@@ -94,6 +95,7 @@ function AssessmentWorkspace({
   events = [],
   active = true,
   pdfViewingAllowed = true,
+  onRecordsChanged,
 }: ClinicalAssessmentsSectionProps) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [catalog, setCatalog] = useState<ClinicalAssessmentInstrument[] | null>(
@@ -221,6 +223,7 @@ function AssessmentWorkspace({
     setEvidence({});
     setState({ status: "loading" });
     setVersion((previous) => previous + 1);
+    onRecordsChanged?.();
   }
   function closeDialog() {
     setDialog(null);
@@ -476,8 +479,11 @@ function AssessmentWorkspace({
                               {formatValue(assessment.instrument)}
                             </button>
                           ) : (
-                            formatValue(assessment.instrument)
+                            <span>{formatValue(assessment.instrument)}</span>
                           )}
+                          <span className="block text-xs font-normal text-[color:var(--cqf-text-secondary)]">
+                            Assessment #{assessment.id}
+                          </span>
                         </th>
                         <td className={cellClass}>
                           <AssessmentResultDisplay
@@ -556,7 +562,7 @@ function AssessmentWorkspace({
                                     {record.original_filename}
                                   </p>
                                   <p className="text-xs text-[color:var(--cqf-text-secondary)]">
-                                    {formatFileSize(record.file_size_bytes)} ·
+                                    PDF #{record.id} · {formatFileSize(record.file_size_bytes)} ·
                                     Uploaded {formatDateTime(record.created_at)}
                                   </p>
                                   <div className="flex flex-wrap gap-1">

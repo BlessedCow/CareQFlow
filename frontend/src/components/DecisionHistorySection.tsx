@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   fetchAuthDecisionSnapshots,
   type AuthDecisionSnapshot,
+  type DecisionClinicalEvidence,
 } from "../api/authDecisionSnapshots";
 import { formatDateOnly, formatDateTime, formatValue } from "./authorizations/recordFormatting";
 import { Button } from "./ui/Button";
@@ -32,6 +33,10 @@ const provenanceLabels: Record<string, string> = {
   inherited_root: "Inherited from root decision",
   legacy: "Historical context",
 };
+
+function formatRecordedDate(value: string | null) {
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? formatDateOnly(value) : formatDateTime(value);
+}
 
 function effectiveDecisionDate(snapshot: AuthDecisionSnapshot) {
   return snapshot.snapshot_role === "follow_up"
@@ -120,6 +125,119 @@ function FieldList({ fields }: { fields: Array<[string, string | number]> }) {
   );
 }
 
+const originLabels = {
+  captured: "Captured with decision",
+  no_score: "No eligible score at capture",
+  reconstructed: "Reconstructed from current records",
+};
+
+const sourceLabels = {
+  manual: "Manual entry",
+  imported: "Imported",
+  timeline: "Timeline",
+  other: "Other",
+};
+
+function EvidenceFields({ evidence }: { evidence: DecisionClinicalEvidence }) {
+  const { assessment_state: state, documents, change, assessed_at: assessedAt } = evidence;
+  const dateOnly = assessedAt !== null && /^\d{4}-\d{2}-\d{2}$/.test(assessedAt);
+  const changeLabel = change === null ? "Not available" : `${change > 0 ? "+" : ""}${change}`;
+  const previousLabel = evidence.previous_score_calculated ? "Previous score (calculated)" : "Previous score";
+  return (
+    <>
+      {state === "matches" && <StatusIndicator tone="neutral" label="Source assessment matches" />}
+      {state === "modified" && (
+        <Notice tone="warning">The source assessment was modified. The saved score is shown below.</Notice>
+      )}
+      {state === "deleted" && (
+        <Notice tone="warning">The source assessment was deleted. The saved score is shown below.</Notice>
+      )}
+      {(evidence.matching_time_count ?? 0) > 1 && (
+        <Notice tone="warning">
+          {evidence.matching_time_count} comparable assessments share this {dateOnly ? "date" : "time"}.
+          Check for duplicate entries. The highest assessment ID was selected.
+        </Notice>
+      )}
+      <FieldList fields={[
+        ["Instrument", formatValue(evidence.instrument)],
+        ["Instrument version", formatValue(evidence.instrument_version)],
+        ["Scoring method", formatValue(evidence.scoring_method)],
+        ["Entry source", evidence.source ? sourceLabels[evidence.source] : "Not recorded"],
+        ["Assessment ID", `#${evidence.assessment_id}`],
+        ["Assessment event", evidence.assessment_event_id === null ? "Not linked" : `#${evidence.assessment_event_id}`],
+        ["Assessed at", formatRecordedDate(assessedAt)],
+        ["Score age", `${evidence.age_days} ${evidence.age_days === 1 ? "day" : "days"}`],
+        [evidence.origin === "captured" ? "Saved score" : "Reconstructed score", formatValue(evidence.score)],
+        [previousLabel, evidence.previous_score ?? "Not available"],
+        ["Score change", changeLabel],
+        ["Trend", evidence.trend ?? "Not available"],
+        ["Comparable assessments", evidence.count],
+        ["Minimum score", formatValue(evidence.minimum)],
+        ["Maximum score", formatValue(evidence.maximum)],
+      ]} />
+      <div className="space-y-1 text-xs text-[color:var(--cqf-text-secondary)]">
+        <p>Only scores for the same instrument, version and scoring method are compared.</p>
+        {evidence.previous_score_calculated && (
+          <p>The previous score was calculated from the saved score and change.</p>
+        )}
+        {evidence.origin === "captured" && (
+          <div className="mt-2 space-y-1">
+            <h6 className="font-semibold text-[color:var(--cqf-text)]">Supporting PDFs at capture</h6>
+            {documents === null ? (
+              <p>Historical PDF links were not recorded.</p>
+            ) : documents.length === 0 ? (
+              <p>No PDF was linked to this assessment at capture.</p>
+            ) : (
+              <>
+                {documents.map((doc) => (
+                  <p key={doc.id}>PDF #{doc.id} · {doc.still_linked ? "Still linked" : "No longer linked"}</p>
+                ))}
+                {documents.some((doc) => doc.still_linked) && (
+                  <p>Use the matching PDF number in Clinical Assessments to view an available document.</p>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function ClinicalEvidenceDetails({ snapshot }: { snapshot: AuthDecisionSnapshot }) {
+  const evidence = snapshot.clinical_evidence;
+  return (
+    <details className="mt-2 rounded border border-[var(--cqf-border)] bg-[var(--cqf-surface-subtle)]">
+      <summary className="cursor-pointer px-3 py-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[color:var(--cqf-focus)]">
+        <span className="text-[color:var(--cqf-accent)]">Clinical evidence for decision #{snapshot.id}</span>
+        <span className="ml-2 text-[color:var(--cqf-text-secondary)]">
+          {evidence ? originLabels[evidence.origin] : "Evidence unavailable"}
+        </span>
+      </summary>
+      <div className="space-y-3 border-t border-[var(--cqf-border)] p-3">
+        {!evidence ? (
+          <p className="text-xs">Clinical evidence is unavailable for this decision.</p>
+        ) : evidence.origin === "no_score" ? (
+          <p className="text-xs">No eligible numeric score was recorded when this decision was saved.</p>
+        ) : (
+          <>
+            {evidence.origin === "reconstructed" && (
+              <Notice tone="warning">
+                This decision has no saved score summary. Changes to assessment records can change these results.
+              </Notice>
+            )}
+            {evidence.count > 0 ? (
+              <EvidenceFields evidence={evidence} />
+            ) : (
+              <p className="text-xs">No eligible numeric score was found in the current records.</p>
+            )}
+          </>
+        )}
+      </div>
+    </details>
+  );
+}
+
 function DecisionDetails({ snapshot }: { snapshot: AuthDecisionSnapshot }) {
   const inherited = snapshot.snapshot_role === "follow_up";
   const reviewed = snapshot.reviewed_from || snapshot.reviewed_to || snapshot.reviewed_loc || snapshot.retro_reason;
@@ -139,7 +257,7 @@ function DecisionDetails({ snapshot }: { snapshot: AuthDecisionSnapshot }) {
           ["Payer", formatValue(snapshot.insurance)],
           ["Insurance plan", formatValue(snapshot.insurance_plan)],
           ["Authorization type", formatValue(snapshot.auth_type)],
-          [inherited ? "Original decision date" : "Decision date", formatDateTime(snapshot.decision_at)],
+          [inherited ? "Original decision date" : "Decision date", formatRecordedDate(snapshot.decision_at)],
           ["Level of care", formatValue(snapshot.loc)],
           ["Days at LOC", formatValue(snapshot.days_at_current_loc)],
           ["Total treatment days", formatValue(snapshot.total_treatment_days)],
@@ -191,7 +309,7 @@ function DecisionRow({ snapshot, group, detailed }: { snapshot: AuthDecisionSnap
             Decision #{snapshot.id} · {followUp ? "Follow-up" : snapshot.snapshot_role === "root" ? "Root" : snapshot.snapshot_role === "legacy" ? "Historical" : "Unclassified"}
           </p>
         </div>
-        <p className="text-xs text-[color:var(--cqf-text-secondary)]">{formatDateTime(effectiveDecisionDate(snapshot))}</p>
+        <p className="text-xs text-[color:var(--cqf-text-secondary)]">{formatRecordedDate(effectiveDecisionDate(snapshot))}</p>
       </div>
       {followUp ? (
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
@@ -215,6 +333,7 @@ function DecisionRow({ snapshot, group, detailed }: { snapshot: AuthDecisionSnap
           Reviewed services: {formatDateOnly(snapshot.reviewed_from)} to {formatDateOnly(snapshot.reviewed_to)} · {formatValue(snapshot.reviewed_loc)}
         </p>
       )}
+      <ClinicalEvidenceDetails snapshot={snapshot} />
       {detailed && <DecisionDetails snapshot={snapshot} />}
     </li>
   );

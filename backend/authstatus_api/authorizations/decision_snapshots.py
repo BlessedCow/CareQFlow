@@ -4,6 +4,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from authstatus_api.authorizations.decision_evidence import attach_decision_evidence
 from authstatus_api.authorizations.denial_insights.clinical_context import (
     capture_snapshot_clinical_context,
 )
@@ -1218,6 +1219,8 @@ def list_auth_decision_snapshots(
     init_db()
 
     with get_conn() as conn:
+        # Read the decisions and their live source status from the same database view.
+        conn.execute("BEGIN")
         if not _auth_exists(
             conn,
             auth_id,
@@ -1234,7 +1237,9 @@ def list_auth_decision_snapshots(
             (auth_id,),
         ).fetchall()
 
-    return [_row_to_dict(row) for row in rows]
+        snapshots = [_row_to_dict(row) for row in rows]
+        attach_decision_evidence(conn, auth_id, snapshots)
+        return snapshots
 
 
 def get_auth_decision_snapshot(

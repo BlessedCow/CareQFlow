@@ -1,6 +1,66 @@
 import { API_BASE_URL, authenticatedFetch } from "./client";
 
+export interface DecisionClinicalEvidence {
+  origin: "captured" | "no_score" | "reconstructed";
+  assessment_state: "matches" | "modified" | "deleted" | null;
+  assessment_id: number | null;
+  assessment_event_id: number | null;
+  source: "manual" | "imported" | "timeline" | "other" | null;
+  assessed_at: string | null;
+  instrument: string | null;
+  instrument_version: string | null;
+  scoring_method: string | null;
+  score: number | null;
+  age_days: number | null;
+  previous_score: number | null;
+  previous_score_calculated: boolean;
+  change: number | null;
+  trend: "increasing" | "decreasing" | "stable" | null;
+  count: number;
+  minimum: number | null;
+  maximum: number | null;
+  matching_time_count: number | null;
+  documents: Array<{ id: number; still_linked: boolean }> | null;
+}
+
+function validEvidence(evidence: DecisionClinicalEvidence): boolean {
+  const positiveId = (id: number | null) => id !== null && Number.isSafeInteger(id) && id > 0;
+  const { origin, assessment_state: state, count, documents } = evidence;
+  if (
+    !["captured", "no_score", "reconstructed"].includes(origin) ||
+    !Number.isSafeInteger(count) || count < 0 ||
+    (origin === "captured"
+      ? !state || !["matches", "modified", "deleted"].includes(state)
+      : state !== null) ||
+    (documents !== null && (
+      origin !== "captured" || !Array.isArray(documents) ||
+      documents.some((doc) => !doc || !positiveId(doc.id) || typeof doc.still_linked !== "boolean")
+    ))
+  ) return false;
+
+  if (count === 0) {
+    return origin !== "captured" && evidence.assessment_id === null && evidence.score === null;
+  }
+  return origin !== "no_score" &&
+    positiveId(evidence.assessment_id) &&
+    (evidence.assessment_event_id === null || positiveId(evidence.assessment_event_id)) &&
+    typeof evidence.instrument === "string" && !!evidence.instrument.trim() &&
+    typeof evidence.assessed_at === "string" && !!evidence.assessed_at.trim() &&
+    [evidence.instrument_version, evidence.scoring_method].every((v) => v === null || typeof v === "string") &&
+    (evidence.source === null || ["manual", "imported", "timeline", "other"].includes(evidence.source)) &&
+    evidence.age_days !== null && Number.isSafeInteger(evidence.age_days) && evidence.age_days >= 0 &&
+    [evidence.score, evidence.minimum, evidence.maximum].every(Number.isFinite) &&
+    typeof evidence.previous_score_calculated === "boolean" &&
+    (evidence.matching_time_count === null ||
+      (positiveId(evidence.matching_time_count) && evidence.matching_time_count <= count)) &&
+    (count === 1
+      ? evidence.previous_score === null && evidence.change === null && evidence.trend === null
+      : Number.isFinite(evidence.previous_score) && Number.isFinite(evidence.change) &&
+        evidence.trend !== null && ["increasing", "decreasing", "stable"].includes(evidence.trend));
+}
+
 export interface AuthDecisionSnapshot {
+  clinical_evidence?: DecisionClinicalEvidence | null;
   id: number;
   auth_id: number;
   auth_event_id: number | null;
@@ -80,6 +140,10 @@ export async function fetchAuthDecisionSnapshots(
       seenIds.has(snapshot.id)
     ) {
       throw new Error("Invalid decision history response.");
+    }
+    if (snapshot.clinical_evidence != null && !validEvidence(snapshot.clinical_evidence)) {
+      // Keep the decision visible without presenting an invalid score as historical evidence.
+      snapshot.clinical_evidence = null;
     }
     seenIds.add(snapshot.id);
   }

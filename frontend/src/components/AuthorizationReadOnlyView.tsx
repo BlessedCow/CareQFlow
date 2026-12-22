@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { AuthEvent } from "../api/authEvents";
 import type { AuthRequest } from "../types/auth";
 import { AuthorizationRecordTabs } from "./authorizations/AuthorizationRecordTabs";
@@ -57,6 +58,7 @@ export function AuthorizationReadOnlyView({
   onEdit,
   onManageDenialFollowUp,
 }: AuthorizationReadOnlyViewProps) {
+  const [evidenceRevision, setEvidenceRevision] = useState(0);
   const canEdit = canEditRecord && !auth.isVoided;
   const recordEvents = events.filter(
     (event) => String(event.authId) === auth.id
@@ -161,6 +163,7 @@ export function AuthorizationReadOnlyView({
             canManage={canEdit}
             events={recordEvents}
             active={active}
+            onRecordsChanged={() => setEvidenceRevision((value) => value + 1)}
             pdfViewingAllowed={pdfViewingAllowed}
           />
         ),
@@ -173,6 +176,7 @@ export function AuthorizationReadOnlyView({
         ),
         decisions: (
           <DecisionHistorySection
+            key={evidenceRevision}
             authId={auth.id}
             darkMode={darkMode}
             workflowViewMode={workflowViewMode}

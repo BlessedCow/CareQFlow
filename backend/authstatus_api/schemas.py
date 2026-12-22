@@ -673,8 +673,44 @@ class AuthDecisionSnapshotRecord(AuthDecisionSnapshotBase):
     updated_at: str
 
 
+class DecisionDocumentReference(BaseModel):
+    id: int = Field(gt=0)
+    still_linked: bool
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class DecisionClinicalEvidence(BaseModel):
+    origin: Literal["captured", "no_score", "reconstructed"]
+    assessment_state: Literal["matches", "modified", "deleted"] | None
+    assessment_id: int | None
+    assessment_event_id: int | None
+    source: Literal["manual", "imported", "timeline", "other"] | None
+    assessed_at: str | None
+    instrument: str | None
+    instrument_version: str | None
+    scoring_method: str | None
+    score: float | None
+    age_days: int | None
+    previous_score: float | None
+    previous_score_calculated: bool
+    change: float | None
+    trend: Literal["increasing", "decreasing", "stable"] | None
+    count: int = Field(ge=0)
+    minimum: float | None
+    maximum: float | None
+    matching_time_count: int | None
+    documents: list[DecisionDocumentReference] | None
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class AuthDecisionHistoryRecord(AuthDecisionSnapshotRecord):
+    clinical_evidence: DecisionClinicalEvidence | None
+
+
 class AuthDecisionSnapshotListResponse(BaseModel):
-    snapshots: list[AuthDecisionSnapshotRecord]
+    snapshots: list[AuthDecisionHistoryRecord]
 
 
 class AuthVoidRequest(BaseModel):

@@ -73,6 +73,7 @@ from authstatus_api.schemas import (
     AssessmentDocumentListResponse,
     AssessmentDocumentRecord,
     AuthCreate,
+    AuthDecisionHistoryRecord,
     AuthDecisionSnapshotCreate,
     AuthDecisionSnapshotListResponse,
     AuthDecisionSnapshotRecord,
@@ -1461,7 +1462,7 @@ def read_auth_decision_snapshots(
     )
 
     return AuthDecisionSnapshotListResponse(
-        snapshots=[AuthDecisionSnapshotRecord(**snapshot) for snapshot in snapshots]
+        snapshots=[AuthDecisionHistoryRecord(**snapshot) for snapshot in snapshots]
     )
 
 

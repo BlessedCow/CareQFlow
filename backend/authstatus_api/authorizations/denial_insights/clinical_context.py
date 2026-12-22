@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
@@ -159,7 +160,15 @@ def _derive_context(
 
     selected = latest or {}
     source = selected.get("source")
+    matching_time_count = None
+    if latest:
+        latest_time = _parse_timestamp(latest["assessed_at"])
+        matching_time_count = sum(
+            _parse_timestamp(item["assessed_at"]) == latest_time for item in history
+        )
     return {
+        "previous_score": history[-2]["score"] if len(history) >= 2 else None,
+        "matching_time_count": matching_time_count,
         "assessment_id": selected.get("id"),
         "assessment_event_id": selected.get("auth_event_id"),
         "assessment_source": source if source in {None, "manual", "imported", "timeline"} else "other",
@@ -190,6 +199,17 @@ def capture_snapshot_clinical_context(conn: Any, snapshot_id: int) -> None:
     auth_id = int(row["auth_id"])
     assessments = _load_scored_assessments(conn, [auth_id])
     context = _derive_context(dict(row), assessments.get(auth_id, []))
+    context["document_ids_json"] = None
+    if context["assessment_id"] is not None:
+        documents = conn.execute(
+            """
+            SELECT id FROM auth_documents
+            WHERE auth_id = ? AND assessment_id = ? AND document_type = 'clinical_assessment'
+            ORDER BY id
+            """,
+            (auth_id, context["assessment_id"]),
+        )
+        context["document_ids_json"] = json.dumps([document["id"] for document in documents])
     conn.execute(
         """
         INSERT INTO decision_clinical_context (
@@ -197,17 +217,41 @@ def capture_snapshot_clinical_context(conn: Any, snapshot_id: int) -> None:
             assessed_at, assessment_updated_at, instrument_version, scoring_method,
             clinical_instrument, clinical_latest_score, clinical_score_age_days,
             clinical_score_change, clinical_score_trend, clinical_assessment_count,
-            clinical_min_score, clinical_max_score
+            clinical_min_score, clinical_max_score,
+            previous_score, matching_time_count, document_ids_json
         ) VALUES (
             :snapshot_id, :assessment_id, :assessment_event_id, :assessment_source,
             :assessed_at, :assessment_updated_at, :instrument_version, :scoring_method,
             :clinical_instrument, :clinical_latest_score, :clinical_score_age_days,
             :clinical_score_change, :clinical_score_trend, :clinical_assessment_count,
-            :clinical_min_score, :clinical_max_score
+            :clinical_min_score, :clinical_max_score,
+            :previous_score, :matching_time_count, :document_ids_json
         )
         """,
         {"snapshot_id": snapshot_id, **context},
     )
+
+
+def reconstruct_decision_contexts(
+    conn: Any,
+    auth_id: int,
+    snapshots: list[dict[str, Any]],
+) -> dict[int, dict[str, Any]]:
+    if not snapshots:
+        return {}
+    try:
+        assessments = _load_scored_assessments(conn, [auth_id]).get(auth_id, [])
+    except (ValueError, OverflowError):
+        return {}
+
+    contexts = {}
+    for snapshot in snapshots:
+        try:
+            contexts[snapshot["id"]] = _derive_context(snapshot, assessments)
+        except (ValueError, OverflowError):
+            # Unusable historical timestamps must not hide the rest of the decision chain.
+            continue
+    return contexts
 
 
 def _load_captured_contexts(

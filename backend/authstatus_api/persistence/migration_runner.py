@@ -32,6 +32,7 @@ from authstatus_api.persistence.migration_steps.authorizations import (
     create_clinical_assessments_table,
 )
 from authstatus_api.persistence.migration_steps.decision_clinical_context import (
+    add_decision_evidence_details,
     create_decision_clinical_context_table,
 )
 from authstatus_api.persistence.migration_steps.governance import (
@@ -238,6 +239,10 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(
         migration_id="0022_decision_clinical_context",
         apply=create_decision_clinical_context_table,
+    ),
+    Migration(
+        migration_id="0023_decision_evidence_details",
+        apply=add_decision_evidence_details,
     ),
 )
 
