@@ -187,6 +187,7 @@ def test_list_decision_snapshots_endpoint(client, auth_headers):
 
     assert response.status_code == 200
     assert len(response.json()["snapshots"]) == 1
+    assert "Requested days missing or zero" in response.json()["snapshots"][0]["quality_issues"]
 
 
 def test_snapshot_evidence_is_read_only_and_excluded_from_audit_metadata(client, auth_headers):
@@ -485,3 +486,22 @@ def test_voided_auth_snapshot_creation_returns_conflict(
         ).fetchone()[0]
 
     assert count == 0
+
+
+def test_negative_snapshot_days_are_rejected_before_persistence(client, auth_headers):
+    auth_id = _create_auth(client, auth_headers)
+    path = f"/api/auths/{auth_id}/decision-snapshots"
+    response = client.post(
+        path,
+        headers=auth_headers,
+        json={
+            "facility": "Facility A",
+            "loc": "RTC",
+            "auth_type": "Concurrent",
+            "outcome": "Denied",
+            "decision_at": "2025-02-01",
+            "denied_days": -1,
+        },
+    )
+    assert response.status_code == 422
+    assert client.get(path, headers=auth_headers).json()["snapshots"] == []

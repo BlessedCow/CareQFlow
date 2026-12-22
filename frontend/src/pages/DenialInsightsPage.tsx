@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   fetchDenialInsights,
+  type ComparisonAxis,
   type DenialInsightsDimension,
   type DenialInsightsResponse,
 } from "../api/denialInsights";
@@ -12,6 +13,7 @@ import { Button } from "../components/ui/Button";
 import { Notice } from "../components/ui/Notice";
 import { SelectField } from "../components/ui/SelectField";
 import { getPatternRows, type PatternSort } from "./denialInsights/patternRows";
+import { ComparisonPanel, QualitySummary } from "./denialInsights/ComparisonPanel";
 import { OutcomeMetricsSections } from "./denialInsights/OutcomeMetricsSections";
 
 interface DenialInsightsPageProps {
@@ -125,6 +127,7 @@ export function DenialInsightsPage({
   const [dimensions, setDimensions] = useState<DenialInsightsDimension[]>([
     "insurance",
   ]);
+  const [compareBy, setCompareBy] = useState<ComparisonAxis | "">("");
   const [dateRange, setDateRange] = useState<DateRange>("all");
   const requestGeneration = useRef(0);
   const activeRequest = useRef<AbortController | null>(null);
@@ -174,6 +177,7 @@ export function DenialInsightsPage({
     try {
       const response = await fetchDenialInsights({
         dimensions,
+        ...(compareBy ? { compare_by: compareBy } : {}),
         ...(bounds ? { start_at: bounds.start, end_at: bounds.end } : {}),
         ...(canShowEvidenceCalculation && showEvidenceCalculation
           ? {
@@ -193,7 +197,7 @@ export function DenialInsightsPage({
     } finally {
       if (generation === requestGeneration.current) { activeRequest.current = null; setIsLoading(false); }
     }
-  }, [dimensions, dateRange, canShowEvidenceCalculation, showEvidenceCalculation]);
+  }, [dimensions, compareBy, dateRange, canShowEvidenceCalculation, showEvidenceCalculation]);
 
   useEffect(() => {
     void loadInsights();
@@ -222,7 +226,20 @@ export function DenialInsightsPage({
           <div>
             <DateRangeControl value={dateRange} onChange={setDateRange} label="Decision date range" />
             <p className="mt-2 text-xs text-[color:var(--cqf-text-secondary)]">Filters recorded decision dates and their associated follow-ups.</p>
-            <Button className="mt-2" onClick={() => { setDimensions(["insurance"]); setDateRange("all"); setSearch(""); setSort("default"); setFlaggedOnly(false); setShowEvidenceCalculation(false); setPage(1); }}>Reset analysis</Button>
+            <div className="mt-3">
+              <SelectField
+                label="Compare by"
+                value={compareBy}
+                onChange={(event) => setCompareBy(event.target.value as ComparisonAxis | "")}
+              >
+                <option value="">Off</option>
+                <option value="payer">Payer</option>
+                <option value="plan">Plans within payer</option>
+                <option value="facility">Facility</option>
+                <option value="payer_facility">Facilities within payer</option>
+              </SelectField>
+            </div>
+            <Button className="mt-2" onClick={() => { setCompareBy(""); setDimensions(["insurance"]); setDateRange("all"); setSearch(""); setSort("default"); setFlaggedOnly(false); setShowEvidenceCalculation(false); setPage(1); }}>Reset analysis</Button>
           </div>
           <div>
             <div className="flex justify-between gap-2 text-xs font-medium"><span>Group by</span><span>{dimensions.length} of 5 selected</span></div>
@@ -284,6 +301,10 @@ export function DenialInsightsPage({
             ))}
           </section>
 
+          {result.quality && <QualitySummary quality={result.quality} />}
+          {compareBy && result.comparisons && (
+            <ComparisonPanel axis={compareBy} rows={result.comparisons} />
+          )}
           <OutcomeMetricsSections
             darkMode={darkMode}
             followUpMetrics={result.follow_up_metrics}

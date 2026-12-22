@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from authstatus_api.authorizations.denial_insights.comparisons import ComparisonAxis
 from authstatus_api.authorizations.denial_insights.repository import (
     InvalidDenialInsightsFilterError,
     build_denial_insights,
@@ -43,6 +44,7 @@ class DenialInsightsThresholdsRequest(BaseModel):
 
 
 class DenialInsightsQueryRequest(BaseModel):
+    compare_by: ComparisonAxis | None = None
     dimensions: list[str] = Field(default_factory=list)
     filters: dict[str, str] = Field(default_factory=dict)
     baseline_filters: dict[str, str] = Field(default_factory=dict)
@@ -65,6 +67,8 @@ class DenialInsightsResponse(BaseModel):
     start_at: str | None
     end_at: str | None
     summary: dict[str, Any]
+    quality: dict[str, Any]
+    comparisons: list[dict[str, Any]] | None
     follow_up_metrics: dict[str, dict[str, Any]]
     retro_root_metrics: dict[str, Any]
     baseline: dict[str, Any]
@@ -101,6 +105,7 @@ def query_denial_insights(
     try:
         result = build_denial_insights(
             dimensions=payload.dimensions,
+            compare_by=payload.compare_by,
             start_at=payload.start_at,
             end_at=payload.end_at,
             filters=payload.filters,

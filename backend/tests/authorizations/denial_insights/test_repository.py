@@ -586,9 +586,13 @@ def test_build_denial_insights_reports_p2p_follow_up_metrics():
 
     result = build_denial_insights(
         dimensions=["insurance"],
+        compare_by="payer",
     )
 
     p2p = result["follow_up_metrics"]["p2p"]
+    assert len(result["comparisons"]) == 1
+    assert result["comparisons"][0]["follow_ups"]["p2p"] == p2p
+    assert result["quality"]["decision_count"] == 3
 
     assert p2p["eligible_count"] == 3
     assert p2p["initiated_count"] == 3
@@ -666,6 +670,9 @@ def test_denial_insights_excludes_voided_root_decisions():
 
     assert len(snapshots) == 1
     assert snapshots[0]["id"] == active["id"]
+    result = build_denial_insights(dimensions=["loc"], compare_by="payer")
+    assert result["quality"]["decision_count"] == 1
+    assert [row["names"] for row in result["comparisons"]] == [["Payer A"]]
 
 
 def test_denial_insights_excludes_voided_retro_roots():

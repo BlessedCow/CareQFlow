@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from authstatus_api.authorizations.data_quality import quality_summary, review_decisions
 from authstatus_api.authorizations.denial_insights.aggregation import (
     add_sample_states,
     classify_decision,
@@ -13,6 +14,7 @@ from authstatus_api.authorizations.denial_insights.aggregation import (
 from authstatus_api.authorizations.denial_insights.clinical_context import (
     enrich_snapshots_with_clinical_context,
 )
+from authstatus_api.authorizations.denial_insights.comparisons import ComparisonAxis, build_comparisons
 from authstatus_api.authorizations.denial_insights.evidence import (
     calculate_evidence_strength,
 )
@@ -389,7 +391,8 @@ def _follow_up_is_successful(
 
 def _build_follow_up_metrics(
     records: list[dict[str, Any]],
-) -> dict[str, dict[str, Any]]:
+) -> tuple[dict[str, dict[str, Any]], dict[int, dict[str, dict[str, Any]]]]:
+    by_root = {}
     roots = [
         record
         for record in records
@@ -519,13 +522,15 @@ def _build_follow_up_metrics(
             }
         )
 
+        by_root[root_snapshot_id] = {kind: entries[-1] for kind, entries in cases.items()}
+
     return {
         review_type: summarize_follow_up_cases(
             review_cases,
             review_type=review_type,
         )
         for review_type, review_cases in cases.items()
-    }
+    }, by_root
 
 
 def build_denial_insights(
@@ -539,23 +544,26 @@ def build_denial_insights(
     standard_minimum: int = 20,
     rule_thresholds: RuleThresholds | None = None,
     include_evidence_calculation: bool = False,
+    compare_by: ComparisonAxis | None = None,
 ) -> dict[str, Any]:
-    records = enrich_snapshots_with_clinical_context(
-        list_decision_snapshots(
-            start_at=start_at,
-            end_at=end_at,
-            filters=filters,
-        )
-    )
+    snapshots = list_decision_snapshots(start_at=start_at, end_at=end_at, filters=filters)
+    records = review_decisions(enrich_snapshots_with_clinical_context(snapshots))
 
-    baseline_records = enrich_snapshots_with_clinical_context(
-        list_decision_snapshots(
-            start_at=start_at,
-            end_at=end_at,
-            filters=baseline_filters,
-        )
+    baseline_records = (
+        records
+        if (filters or {}) == (baseline_filters or {})
+        else list_decision_snapshots(start_at=start_at, end_at=end_at, filters=baseline_filters)
     )
-    follow_up_metrics = _build_follow_up_metrics(records)
+    follow_up_metrics, by_root = _build_follow_up_metrics(records)
+    comparisons = None
+    if compare_by is not None:
+        comparisons = build_comparisons(
+            records,
+            compare_by,
+            by_root,
+            preliminary_minimum=preliminary_minimum,
+            standard_minimum=standard_minimum,
+        )
 
     retro_root_records = list_retro_root_snapshots(
         start_at=start_at,
@@ -611,6 +619,8 @@ def build_denial_insights(
         "start_at": start_at,
         "end_at": end_at,
         "summary": summarize_decisions(records),
+        "quality": quality_summary(records),
+        "comparisons": comparisons,
         "follow_up_metrics": follow_up_metrics,
         "retro_root_metrics": retro_root_metrics,
         "baseline": baseline,

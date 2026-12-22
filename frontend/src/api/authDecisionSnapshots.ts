@@ -60,6 +60,7 @@ function validEvidence(evidence: DecisionClinicalEvidence): boolean {
 }
 
 export interface AuthDecisionSnapshot {
+  quality_issues?: string[];
   clinical_evidence?: DecisionClinicalEvidence | null;
   id: number;
   auth_id: number;

@@ -158,6 +158,7 @@ def evaluate_denial_pattern(
         "dimensions": dict(group.get("dimensions") or {}),
         "decision_count": decision_count,
         "baseline_decision_count": baseline_count,
+        "baseline_classified_count": baseline_classified_count,
         "observed_denial_rate": observed_rate,
         "baseline_denial_rate": baseline_rate,
         "absolute_rate_difference": absolute_difference,

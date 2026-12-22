@@ -287,6 +287,14 @@ describe("Clinical assessment management", () => {
     expect(mockList).toHaveBeenLastCalledWith("43", expect.any(AbortSignal));
   });
 
+  it("shows assessment checks in read-only history", async () => {
+    mockList.mockResolvedValue([{ ...record, quality_issues: ["Possible duplicate assessment"] }]);
+    render(<ClinicalAssessmentsSection authId="42" canManage={false} />);
+    fireEvent.click(await screen.findByText("Data quality checks (1)"));
+    expect(screen.getByText("Possible duplicate assessment")).toBeVisible();
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
   it("removes modification controls and an open draft when management permission is removed", async () => {
     mockList.mockResolvedValue([record]);
     const { rerender } = render(

@@ -118,7 +118,43 @@ export interface DenialInsightsEvaluation {
   evidence_strength: EvidenceStrength;
 }
 
+export type ComparisonAxis = "payer" | "plan" | "facility" | "payer_facility";
+
+export interface DecisionQuality {
+  decision_count: number;
+  flagged_count: number;
+  issues: Record<string, number>;
+  evidence: Record<string, number>;
+}
+
+export interface DecisionComparison {
+  names: string[];
+  review: string;
+  loc: string;
+  summary: DenialInsightsSummary;
+  classified_count: number;
+  sample_state: string;
+  interval: [number, number] | null;
+  peer_count: number;
+  peer_denied: number;
+  peer_rate: number | null;
+  difference_points: number | null;
+  denial_categories: Record<string, number>;
+  duration: {
+    valid_count: number;
+    grant_count: number;
+    requested_days: number;
+    approved_days: number;
+    denied_days: number;
+    mean_granted_days: number | null;
+  };
+  quality: DecisionQuality;
+  follow_ups: Pick<DenialInsightsFollowUpMetrics, "p2p" | "appeal">;
+}
+
 export interface DenialInsightsResponse {
+  quality?: DecisionQuality;
+  comparisons?: DecisionComparison[] | null;
   dimensions: string[];
   filters: Record<string, string>;
   baseline_filters: Record<string, string>;
@@ -133,6 +169,7 @@ export interface DenialInsightsResponse {
 }
 
 export interface DenialInsightsQuery {
+  compare_by?: ComparisonAxis;
   dimensions: DenialInsightsDimension[];
   filters?: Record<string, string>;
   baseline_filters?: Record<string, string>;

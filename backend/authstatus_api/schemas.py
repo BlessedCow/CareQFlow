@@ -626,8 +626,12 @@ class ClinicalAssessmentRecord(ClinicalAssessmentBase):
     updated_at: str
 
 
+class ClinicalAssessmentHistoryRecord(ClinicalAssessmentRecord):
+    quality_issues: list[str] = Field(default_factory=list)
+
+
 class ClinicalAssessmentListResponse(BaseModel):
-    assessments: list[ClinicalAssessmentRecord]
+    assessments: list[ClinicalAssessmentHistoryRecord]
 
 
 class AuthDecisionSnapshotBase(BaseModel):
@@ -663,7 +667,11 @@ class AuthDecisionSnapshotBase(BaseModel):
 
 
 class AuthDecisionSnapshotCreate(AuthDecisionSnapshotBase):
-    pass
+    requested_days: int = Field(default=0, ge=0)
+    approved_days: int = Field(default=0, ge=0)
+    denied_days: int = Field(default=0, ge=0)
+    days_at_current_loc: int | None = Field(default=None, ge=0)
+    total_treatment_days: int | None = Field(default=None, ge=0)
 
 
 class AuthDecisionSnapshotRecord(AuthDecisionSnapshotBase):
@@ -706,6 +714,7 @@ class DecisionClinicalEvidence(BaseModel):
 
 
 class AuthDecisionHistoryRecord(AuthDecisionSnapshotRecord):
+    quality_issues: list[str] = Field(default_factory=list)
     clinical_evidence: DecisionClinicalEvidence | None
 
 

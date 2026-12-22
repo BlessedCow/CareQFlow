@@ -1129,7 +1129,14 @@ def test_structured_assessment_update_rolls_back_on_audit_failure(
     response = client.get(path, headers=auth_headers)
 
     assert response.status_code == 200
-    assert response.json()["assessments"] == [assessment]
+    assert response.json()["assessments"] == [
+        {
+            **assessment,
+            "quality_issues": [
+                "Unregistered instrument. Score range cannot be verified",
+            ],
+        }
+    ]
 
 
 def test_instrument_catalog_exposes_structured_result_definitions(
@@ -1353,10 +1360,19 @@ def test_existing_assessment_is_preserved_after_admission_date_is_recorded(
     )
 
     assert response.status_code == 200
-    assert response.json()["assessments"] == [assessment]
+    assert response.json()["assessments"] == [
+        {
+            **assessment,
+            "quality_issues": [
+                "Pre-admission assessment has no linked PDF",
+            ],
+        }
+    ]
 
 
-def _pre_admission_upload(client, auth_headers, *, pdf_bytes=b"%PDF-1.7\nsynthetic evidence"):
+def _pre_admission_upload(
+    client, auth_headers, *, pdf_bytes=b"%PDF-1.7\nsynthetic evidence"
+):
     from base64 import b64encode
 
     auth_id = _create_auth(client, auth_headers)
@@ -1380,9 +1396,7 @@ def _pre_admission_upload(client, auth_headers, *, pdf_bytes=b"%PDF-1.7\nsynthet
 def test_pre_admission_assessment_with_document(client, auth_headers):
     auth_id, path, upload = _pre_admission_upload(client, auth_headers)
 
-    response = client.post(
-        f"{path}/with-document", json=upload, headers=auth_headers
-    )
+    response = client.post(f"{path}/with-document", json=upload, headers=auth_headers)
     assert response.status_code == 201
     assert response.headers["cache-control"] == "no-store, private"
 
@@ -1402,13 +1416,11 @@ def test_pre_admission_assessment_with_document(client, auth_headers):
         assert bytes(row["encrypted_pdf"]).startswith(b"enc:")
         assert b"synthetic evidence" not in bytes(row["encrypted_pdf"])
 
-        audits = conn.execute(
-            """
+        audits = conn.execute("""
             SELECT action, metadata FROM audit_events
             WHERE action IN ('clinical_assessment.create', 'clinical_assessment_document.create')
             ORDER BY id
-            """
-        ).fetchall()
+            """).fetchall()
 
     assert [row["action"] for row in audits] == [
         "clinical_assessment.create",
@@ -1419,14 +1431,20 @@ def test_pre_admission_assessment_with_document(client, auth_headers):
         assert "pdf_base64" not in row["metadata"]
 
 
-@pytest.mark.parametrize("failure", ["invalid_pdf", "invalid_base64", "future", "quota"])
+@pytest.mark.parametrize(
+    "failure", ["invalid_pdf", "invalid_base64", "future", "quota"]
+)
 def test_assessment_upload_rejection_leaves_no_assessment_or_document(
     client, auth_headers, monkeypatch, failure
 ):
     auth_id, path, upload = _pre_admission_upload(
         client,
         auth_headers,
-        pdf_bytes=b"not a PDF" if failure == "invalid_pdf" else b"%PDF-1.7\nsynthetic evidence",
+        pdf_bytes=(
+            b"not a PDF"
+            if failure == "invalid_pdf"
+            else b"%PDF-1.7\nsynthetic evidence"
+        ),
     )
 
     expected_status = 422
@@ -1441,9 +1459,7 @@ def test_assessment_upload_rejection_leaves_no_assessment_or_document(
         )
         expected_status = 413
 
-    response = client.post(
-        f"{path}/with-document", json=upload, headers=auth_headers
-    )
+    response = client.post(f"{path}/with-document", json=upload, headers=auth_headers)
 
     assert response.status_code == expected_status
     assert response.headers["cache-control"] == "no-store, private"
@@ -1459,9 +1475,7 @@ def test_assessment_upload_rejection_leaves_no_assessment_or_document(
 def test_pre_admission_last_document_is_protected(client, auth_headers):
     _, path, upload = _pre_admission_upload(client, auth_headers)
 
-    created = client.post(
-        f"{path}/with-document", json=upload, headers=auth_headers
-    )
+    created = client.post(f"{path}/with-document", json=upload, headers=auth_headers)
     assert created.status_code == 201
     assessment_path = f"{path}/{created.json()['id']}"
     documents_path = f"{assessment_path}/documents"
@@ -1469,24 +1483,33 @@ def test_pre_admission_last_document_is_protected(client, auth_headers):
     second = _upload_assessment_document(client, auth_headers, documents_path)
     assert second.status_code == 201
 
-    assert client.delete(
-        f"{documents_path}/{second.json()['id']}", headers=auth_headers
-    ).status_code == 200
+    assert (
+        client.delete(
+            f"{documents_path}/{second.json()['id']}", headers=auth_headers
+        ).status_code
+        == 200
+    )
 
-    assert client.delete(
-        f"{documents_path}/{first['id']}", headers=auth_headers
-    ).status_code == 409
+    assert (
+        client.delete(
+            f"{documents_path}/{first['id']}", headers=auth_headers
+        ).status_code
+        == 409
+    )
 
     assert client.get(documents_path, headers=auth_headers).json() == {
         "documents": [first]
     }
 
     assert client.delete(assessment_path, headers=auth_headers).status_code == 409
-    assert client.delete(
-        assessment_path,
-        params={"delete_documents": "true"},
-        headers=auth_headers,
-    ).status_code == 200
+    assert (
+        client.delete(
+            assessment_path,
+            params={"delete_documents": "true"},
+            headers=auth_headers,
+        ).status_code
+        == 200
+    )
 
     assert client.get(path, headers=auth_headers).json() == {"assessments": []}
 
@@ -1495,9 +1518,7 @@ def test_date_correction_before_admission_with_existing_pdf(client, auth_headers
     _, path, upload = _pre_admission_upload(client, auth_headers)
     upload["assessment"]["assessed_at"] = "2026-01-03"
 
-    created = client.post(
-        f"{path}/with-document", json=upload, headers=auth_headers
-    )
+    created = client.post(f"{path}/with-document", json=upload, headers=auth_headers)
     assert created.status_code == 201
     assessment_path = f"{path}/{created.json()['id']}"
 
@@ -1544,6 +1565,9 @@ def test_assessment_upload_requires_authentication_and_csrf(client, auth_headers
     _, path, upload = _pre_admission_upload(client, auth_headers)
     assert client.post(f"{path}/with-document", json=upload).status_code == 403
     client.cookies.clear()
-    assert client.post(
-        f"{path}/with-document", json=upload, headers=auth_headers
-    ).status_code == 401
+    assert (
+        client.post(
+            f"{path}/with-document", json=upload, headers=auth_headers
+        ).status_code
+        == 401
+    )

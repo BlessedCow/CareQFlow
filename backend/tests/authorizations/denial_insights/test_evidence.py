@@ -117,7 +117,7 @@ def test_admin_calculation_can_include_component_math():
 
     calculation = result["calculation"]
 
-    assert calculation["version"] == "1.0"
+    assert calculation["version"] == "1.1"
 
     assert calculation["sample_strength"]["maximum_points"] == 40.0
     assert calculation["baseline_separation"]["maximum_points"] == 30.0
@@ -211,3 +211,17 @@ def test_unknown_dimension_reduces_completeness():
         complete["calculation"]["data_completeness"]["points"]
         > incomplete["calculation"]["data_completeness"]["points"]
     )
+
+
+def test_confidence_and_caps_use_classified_decisions_on_both_sides():
+    evaluation = _evaluation(baseline_decisions=100, absolute_difference=0.5)
+    evaluation["baseline_classified_count"] = 4
+    result = calculate_evidence_strength(
+        _group(decisions=100, denied=5, unclassified=90),
+        evaluation,
+        dimensions=["insurance"],
+    )
+    assert result["sample_size"] == 10
+    assert result["baseline_sample_size"] == 4
+    assert result["score"] <= 24
+    assert result["wilson_95_interval"] == {"lower": 0.2366, "upper": 0.7634}

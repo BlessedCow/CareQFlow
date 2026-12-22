@@ -266,7 +266,8 @@ def _load_captured_contexts(
         query = f"""
             SELECT s.auth_id, c.snapshot_id, c.clinical_instrument, c.clinical_latest_score,
                    c.clinical_score_age_days, c.clinical_score_change, c.clinical_score_trend,
-                   c.clinical_assessment_count, c.clinical_min_score, c.clinical_max_score
+                   c.clinical_assessment_count, c.clinical_min_score, c.clinical_max_score,
+                   c.matching_time_count
             FROM decision_clinical_context AS c
             JOIN auth_decision_snapshots AS s ON s.id = c.snapshot_id
             WHERE c.snapshot_id IN ({placeholders})
@@ -294,8 +295,12 @@ def enrich_snapshots_with_clinical_context(
     for snapshot, key in zip(snapshots, keys, strict=True):
         context = captured.get(key)
         if context is None:
-            context = _derive_context(snapshot, assessments.get(key[0], []))
-            origin = "Reconstructed from current records"
+            try:
+                context = _derive_context(snapshot, assessments.get(key[0], []))
+                origin = "Reconstructed from current records"
+            except (ValueError, OverflowError):
+                context = {}
+                origin = "Evidence unavailable"
         elif context["clinical_assessment_count"] == 0:
             origin = "No eligible score at capture"
         else:
@@ -303,6 +308,7 @@ def enrich_snapshots_with_clinical_context(
 
         enriched = dict(snapshot)
         enriched["clinical_context_origin"] = origin
+        enriched["matching_time_count"] = context.get("matching_time_count")
         enriched.update({name: value for name, value in context.items() if name.startswith("clinical_")})
         results.append(enriched)
 

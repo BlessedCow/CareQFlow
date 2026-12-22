@@ -1,3 +1,4 @@
+import { DataQualityIssues } from "./authorizations/DataQualityIssues";
 import { useEffect, useMemo, useState } from "react";
 
 import {
@@ -333,6 +334,7 @@ function DecisionRow({ snapshot, group, detailed }: { snapshot: AuthDecisionSnap
           Reviewed services: {formatDateOnly(snapshot.reviewed_from)} to {formatDateOnly(snapshot.reviewed_to)} · {formatValue(snapshot.reviewed_loc)}
         </p>
       )}
+      <DataQualityIssues issues={snapshot.quality_issues} />
       <ClinicalEvidenceDetails snapshot={snapshot} />
       {detailed && <DecisionDetails snapshot={snapshot} />}
     </li>

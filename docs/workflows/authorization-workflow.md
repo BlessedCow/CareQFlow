@@ -393,13 +393,14 @@ A calculated previous score comes from the saved score minus the recorded change
 
 **Supporting PDFs at capture** lists the document IDs linked to the selected assessment when the snapshot was saved. Match each number to the PDF in **Clinical Assessments**. A later attachment does not become part of a saved decision. A removed attachment retains its historical reference without retaining a copy of the file. Older captures without document history show that the links were not recorded. The entry source describes how the assessment was entered. An imported source alone does not identify a specific PDF.
 
-In **Denial Insights**, expand **Clinical assessment dimensions** and select **Clinical Score Origin** to distinguish three cases.
+In **Denial Insights**, expand **Clinical assessment dimensions** and select **Clinical Score Origin** to distinguish the following cases.
 
 | Origin | Meaning |
 | --- | --- |
 | Captured with decision | The snapshot retains the score and summary even if someone later corrects or deletes the assessment. |
 | No eligible score at capture | No eligible numeric score was available. Adding a backdated score later leaves this snapshot unchanged. |
 | Reconstructed from current records | The decision has no saved score summary. Results come from the current assessment history and can change with edits. |
+| Evidence unavailable | A historical date prevented reconstruction. The decision remains in the results. |
 
 A snapshot records what was available in CareQFlow when someone saved the decision. It does not establish which records the payer received or reviewed. The summary excludes PDF contents, notes and assessments that have only component results.
 
@@ -580,3 +581,56 @@ Check active filters, selected dashboard items, legacy values, and whether both 
 ### Calendar date appears wrong
 
 Review the requested review date, time zone, edit history, and timeline events before changing the record.
+
+## Reviewing data quality
+
+Open **Data quality checks** on a record to see the fields that need review.
+
+- **Authorization information** checks missing payer, facility and level of care, calendar dates,
+  reversed periods, excess day allocations and incomplete follow-up decisions.
+- **Clinical Assessments** checks historical results against the current instrument catalog and
+  checks for missing pre-admission documentation. An unregistered instrument requires manual review.
+  Possible duplicates share an instrument, version, scoring method and time. Date-only records
+  remain distinct from timed records. Offset timestamps are compared in UTC.
+- **Decision History** checks snapshot fields, denial details, day allocations, treatment duration,
+  review dates, follow-up links and clinical evidence. It also shows changes to source assessments and
+  document links. Check the source before correcting an entry. Historical snapshots remain intact.
+
+New decision snapshots reject negative day counts. Other findings are advisory. A repeated decision
+can be legitimate. CareQFlow flags matching authorization, event, review, level of care, outcome and
+time within the selected population without deleting or merging records.
+
+## Comparing payers and facilities
+
+In **Denial Insights**, select a decision date range and expand **Data quality** to review snapshot
+checks and clinical evidence coverage. Each flagged decision contributes once to the total. Individual
+checks overlap. The summary covers original and legacy decisions for nonvoided records.
+Standalone retrospective reviews and follow-ups have separate metrics. Current document links and
+source corrections are checked only in the individual history.
+
+Choose **Compare by** to open a comparison alongside the existing grouped results.
+
+| Selection | Peer population at the same review type and level of care |
+| --- | --- |
+| Payer | Other known payers |
+| Facility | Other known facilities across payers |
+| Plans within payer | Other plans from the same payer |
+| Facilities within payer | Other facilities with the same payer |
+
+Comparisons ignore differences in case and repeated whitespace. Unknown groups remain visible and
+do not contribute to peer rates. Search and sorting change only the displayed rows. The peer rate
+pools classified decisions from the other matching groups. The difference is the selected group's
+denial rate minus that peer rate in percentage points. Each side needs at least five classified
+decisions by default. Samples of five through nineteen are preliminary. Differences are descriptive
+and can reflect differences in case mix.
+
+- Full denials and partial decisions both count toward the adverse rate. Only full denials count
+  toward the denial rate and denial category totals. Unclassified outcomes are excluded from both
+  rate denominators. Evidence calculation version 1.1 also excludes unclassified outcomes from
+  the Wilson interval and evidence sample sizes. They still reduce the completeness score.
+- **Outcomes, days and data quality** shows the number of decisions with consistent day counts.
+  Duration totals use only that subset. Mean days granted divides approved days by decisions
+  with positive grants. The resulting mean measures recorded authorization days.
+- Peer-to-peer and appeal results follow the original adverse decision. The overturn rate divides
+  explicit overturns by eligible resolved reviews. Pending reviews and approvals are shown separately.
+  A missing rate means the comparison lacks eligible data or falls below its sample threshold.

@@ -24,6 +24,7 @@ from authstatus_api.authorizations.clinical_assessments import (
     list_clinical_assessments,
     update_clinical_assessment,
 )
+from authstatus_api.authorizations.data_quality import review_decisions
 from authstatus_api.authorizations.decision_snapshots import (
     InvalidAuthDecisionSnapshotError,
     create_auth_decision_snapshot,
@@ -93,6 +94,7 @@ from authstatus_api.schemas import (
     AuthUpdate,
     AuthVoidRequest,
     ClinicalAssessmentCreate,
+    ClinicalAssessmentHistoryRecord,
     ClinicalAssessmentInstrument,
     ClinicalAssessmentInstrumentListResponse,
     ClinicalAssessmentListResponse,
@@ -887,7 +889,7 @@ def read_clinical_assessments(
     request: Request,
     current_user: dict = ReadAuthUser,
 ) -> ClinicalAssessmentListResponse:
-    assessments = list_clinical_assessments(auth_id)
+    assessments = list_clinical_assessments(auth_id, include_quality=True)
 
     if assessments is None:
         raise HTTPException(
@@ -908,7 +910,7 @@ def read_clinical_assessments(
 
     return ClinicalAssessmentListResponse(
         assessments=[
-            ClinicalAssessmentRecord(**assessment) for assessment in assessments
+            ClinicalAssessmentHistoryRecord(**assessment) for assessment in assessments
         ]
     )
 
@@ -1462,7 +1464,7 @@ def read_auth_decision_snapshots(
     )
 
     return AuthDecisionSnapshotListResponse(
-        snapshots=[AuthDecisionHistoryRecord(**snapshot) for snapshot in snapshots]
+        snapshots=[AuthDecisionHistoryRecord(**snapshot) for snapshot in review_decisions(snapshots)]
     )
 
 

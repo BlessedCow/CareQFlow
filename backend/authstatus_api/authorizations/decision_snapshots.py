@@ -1069,6 +1069,9 @@ def create_auth_decision_snapshot(
             or 0
         )
 
+        if min(requested_days, approved_days, denied_days) < 0:
+            raise InvalidAuthDecisionSnapshotError("Decision day counts cannot be negative.")
+
         denial_reason_category = payload.get(
             "denial_reason_category",
             auth_row["denial_reason_category"],

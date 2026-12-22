@@ -92,6 +92,13 @@ function showHistory(authId = "1") {
 describe("DecisionHistorySection", () => {
   beforeEach(() => { mockFetch.mockReset(); });
 
+  it("shows decision quality warnings alongside the historical decision", async () => {
+    mockFetch.mockResolvedValue([{ ...root, quality_issues: ["Missing denial source"] }]);
+    showHistory();
+    fireEvent.click(await screen.findByText("Data quality checks (1)"));
+    expect(screen.getByText("Missing denial source")).toBeVisible();
+  });
+
   it("renders the root before its chronological follow-ups and preserves exact parent IDs", async () => {
     mockFetch.mockResolvedValue([appeal, p2p, root]);
     showHistory();

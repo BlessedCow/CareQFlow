@@ -1,3 +1,4 @@
+import { DataQualityIssues } from "./DataQualityIssues";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AuthEvent } from "../../api/authEvents";
 import {
@@ -484,6 +485,7 @@ function AssessmentWorkspace({
                           <span className="block text-xs font-normal text-[color:var(--cqf-text-secondary)]">
                             Assessment #{assessment.id}
                           </span>
+                          <DataQualityIssues issues={assessment.quality_issues} />
                         </th>
                         <td className={cellClass}>
                           <AssessmentResultDisplay

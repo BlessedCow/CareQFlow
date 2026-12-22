@@ -7,6 +7,7 @@ export interface ClinicalAssessmentResult {
 }
 
 export interface ClinicalAssessmentRecord {
+  quality_issues?: string[];
   id: number;
   auth_id: number;
   auth_event_id: number | null;

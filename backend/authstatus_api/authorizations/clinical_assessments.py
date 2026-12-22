@@ -19,6 +19,7 @@ from authstatus_api.authorizations.assessment_results import (
     normalize_assessment_results,
     replace_assessment_results,
 )
+from authstatus_api.authorizations.data_quality import validate_assessment_history
 from authstatus_api.authorizations.documents import (
     ASSESSMENT_DOCUMENT_TYPE,
     insert_auth_document,
@@ -27,6 +28,7 @@ from authstatus_api.authorizations.state import (
     current_timestamp,
     require_writable_auth,
 )
+from authstatus_api.crypto import decrypt_text
 from authstatus_api.persistence.connections import get_conn
 from authstatus_api.persistence.schema import init_db
 
@@ -407,6 +409,8 @@ def create_clinical_assessment(
 
 def list_clinical_assessments(
     auth_id: int,
+    *,
+    include_quality: bool = False,
 ) -> list[dict[str, Any]] | None:
     init_db()
 
@@ -428,13 +432,30 @@ def list_clinical_assessments(
 
         results = load_assessment_results(conn, auth_id)
 
-        return [
+        assessments = [
             _row_to_dict(
                 row,
                 results.get(int(row["id"]), []),
             )
             for row in rows
         ]
+        if not include_quality or not assessments:
+            return assessments
+
+        admission = conn.execute("SELECT admission_date FROM auths WHERE id = ?", (auth_id,)).fetchone()
+        documented = {
+            row["assessment_id"]
+            for row in conn.execute(
+                """
+                SELECT DISTINCT assessment_id FROM auth_documents
+                WHERE auth_id = ? AND document_type = ? AND assessment_id IS NOT NULL
+                """,
+                (auth_id, ASSESSMENT_DOCUMENT_TYPE),
+            )
+        }
+        return validate_assessment_history(
+            assessments, decrypt_text(admission["admission_date"]), documented
+        )
 
 
 def get_clinical_assessment(

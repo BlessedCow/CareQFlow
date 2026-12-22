@@ -127,6 +127,7 @@ def test_admin_and_ur_can_query_denial_insights(
     response = client.post(
         "/api/denial-insights/query",
         json={
+            "compare_by": "payer",
             "dimensions": [
                 "insurance",
             ],
@@ -142,6 +143,10 @@ def test_admin_and_ur_can_query_denial_insights(
     data = response.json()
 
     assert data["summary"]["decision_count"] == 10
+    assert data["quality"]["decision_count"] == 10
+    assert len(data["comparisons"]) == 2
+    assert data["comparisons"][0]["difference_points"] == 100
+    assert data["comparisons"][0]["peer_count"] == 5
     assert set(data["follow_up_metrics"]) == {
         "p2p",
         "appeal",
@@ -389,7 +394,7 @@ def test_admin_can_request_evidence_calculation(
     evidence = response.json()["evaluations"][0]["evidence_strength"]
 
     assert "calculation" in evidence
-    assert evidence["calculation"]["version"] == "1.0"
+    assert evidence["calculation"]["version"] == "1.1"
 
 
 def test_ur_cannot_request_evidence_calculation(
@@ -414,3 +419,12 @@ def test_ur_cannot_request_evidence_calculation(
     assert response.json() == {
         "detail": ("Evidence calculation details are restricted " "to Admin users."),
     }
+
+
+def test_comparison_rejects_identifiers_as_dimensions(client):
+    response = client.post(
+        "/api/denial-insights/query",
+        json={"compare_by": "auth_id"},
+        headers=_login(client, role="UR"),
+    )
+    assert response.status_code == 422

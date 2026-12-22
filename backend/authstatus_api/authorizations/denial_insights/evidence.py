@@ -116,8 +116,12 @@ def calculate_evidence_strength(
     if standard_minimum < preliminary_minimum:
         raise ValueError("standard_minimum cannot be lower than preliminary_minimum.")
 
-    decision_count = int(group.get("decision_count") or 0)
-    baseline_count = int(evaluation.get("baseline_decision_count") or 0)
+    decision_count = max(
+        0, int(group.get("decision_count") or 0) - int(group.get("unclassified_count") or 0)
+    )
+    baseline_count = int(
+        evaluation.get("baseline_classified_count", evaluation.get("baseline_decision_count")) or 0
+    )
     denied_count = int(group.get("denied_count") or 0)
 
     comparison_sample_size = min(
@@ -199,7 +203,7 @@ def calculate_evidence_strength(
 
     if include_calculation:
         result["calculation"] = {
-            "version": "1.0",
+            "version": "1.1",
             "sample_strength": {
                 "points": round(
                     sample_points,

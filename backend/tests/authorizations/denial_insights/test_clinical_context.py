@@ -695,3 +695,22 @@ def test_snapshot_and_context_roll_back_together():
     with get_conn() as conn:
         assert not conn.execute("SELECT 1 FROM auth_decision_snapshots").fetchone()
         assert not conn.execute("SELECT 1 FROM decision_clinical_context").fetchone()
+
+
+def test_invalid_legacy_date_is_reported_without_hiding_other_groups():
+    auth_id = _create_auth()["id"]
+    _create_snapshot(auth_id, decision_at="2025-04-04")
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO auth_decision_snapshots (
+                auth_id, facility, loc, auth_type, outcome, decision_at, created_at, updated_at
+            ) VALUES (?, 'Facility B', 'RTC', 'Concurrent', 'Denied', 'unknown', '2025', '2025')
+            """,
+            (auth_id,),
+        )
+    result = build_denial_insights(dimensions=["facility"], compare_by="facility")
+    assert result["quality"]["issues"]["Invalid decision date"] == 1
+    assert result["quality"]["evidence"]["Evidence unavailable"] == 1
+    assert len(result["comparisons"]) == 2
+    assert result["summary"]["decision_count"] == 2

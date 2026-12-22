@@ -159,6 +159,64 @@ describe("DenialInsightsPage", () => {
     mockedFetchDenialInsights.mockResolvedValue(responseFor());
   });
 
+  it("requests matched peers, searches locally and clears the comparison on reset", async () => {
+    const data = responseFor();
+    const quality = {
+      decision_count: 10,
+      flagged_count: 2,
+      issues: { "Missing denial source": 2 },
+      evidence: { "Captured with decision": 10 },
+    };
+    mockedFetchDenialInsights.mockResolvedValue({
+      ...data,
+      quality,
+      comparisons: [{
+        names: ["North Center"],
+        review: "concurrent",
+        loc: "RTC",
+        summary: data.summary,
+        classified_count: 10,
+        sample_state: "preliminary",
+        interval: [0.1682, 0.6873],
+        peer_count: 10,
+        peer_denied: 2,
+        peer_rate: 0.2,
+        difference_points: 20,
+        denial_categories: { Administrative: 4 },
+        duration: {
+          valid_count: 10, grant_count: 6, requested_days: 50, approved_days: 30,
+          denied_days: 20, mean_granted_days: 5,
+        },
+        quality,
+        follow_ups: data.follow_up_metrics,
+      }],
+    });
+    render(<DenialInsightsPage darkMode={false} />);
+    fireEvent.click(await screen.findByText(/2 of 10 decisions flagged/));
+    expect(screen.getByText("Missing denial source")).toBeVisible();
+    const select = screen.getByRole("combobox", { name: "Compare by" });
+    fireEvent.change(select, { target: { value: "facility" } });
+    expect(await screen.findByText("North Center")).toBeVisible();
+    expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith(
+      { dimensions: ["insurance"], compare_by: "facility" }, expect.any(AbortSignal)
+    );
+    expect(screen.getByText("20.0% (+20 pp)")).toBeVisible();
+    fireEvent.click(screen.getByText("Outcomes, days and data quality"));
+    expect(screen.getByText(/Mean days granted 5 across 6 grants/)).toBeVisible();
+    const requests = mockedFetchDenialInsights.mock.calls.length;
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search comparison groups" }), {
+      target: { value: "South" },
+    });
+    expect(screen.queryByText("North Center")).toBeNull();
+    expect(mockedFetchDenialInsights).toHaveBeenCalledTimes(requests);
+    fireEvent.click(screen.getByRole("button", { name: "Reset analysis" }));
+    await screen.findByText(/2 of 10 decisions flagged/);
+    expect(select).toHaveValue("");
+    expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith(
+      { dimensions: ["insurance"] }, expect.any(AbortSignal)
+    );
+  });
+
   it("queries by insurance by default", async () => {
     render(<DenialInsightsPage darkMode={false} />);
 
@@ -327,7 +385,7 @@ describe("DenialInsightsPage", () => {
             evidence_strength: {
               ...responseFor().evaluations[0].evidence_strength,
               calculation: {
-                version: "1.0",
+                version: "1.1",
                 sample_strength: {
                   points: 20,
                   maximum_points: 40,

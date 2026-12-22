@@ -1,5 +1,7 @@
 import { useId } from "react";
 import type { AuthRequest } from "../../types/auth";
+import { authorizationIssues } from "./authorizationQuality";
+import { DataQualityIssues } from "./DataQualityIssues";
 import {
   formatDateOnly,
   formatDateTime,
@@ -55,6 +57,7 @@ export function AuthorizationOverview({ auth }: { auth: AuthRequest }) {
   return (
     <section aria-label="Authorization information" className="space-y-3">
       <h3 className="text-sm font-semibold">Authorization information</h3>
+      <DataQualityIssues issues={authorizationIssues(auth)} />
       <div className="grid items-start gap-3 xl:grid-cols-2">
         <OverviewGroup
           title="Member and coverage"

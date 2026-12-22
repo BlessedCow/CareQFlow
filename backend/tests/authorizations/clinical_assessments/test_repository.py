@@ -1046,3 +1046,17 @@ def test_complete_withdrawal_components_must_agree_with_total():
 
     with pytest.raises(InvalidClinicalAssessmentError, match="do not agree"):
         update_clinical_assessment(auth["id"], result["id"], {"score": 11})
+
+
+def test_history_quality_is_recomputed_without_changing_assessment_records():
+    auth_id = _create_auth()["id"]
+    payload = {"instrument": "PHQ-9", "score": 0, "assessed_at": "2025-02-01"}
+    first = create_clinical_assessment(auth_id, payload)
+    second = create_clinical_assessment(auth_id, {**payload, "score": 2})
+    assert first and second
+    history = list_clinical_assessments(auth_id, include_quality=True)
+    assert history and all(row["quality_issues"] for row in history)
+    assert list_clinical_assessments(auth_id) == [first, second]
+    update_clinical_assessment(auth_id, second["id"], {"assessed_at": "2025-02-02"})
+    corrected = list_clinical_assessments(auth_id, include_quality=True)
+    assert corrected and all(not row["quality_issues"] for row in corrected)
