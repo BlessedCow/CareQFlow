@@ -17,6 +17,7 @@ from authstatus_api.authorizations.mappings import (
     auth_row_to_dict,
     prepare_auth_payload,
 )
+from authstatus_api.authorizations.quality_alerts import attach_quality_alerts
 from authstatus_api.authorizations.sql import (
     insert_sql,
     sql_columns,
@@ -605,7 +606,7 @@ def list_auths() -> list[dict[str, Any]]:
             "SELECT * FROM auths ORDER BY auth_start_date, client_name"
         ).fetchall()
 
-    return [auth_row_to_dict(row) for row in rows]
+        return attach_quality_alerts([auth_row_to_dict(row) for row in rows], conn)
 
 
 def get_auth(auth_id: int) -> dict[str, Any] | None:

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import date
+from statistics import median
 from typing import Any
 
 DIMENSION_FIELDS = frozenset(
@@ -82,7 +84,7 @@ def _normalize_text(value: Any) -> str:
     return " ".join(str(value).strip().lower().split())
 
 
-def _is_follow_up_outcome(outcome: Any) -> bool:
+def is_follow_up_outcome(outcome: Any) -> bool:
     normalized = _normalize_text(outcome)
 
     return normalized.startswith(
@@ -182,6 +184,11 @@ def summarize_follow_up_cases(
     overturned_count = 0
     partially_approved_count = 0
 
+    elapsed_days: list[int] = []
+    paths = {
+        name: {"resolved_count": 0, "overturned_count": 0}
+        for name in ("direct", "after_p2p", "unknown")
+    }
     normalized_review_type = _normalize_text(review_type)
 
     for record in records:
@@ -202,6 +209,22 @@ def summarize_follow_up_cases(
 
         if outcome.startswith(prefix):
             outcome = outcome[len(prefix) :]
+
+        if normalized_review_type == "p2p":
+            outcome = outcome.removeprefix("peer to peer ")
+        if normalized_review_type == "appeal":
+            path = paths.get(record.get("route"), paths["unknown"])
+            path["resolved_count"] += 1
+            path["overturned_count"] += int(outcome == "overturned")
+
+        try:
+            start = date.fromisoformat(str(record.get("root_date"))[:10])
+            end = date.fromisoformat(str(record.get("resolved_date"))[:10])
+        except ValueError:
+            pass
+        else:
+            if end >= start:
+                elapsed_days.append((end - start).days)
 
         if outcome == "approved":
             approved_count += 1
@@ -237,6 +260,10 @@ def summarize_follow_up_cases(
         "overturned_count": overturned_count,
         "partially_approved_count": partially_approved_count,
         "overturn_rate": overturn_rate,
+        "resolution_rate": _percentage(resolved_count, initiated_count),
+        "timed_count": len(elapsed_days),
+        "median_days_from_decision": median(elapsed_days) if elapsed_days else None,
+        "appeal_paths": paths if normalized_review_type == "appeal" else None,
     }
 
 
@@ -268,7 +295,7 @@ def summarize_decisions(
         ):
             unclassified_count += 1
 
-        if not _is_follow_up_outcome(snapshot.get("outcome")):
+        if not is_follow_up_outcome(snapshot.get("outcome")):
             requested_days += int(snapshot.get("requested_days") or 0)
             approved_days += int(snapshot.get("approved_days") or 0)
             denied_days += int(snapshot.get("denied_days") or 0)

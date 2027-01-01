@@ -24,7 +24,7 @@ from authstatus_api.authorizations.records import (
     void_auth,
 )
 from authstatus_api.authorizations.state import VoidedAuthorizationError
-from authstatus_api.crypto import generate_encryption_key
+from authstatus_api.crypto import ENCRYPTED_TEXT_PREFIX, generate_encryption_key
 from authstatus_api.persistence.connections import get_conn
 from authstatus_api.settings import get_settings
 
@@ -425,7 +425,8 @@ def test_create_auth_automatically_creates_denied_snapshot():
     assert snapshots[0]["follow_up_decision_at"] is None
 
 
-def test_create_auth_automatically_creates_partial_snapshot():
+@pytest.mark.parametrize("denied_days", [0, 3])
+def test_create_auth_automatically_creates_partial_snapshot(denied_days):
     auth = create_auth(
         {
             "facility": "Facility A",
@@ -437,7 +438,7 @@ def test_create_auth_automatically_creates_partial_snapshot():
             "insurance": "Example Health",
             "requested_days": 5,
             "approved_days": 2,
-            "denied_days": 3,
+            "denied_days": denied_days,
         }
     )
 
@@ -448,6 +449,7 @@ def test_create_auth_automatically_creates_partial_snapshot():
     assert snapshots is not None
     assert len(snapshots) == 1
     assert snapshots[0]["outcome"] == "Partial"
+    assert snapshots[0]["denied_days"] == denied_days
 
 
 def test_repeated_update_does_not_duplicate_automatic_snapshot():
@@ -539,6 +541,7 @@ def test_p2p_outcome_creates_linked_automatic_snapshot():
         auth["id"],
         {
             "p2p_requested": True,
+            "p2p_reviewer": "Example Reviewer",
             "p2p_scheduled_at": "2026-09-15T14:00:00+00:00",
             "p2p_deadline": "2026-09-16",
             "p2p_decided_at": "2026-09-15T16:30:00+00:00",
@@ -555,6 +558,21 @@ def test_p2p_outcome_creates_linked_automatic_snapshot():
     p2p_snapshot = next(
         item for item in snapshots if item["outcome"] == "P2P Overturned"
     )
+
+    assert root["p2p_reviewer"] is None
+    assert p2p_snapshot["p2p_reviewer"] == "Example Reviewer"
+    with get_conn() as conn:
+        stored = conn.execute(
+            "SELECT p2p_reviewer FROM auth_decision_snapshots WHERE id = ?",
+            (p2p_snapshot["id"],),
+        ).fetchone()["p2p_reviewer"]
+    assert stored.startswith(ENCRYPTED_TEXT_PREFIX)
+    assert "Example Reviewer" not in stored
+
+    update_auth(auth["id"], {"p2p_reviewer": "Replacement Reviewer"})
+    history = list_auth_decision_snapshots(auth["id"])
+    assert history is not None
+    assert [row["p2p_reviewer"] for row in history] == [None, "Example Reviewer"]
 
     assert p2p_snapshot["source"] == "automatic"
     assert p2p_snapshot["snapshot_role"] == "follow_up"
@@ -611,6 +629,7 @@ def test_appeal_outcome_links_to_upheld_p2p_snapshot():
         auth["id"],
         {
             "p2p_requested": True,
+            "p2p_reviewer": "Original Reviewer",
             "p2p_decided_at": "2026-09-15T12:00:00+00:00",
             "p2p_outcome": "Upheld",
         },
@@ -637,6 +656,8 @@ def test_appeal_outcome_links_to_upheld_p2p_snapshot():
     assert p2p["parent_snapshot_id"] == root["id"]
     assert p2p["root_snapshot_id"] == root["id"]
 
+    assert p2p["p2p_reviewer"] == "Original Reviewer"
+    assert appeal["p2p_reviewer"] is None
     assert appeal["snapshot_role"] == "follow_up"
     assert appeal["review_type"] == "appeal"
     assert appeal["parent_snapshot_id"] == p2p["id"]

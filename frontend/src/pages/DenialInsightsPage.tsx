@@ -2,18 +2,26 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   fetchDenialInsights,
-  type ComparisonAxis,
+  type ComparisonChoice,
   type DenialInsightsDimension,
   type DenialInsightsResponse,
 } from "../api/denialInsights";
 import { cn } from "../utils/cn";
 import { DateRangeControl } from "../components/ui/DateRangeControl";
-import { dateRangeLabel, resolveDateRange, type DateRange } from "../utils/dateRanges";
+import {
+  dateRangeLabel,
+  resolveDateRange,
+  type DateRange,
+} from "../utils/dateRanges";
 import { Button } from "../components/ui/Button";
 import { Notice } from "../components/ui/Notice";
 import { SelectField } from "../components/ui/SelectField";
 import { getPatternRows, type PatternSort } from "./denialInsights/patternRows";
-import { ComparisonPanel, QualitySummary } from "./denialInsights/ComparisonPanel";
+import { ReviewerOutcomes } from "./denialInsights/ReviewerOutcomes";
+import {
+  ComparisonPanel,
+  QualitySummary,
+} from "./denialInsights/ComparisonPanel";
 import { OutcomeMetricsSections } from "./denialInsights/OutcomeMetricsSections";
 
 interface DenialInsightsPageProps {
@@ -127,7 +135,7 @@ export function DenialInsightsPage({
   const [dimensions, setDimensions] = useState<DenialInsightsDimension[]>([
     "insurance",
   ]);
-  const [compareBy, setCompareBy] = useState<ComparisonAxis | "">("");
+  const [compareBy, setCompareBy] = useState<ComparisonChoice | "">("");
   const [dateRange, setDateRange] = useState<DateRange>("all");
   const requestGeneration = useRef(0);
   const activeRequest = useRef<AbortController | null>(null);
@@ -139,11 +147,13 @@ export function DenialInsightsPage({
   const [sort, setSort] = useState<PatternSort>("default");
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [page, setPage] = useState(1);
-  const rows = useMemo(() => result ? getPatternRows(result, search, sort, flaggedOnly) : [], [result, search, sort, flaggedOnly]);
+  const rows = useMemo(
+    () => (result ? getPatternRows(result, search, sort, flaggedOnly) : []),
+    [result, search, sort, flaggedOnly]
+  );
   const pageCount = Math.max(1, Math.ceil(rows.length / 25));
   const currentPage = Math.min(page, pageCount);
   const visibleRows = rows.slice((currentPage - 1) * 25, currentPage * 25);
-
 
   const toggleDimension = (dimension: DenialInsightsDimension) => {
     setDimensions((current) => {
@@ -175,17 +185,24 @@ export function DenialInsightsPage({
     setError(null);
 
     try {
-      const response = await fetchDenialInsights({
-        dimensions,
-        ...(compareBy ? { compare_by: compareBy } : {}),
-        ...(bounds ? { start_at: bounds.start, end_at: bounds.end } : {}),
-        ...(canShowEvidenceCalculation && showEvidenceCalculation
-          ? {
-              include_evidence_calculation: true,
-            }
-          : {}),
-      }, controller.signal);
-      if (generation === requestGeneration.current && !controller.signal.aborted) setResult(response);
+      const response = await fetchDenialInsights(
+        {
+          dimensions,
+          ...(compareBy ? { compare_by: compareBy } : {}),
+          ...(bounds ? { start_at: bounds.start, end_at: bounds.end } : {}),
+          ...(canShowEvidenceCalculation && showEvidenceCalculation
+            ? {
+                include_evidence_calculation: true,
+              }
+            : {}),
+        },
+        controller.signal
+      );
+      if (
+        generation === requestGeneration.current &&
+        !controller.signal.aborted
+      )
+        setResult(response);
     } catch (loadError) {
       if (generation !== requestGeneration.current) return;
       setResult(null);
@@ -195,21 +212,50 @@ export function DenialInsightsPage({
           : "Unable to load denial insights."
       );
     } finally {
-      if (generation === requestGeneration.current) { activeRequest.current = null; setIsLoading(false); }
+      if (generation === requestGeneration.current) {
+        activeRequest.current = null;
+        setIsLoading(false);
+      }
     }
-  }, [dimensions, compareBy, dateRange, canShowEvidenceCalculation, showEvidenceCalculation]);
+  }, [
+    dimensions,
+    compareBy,
+    dateRange,
+    canShowEvidenceCalculation,
+    showEvidenceCalculation,
+  ]);
 
   useEffect(() => {
     void loadInsights();
-    return () => { requestGeneration.current += 1; activeRequest.current?.abort(); activeRequest.current = null; };
+    return () => {
+      requestGeneration.current += 1;
+      activeRequest.current?.abort();
+      activeRequest.current = null;
+    };
   }, [loadInsights]);
 
   const renderDimension = (option: (typeof DIMENSION_OPTIONS)[number]) => {
     const checked = dimensions.includes(option.value);
-    return <label key={option.value} className={cn("flex items-center gap-2 rounded border px-2 py-1.5 text-[13px]", checked ? "border-[var(--cqf-accent)] bg-[var(--cqf-accent-subtle)]" : "border-[var(--cqf-border)] bg-[var(--cqf-surface)]", !checked && dimensions.length >= 5 && "opacity-50")}>
-      <input type="checkbox" checked={checked} disabled={!checked && dimensions.length >= 5} onChange={() => toggleDimension(option.value)} />
-      {option.label}
-    </label>;
+    return (
+      <label
+        key={option.value}
+        className={cn(
+          "flex items-center gap-2 rounded border px-2 py-1.5 text-[13px]",
+          checked
+            ? "border-[var(--cqf-accent)] bg-[var(--cqf-accent-subtle)]"
+            : "border-[var(--cqf-border)] bg-[var(--cqf-surface)]",
+          !checked && dimensions.length >= 5 && "opacity-50"
+        )}
+      >
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={!checked && dimensions.length >= 5}
+          onChange={() => toggleDimension(option.value)}
+        />
+        {option.label}
+      </label>
+    );
   };
 
   return (
@@ -218,48 +264,115 @@ export function DenialInsightsPage({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="max-w-3xl">
             <h2 className="text-lg font-semibold">Denial Insights</h2>
-            <p className="mt-1 text-[13px] text-[color:var(--cqf-text-secondary)]">Review observed decision patterns from historical decision snapshots. Associations do not establish payer policy or causation. Evidence strength measures the historical evidence, not the probability of denial.</p>
+            <p className="mt-1 text-[13px] text-[color:var(--cqf-text-secondary)]">
+              Review observed decision patterns from historical decision
+              snapshots. Associations do not establish payer policy or
+              causation. Evidence strength measures the historical evidence, not
+              the probability of denial.
+            </p>
           </div>
-          <Button onClick={() => void loadInsights()} disabled={isLoading}>Refresh</Button>
+          <Button onClick={() => void loadInsights()} disabled={isLoading}>
+            Refresh
+          </Button>
         </div>
         <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(220px,1fr)_minmax(0,3fr)]">
           <div>
-            <DateRangeControl value={dateRange} onChange={setDateRange} label="Decision date range" />
-            <p className="mt-2 text-xs text-[color:var(--cqf-text-secondary)]">Filters recorded decision dates and their associated follow-ups.</p>
+            <DateRangeControl
+              value={dateRange}
+              onChange={setDateRange}
+              label="Decision date range"
+            />
+            <p className="mt-2 text-xs text-[color:var(--cqf-text-secondary)]">
+              Filters recorded decision dates and their associated follow-ups.
+            </p>
             <div className="mt-3">
               <SelectField
                 label="Compare by"
                 value={compareBy}
-                onChange={(event) => setCompareBy(event.target.value as ComparisonAxis | "")}
+                onChange={(event) =>
+                  setCompareBy(event.target.value as ComparisonChoice | "")
+                }
               >
                 <option value="">Off</option>
                 <option value="payer">Payer</option>
                 <option value="plan">Plans within payer</option>
                 <option value="facility">Facility</option>
+                <option value="p2p_reviewer">P2P reviewers within payer</option>
                 <option value="payer_facility">Facilities within payer</option>
               </SelectField>
             </div>
-            <Button className="mt-2" onClick={() => { setCompareBy(""); setDimensions(["insurance"]); setDateRange("all"); setSearch(""); setSort("default"); setFlaggedOnly(false); setShowEvidenceCalculation(false); setPage(1); }}>Reset analysis</Button>
+            <Button
+              className="mt-2"
+              onClick={() => {
+                setCompareBy("");
+                setDimensions(["insurance"]);
+                setDateRange("all");
+                setSearch("");
+                setSort("default");
+                setFlaggedOnly(false);
+                setShowEvidenceCalculation(false);
+                setPage(1);
+              }}
+            >
+              Reset analysis
+            </Button>
           </div>
           <div>
-            <div className="flex justify-between gap-2 text-xs font-medium"><span>Group by</span><span>{dimensions.length} of 5 selected</span></div>
-            <div className="mt-1 grid gap-1 sm:grid-cols-2 xl:grid-cols-3">{DIMENSION_OPTIONS.filter((option) => !option.value.startsWith("clinical_")).map(renderDimension)}</div>
+            <div className="flex justify-between gap-2 text-xs font-medium">
+              <span>Group by</span>
+              <span>{dimensions.length} of 5 selected</span>
+            </div>
+            <div className="mt-1 grid gap-1 sm:grid-cols-2 xl:grid-cols-3">
+              {DIMENSION_OPTIONS.filter(
+                (option) => !option.value.startsWith("clinical_")
+              ).map(renderDimension)}
+            </div>
             <details className="mt-2 rounded border border-[var(--cqf-border)] p-2">
-              <summary className="cursor-pointer text-sm font-medium">Clinical assessment dimensions ({dimensions.filter((dimension) => dimension.startsWith("clinical_")).length} selected)</summary>
+              <summary className="cursor-pointer text-sm font-medium">
+                Clinical assessment dimensions (
+                {
+                  dimensions.filter((dimension) =>
+                    dimension.startsWith("clinical_")
+                  ).length
+                }{" "}
+                selected)
+              </summary>
               <p className="mt-2 text-xs text-[color:var(--cqf-text-secondary)]">
-                Group by Clinical Score Origin to separate scores saved with a decision from older
-                results reconstructed from current records. A saved score does not establish what the payer reviewed.
+                Group by Clinical Score Origin to separate scores saved with a
+                decision from older results reconstructed from current records.
+                A saved score does not establish what the payer reviewed.
               </p>
-              <div className="mt-2 grid gap-1 sm:grid-cols-2 xl:grid-cols-3">{DIMENSION_OPTIONS.filter((option) => option.value.startsWith("clinical_")).map(renderDimension)}</div>
+              <div className="mt-2 grid gap-1 sm:grid-cols-2 xl:grid-cols-3">
+                {DIMENSION_OPTIONS.filter((option) =>
+                  option.value.startsWith("clinical_")
+                ).map(renderDimension)}
+              </div>
             </details>
-            <p className="mt-2 text-xs text-[color:var(--cqf-text-secondary)]">Select one to five dimensions.</p>
+            <p className="mt-2 text-xs text-[color:var(--cqf-text-secondary)]">
+              Select one to five dimensions.
+            </p>
           </div>
         </div>
-        <p className="mt-3 border-t border-[var(--cqf-border)] pt-2 text-xs text-[color:var(--cqf-text-secondary)]">Decision cohort: {dateRangeLabel(dateRange)} · {dimensions.map((dimension) => DIMENSION_OPTIONS.find((option) => option.value === dimension)?.label ?? dimension).join(" · ")}</p>
+        <p className="mt-3 border-t border-[var(--cqf-border)] pt-2 text-xs text-[color:var(--cqf-text-secondary)]">
+          Decision cohort: {dateRangeLabel(dateRange)} ·{" "}
+          {dimensions
+            .map(
+              (dimension) =>
+                DIMENSION_OPTIONS.find((option) => option.value === dimension)
+                  ?.label ?? dimension
+            )
+            .join(" · ")}
+        </p>
       </section>
 
-      {error && <Notice tone="danger">{error} <Button onClick={() => void loadInsights()}>Retry</Button></Notice>}
-      {isLoading ? <Notice>Loading denial insights...</Notice> : result ? (
+      {error && (
+        <Notice tone="danger">
+          {error} <Button onClick={() => void loadInsights()}>Retry</Button>
+        </Notice>
+      )}
+      {isLoading ? (
+        <Notice>Loading denial insights...</Notice>
+      ) : result ? (
         <>
           <section className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
             {[
@@ -302,7 +415,10 @@ export function DenialInsightsPage({
           </section>
 
           {result.quality && <QualitySummary quality={result.quality} />}
-          {compareBy && result.comparisons && (
+          {compareBy === "p2p_reviewer" && result.reviewer_outcomes && (
+            <ReviewerOutcomes rows={result.reviewer_outcomes} />
+          )}
+          {compareBy && compareBy !== "p2p_reviewer" && result.comparisons && (
             <ComparisonPanel axis={compareBy} rows={result.comparisons} />
           )}
           <OutcomeMetricsSections
@@ -331,7 +447,10 @@ export function DenialInsightsPage({
                   {result.groups.length === 1 ? "" : "s"}
                 </p>
                 <p className="mt-1 text-xs text-[color:var(--cqf-text-secondary)]">
-                  Baseline: {result.baseline.decision_count} decisions · Observed denial rate {formatRate(result.baseline.observed_denial_rate)} · {formatSampleState(result.baseline.sample_state)} sample
+                  Baseline: {result.baseline.decision_count} decisions ·
+                  Observed denial rate{" "}
+                  {formatRate(result.baseline.observed_denial_rate)} ·{" "}
+                  {formatSampleState(result.baseline.sample_state)} sample
                 </p>
               </div>
 
@@ -354,16 +473,53 @@ export function DenialInsightsPage({
                     <span>Show evidence calculation</span>
                   </label>
                 )}
-
-
               </div>
             </div>
 
             <div className="flex flex-wrap items-end gap-2 border-b border-[var(--cqf-border)] p-3">
-              <label className="min-w-0 flex-1 text-xs font-medium">Search grouped results<input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} className="mt-1 block w-full rounded border border-[var(--cqf-border-strong)] bg-[var(--cqf-surface)] p-2 text-sm" /></label>
-              <SelectField label="Sort grouped results" value={sort} onChange={(event) => { setSort(event.target.value as PatternSort); setPage(1); }}><option value="default">Server order</option><option value="sample">Most decisions</option><option value="denial">Highest observed denial rate</option><option value="adverse">Highest observed adverse rate</option></SelectField>
-              <label className="flex items-center gap-2 py-2 text-xs"><input type="checkbox" checked={flaggedOnly} onChange={(event) => { setFlaggedOnly(event.target.checked); setPage(1); }} /> Elevated vs baseline only</label>
-              <p role="status" className="w-full text-xs text-[color:var(--cqf-text-secondary)]">{rows.length} of {result.groups.length} grouped results. Display filters do not change the decision cohort or baseline.</p>
+              <label className="min-w-0 flex-1 text-xs font-medium">
+                Search grouped results
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setPage(1);
+                  }}
+                  className="mt-1 block w-full rounded border border-[var(--cqf-border-strong)] bg-[var(--cqf-surface)] p-2 text-sm"
+                />
+              </label>
+              <SelectField
+                label="Sort grouped results"
+                value={sort}
+                onChange={(event) => {
+                  setSort(event.target.value as PatternSort);
+                  setPage(1);
+                }}
+              >
+                <option value="default">Server order</option>
+                <option value="sample">Most decisions</option>
+                <option value="denial">Highest observed denial rate</option>
+                <option value="adverse">Highest observed adverse rate</option>
+              </SelectField>
+              <label className="flex items-center gap-2 py-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={flaggedOnly}
+                  onChange={(event) => {
+                    setFlaggedOnly(event.target.checked);
+                    setPage(1);
+                  }}
+                />{" "}
+                Elevated vs baseline only
+              </label>
+              <p
+                role="status"
+                className="w-full text-xs text-[color:var(--cqf-text-secondary)]"
+              >
+                {rows.length} of {result.groups.length} grouped results. Display
+                filters do not change the decision cohort or baseline.
+              </p>
             </div>
             {rows.length === 0 ? (
               <div
@@ -372,11 +528,16 @@ export function DenialInsightsPage({
                   "text-[color:var(--cqf-text-secondary)]"
                 )}
               >
-                {result.groups.length === 0 ? "No decision snapshots are available for this analysis." : "No grouped results match the display filters."}
+                {result.groups.length === 0
+                  ? "No decision snapshots are available for this analysis."
+                  : "No grouped results match the display filters."}
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table aria-label="Observed decision patterns" className="w-full min-w-[1050px] text-left text-[13px]">
+                <table
+                  aria-label="Observed decision patterns"
+                  className="w-full min-w-[1050px] text-left text-[13px]"
+                >
                   <thead
                     className={cn(
                       "border-b",
@@ -411,7 +572,10 @@ export function DenialInsightsPage({
                   <tbody>
                     {visibleRows.map(({ group, evaluation, key }) => {
                       return (
-                        <tr key={key} className="border-b border-[var(--cqf-border)] hover:bg-[var(--cqf-surface-hover)]">
+                        <tr
+                          key={key}
+                          className="border-b border-[var(--cqf-border)] hover:bg-[var(--cqf-surface-hover)]"
+                        >
                           {dimensions.map((dimension, dimensionIndex) => (
                             <td
                               key={dimension}
@@ -473,7 +637,8 @@ export function DenialInsightsPage({
                                   }
                                 </div>
 
-                                {canShowEvidenceCalculation && showEvidenceCalculation &&
+                                {canShowEvidenceCalculation &&
+                                  showEvidenceCalculation &&
                                   evaluation.evidence_strength.calculation && (
                                     <div
                                       className={cn(
@@ -575,7 +740,11 @@ export function DenialInsightsPage({
 
                           <td className="px-3 py-2">
                             <div>
-                              {evaluation ? (evaluation.triggered ? "Elevated vs baseline" : "Not flagged") : "Unavailable"}
+                              {evaluation
+                                ? evaluation.triggered
+                                  ? "Elevated vs baseline"
+                                  : "Not flagged"
+                                : "Unavailable"}
                             </div>
 
                             {evaluation && (
@@ -596,7 +765,25 @@ export function DenialInsightsPage({
                 </table>
               </div>
             )}
-            {rows.length > 25 && <div className="flex items-center justify-end gap-2 p-3 text-xs"><Button disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Previous results</Button><span>Page {currentPage} of {pageCount}</span><Button disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>Next results</Button></div>}
+            {rows.length > 25 && (
+              <div className="flex items-center justify-end gap-2 p-3 text-xs">
+                <Button
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage(currentPage - 1)}
+                >
+                  Previous results
+                </Button>
+                <span>
+                  Page {currentPage} of {pageCount}
+                </span>
+                <Button
+                  disabled={currentPage >= pageCount}
+                  onClick={() => setPage(currentPage + 1)}
+                >
+                  Next results
+                </Button>
+              </div>
+            )}
           </section>
         </>
       ) : null}

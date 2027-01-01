@@ -64,10 +64,15 @@ describe("authorization decision snapshots API", () => {
       { id: 1, auth_id: 42, clinical_evidence: evidence },
       { id: 2, auth_id: 42, clinical_evidence: { ...evidence, documents: [{ id: -1, still_linked: true }] } },
       { id: 3, auth_id: 42, clinical_evidence: { ...evidence, origin: "no_score" } },
+      { id: 4, auth_id: 42, clinical_evidence: { ...evidence, source_changes: { score: 5 } } },
+      { id: 5, auth_id: 42, clinical_evidence: { ...evidence, added_document_ids: [2, 2] } },
+      { id: 6, auth_id: 42, clinical_evidence: {
+        ...evidence, assessment_state: "modified", source_changes: { score: "bad" },
+      } },
     ];
     mockedAuthenticatedFetch.mockResolvedValue(new Response(JSON.stringify({ snapshots })));
     const result = await fetchAuthDecisionSnapshots("42");
-    expect(result.map((item) => item.clinical_evidence)).toEqual([evidence, null, null]);
+    expect(result.map((item) => item.clinical_evidence)).toEqual([evidence, null, null, null, null, null]);
   });
 
   it("returns the backend detail when loading fails", async () => {

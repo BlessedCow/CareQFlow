@@ -12,6 +12,7 @@ from authstatus_api.authorizations.state import (
     current_timestamp,
     require_writable_auth,
 )
+from authstatus_api.crypto import decrypt_text, encrypt_text
 from authstatus_api.persistence.connections import get_conn
 from authstatus_api.persistence.schema import init_db
 
@@ -107,6 +108,11 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
         "source": str(row["source"]),
         "snapshot_role": str(row["snapshot_role"]),
         "review_type": str(row["review_type"]),
+        "p2p_reviewer": (
+            decrypt_text(row["p2p_reviewer"])
+            if row["p2p_reviewer"] is not None
+            else None
+        ),
         "parent_snapshot_id": (
             int(row["parent_snapshot_id"])
             if row["parent_snapshot_id"] is not None
@@ -428,6 +434,7 @@ def _create_automatic_follow_up_snapshot(
     outcome: str,
     follow_up_decision_at: str,
     auth_event_id: int | None,
+    p2p_reviewer: str | None = None,
 ) -> dict[str, Any] | None:
     init_db()
 
@@ -546,11 +553,12 @@ def _create_automatic_follow_up_snapshot(
                     context_derivation_version,
                     context_provenance,
                     created_at,
-                    updated_at
+                    updated_at,
+                    p2p_reviewer
                 )
                 VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -584,6 +592,7 @@ def _create_automatic_follow_up_snapshot(
                     "inherited_root",
                     now,
                     now,
+                    encrypt_text(p2p_reviewer) if review_type == "p2p" else None,
                 ),
             )
 
@@ -767,6 +776,9 @@ def create_automatic_follow_up_decision_snapshots(
             outcome=outcome,
             follow_up_decision_at=follow_up_decision_at,
             auth_event_id=auth_event_id,
+            p2p_reviewer=(
+                auth_record.get("p2p_reviewer") if review_type == "p2p" else None
+            ),
         )
 
         if snapshot is not None:
@@ -1070,7 +1082,9 @@ def create_auth_decision_snapshot(
         )
 
         if min(requested_days, approved_days, denied_days) < 0:
-            raise InvalidAuthDecisionSnapshotError("Decision day counts cannot be negative.")
+            raise InvalidAuthDecisionSnapshotError(
+                "Decision day counts cannot be negative."
+            )
 
         denial_reason_category = payload.get(
             "denial_reason_category",

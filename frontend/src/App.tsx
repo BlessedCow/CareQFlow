@@ -103,6 +103,8 @@ const AdminSystemPage = lazy(() =>
   import("./pages/AdminSystemPage").then((module) => ({ default: module.AdminSystemPage }))
 );
 
+const ClinicalAssessmentsPage = lazy(() => import("./pages/ClinicalAssessmentsPage"));
+
 const DenialInsightsPage = lazy(() =>
   import("./pages/DenialInsightsPage").then((module) => ({ default: module.DenialInsightsPage }))
 );
@@ -145,6 +147,9 @@ function App() {
     handleResetDashboardCards,
   } = useDashboardCardSettings();
   const [authRequests, setAuthRequests] = useState<AuthRequest[]>([]);
+  const [initialRecordTab, setInitialRecordTab] = useState<"overview" | "assessments">("overview");
+  const [qualityError, setQualityError] = useState<string | null>(null);
+  const qualityRefresh = useRef(0);
   const activeAuthRequests = useMemo(
     () => authRequests.filter((record) => !record.isVoided),
     [authRequests]
@@ -441,15 +446,38 @@ function App() {
 
   const refreshAuthRequests = async (isCurrent: () => boolean = () => true) => {
     if (!isCurrentSession() || !isCurrent()) return;
+    qualityRefresh.current += 1;
     const records = await fetchAuthRequests();
     if (!isCurrentSession() || !isCurrent()) return;
     setAuthRequests(records);
+    setQualityError(null);
 
     if (editingAuthId) {
       const updatedAuth = records.find((auth) => auth.id === editingAuthId);
 
       if (updatedAuth) {
         loadAuthIntoForm(updatedAuth);
+      }
+    }
+  };
+
+  const refreshQualityAlerts = async (replaceRecords = false) => {
+    if (!isCurrentSession() || sessionWarningVisible) return;
+    const revision = ++qualityRefresh.current;
+    try {
+      const records = await fetchAuthRequests();
+      if (!isCurrentSession() || revision !== qualityRefresh.current) return;
+      setAuthRequests((current) => {
+        if (replaceRecords) return records;
+        const alerts = new Map(records.map((record) => [record.id, record.qualityAlerts]));
+        return current.map((record) => alerts.has(record.id)
+          ? { ...record, qualityAlerts: alerts.get(record.id) }
+          : record);
+      });
+      setQualityError(null);
+    } catch {
+      if (isCurrentSession() && revision === qualityRefresh.current) {
+        setQualityError("Unable to refresh data quality alerts. Refresh to verify current results.");
       }
     }
   };
@@ -555,7 +583,13 @@ function App() {
     }
   };
 
-  const handleOpenAuthDetails = async (auth: AuthRequest) => {
+  const handleOpenAuthDetails = async (auth: AuthRequest, tab: "overview" | "assessments" = "overview") => {
+    if (!isCurrentSession() || sessionWarningVisible) return;
+    if (activePage === "adminAlerts") {
+      if (notesDraftState.current.busy) return;
+      if (notesDraftState.current.dirty && !window.confirm("Discard unsaved note changes?")) return;
+    }
+    setInitialRecordTab(tab);
     openDetails();
     await handleStartViewAuth(auth);
   };
@@ -640,6 +674,7 @@ function App() {
       if (!isCurrentSession() || updated.id !== id || updated.isVoided) {
         throw new Error("Unexpected authorization response.");
       }
+      qualityRefresh.current += 1;
       setAuthRequests((current) => current.map((auth) => auth.id === id && !auth.isVoided ? updated : auth));
       return updated;
     } finally {
@@ -665,6 +700,7 @@ function App() {
       });
 
       if (!isCurrentSession()) return;
+      qualityRefresh.current += 1;
       setAuthRequests((currentAuths) => {
         if (editingAuthId) {
           return currentAuths.map((auth) =>
@@ -718,6 +754,9 @@ function App() {
     setSessionWarningVisible(false);
     setGovernanceStatus(null);
     setGovernanceError(null);
+    qualityRefresh.current += 1;
+    setQualityError(null);
+    setInitialRecordTab("overview");
     setAuthRequests([]);
     setWorkflowFocus(null);
     setSelectedDenialFollowUpAuthId(null);
@@ -1059,6 +1098,10 @@ function App() {
             onClearWorkflowFocus={() => setWorkflowFocus(null)}
             showAddAuthForm={showAddAuthForm}
             viewingAuth={viewingAuth}
+            initialRecordTab={initialRecordTab}
+            qualityError={qualityError}
+            onRefreshQuality={() => void refreshQualityAlerts(true)}
+            onAssessmentRecordsChanged={() => void refreshQualityAlerts()}
             editingAuthId={editingAuthId}
             newAuthForm={newAuthForm}
             isCreatingAuth={isCreatingAuth}
@@ -1090,6 +1133,7 @@ function App() {
             onFieldChange={handleNewAuthFieldChange}
             onSubmitAuth={handleCreateAuth}
             onViewAuth={handleOpenAuthDetails}
+            onOpenAssessment={(auth) => void handleOpenAuthDetails(auth, "assessments")}
             onEditAuth={(auth) => {
               if (!auth.isVoided && canWriteAuthorization(auth.id)) {
                 void handleStartEditAuth(auth);
@@ -1170,6 +1214,16 @@ function App() {
           />
         )}
 
+        {activePage === "clinical-assessments" && !sessionWarningVisible && (
+          <WorkspaceLoadBoundary>
+            <ClinicalAssessmentsPage
+              data={activeAuthRequests}
+              loading={isLoadingAuths}
+              error={authsError}
+            />
+          </WorkspaceLoadBoundary>
+        )}
+
         {activePage === "denials-pipeline" && (
           <DenialsPipelinePage
             data={activeAuthRequests}
@@ -1203,6 +1257,10 @@ function App() {
                   user={currentUser}
                   registeredInsurances={registeredInsurances}
                   hasSystemAlerts={systemAlerts.pending}
+                  authorizations={activeAuthRequests}
+                  onOpenAuthorization={(auth, assessment) => void handleOpenAuthDetails(auth, assessment ? "assessments" : "overview")}
+                  onRefreshQuality={() => void refreshQualityAlerts(true)}
+                  qualityError={qualityError ?? authsError}
                   onDraftStateChange={updateNotesDraftState}
                   onAlertsChanged={systemAlerts.refresh}
                   onRegisteredOptionsChanged={reloadRegisteredOptions}

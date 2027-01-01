@@ -660,7 +660,10 @@ User selects a PDF
 Frontend uploads it for preview
   |
   v
-Backend reads embedded text in memory
+Backend reads embedded text and form fields in memory
+  |
+  v
+Eligible pages undergo local, isolated OCR
   |
   v
 Template and extraction rules identify candidate values
@@ -685,7 +688,7 @@ The intake pipeline is designed to:
 - Mark uncertain fields for review
 - Require explicit confirmation for flagged values
 
-Scanned PDFs without usable embedded text may not be extractable through the current pipeline.
+PDFium renders eligible pages in memory and Tesseract recognizes text using packaged English language data. OCR runs in a separate bounded worker and returns page-attributed text without replacing native evidence. Both Clinical Assessment and VOB previews preserve conflicts for manual review.
 
 ## Backup and Recovery
 
@@ -1033,7 +1036,7 @@ Runtime data and keys are preserved where appropriate, and supported state-chang
 The current architecture has several known boundaries:
 
 - The built-in private HTTPS configurations are not public internet deployment templates.
-- PDF intake depends on embedded PDF text and does not provide a general OCR pipeline.
+- PDF intake supports bounded local English OCR and deterministic response extraction for supported forms and mark layouts; unsupported layouts, ambiguous marks, handwriting and unreliable scans still require manual review.
 - Technical controls and governance attestation do not establish HIPAA compliance by themselves.
 - Operational monitoring, endpoint protection, periodic access review, incident response, secure key custody, and organizational policy remain deployment responsibilities.
 - Linux deployment currently targets supported Debian-based systems and should be validated on the exact target operating-system version.

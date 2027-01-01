@@ -149,6 +149,11 @@ def create_clinical_assessments_table(conn: Any) -> None:
         """)
 
 
+def add_decision_p2p_reviewer(conn: Any) -> None:
+    # Existing decisions have no reliable reviewer history.
+    conn.execute("ALTER TABLE auth_decision_snapshots ADD COLUMN p2p_reviewer TEXT")
+
+
 def create_authorization_decision_snapshots_table(conn: Any) -> None:
     conn.execute("""
         CREATE TABLE IF NOT EXISTS auth_decision_snapshots (

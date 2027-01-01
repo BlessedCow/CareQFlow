@@ -44,7 +44,7 @@ describe("useAuthorizationForm date handling", () => {
   it("calculates inclusive dates from batched changes, preferring positive approved days", () => {
     const { result } = renderHook(() => useAuthorizationForm());
     act(() => {
-      result.current.handleNewAuthFieldChange("startDate", "2026-03-06");
+      result.current.handleNewAuthFieldChange("admissionDate", "2026-03-06");
       result.current.handleNewAuthFieldChange("programmingDays", "M-F");
       result.current.handleNewAuthFieldChange("requestedDays", "5");
       result.current.handleNewAuthFieldChange("approvedDays", "2");
@@ -58,8 +58,9 @@ describe("useAuthorizationForm date handling", () => {
   it("preserves manually entered review dates when calculating new end dates", () => {
     const { result } = renderHook(() => useAuthorizationForm());
     act(() => {
-      result.current.handleNewAuthFieldChange("startDate", "2026-03-06");
+      result.current.handleNewAuthFieldChange("admissionDate", "2026-03-06");
       result.current.handleNewAuthFieldChange("requestedDays", "2");
+      result.current.handleNewAuthFieldChange("linkReviewToEnd", false);
       result.current.handleNewAuthFieldChange("reviewDueDate", "2026-03-20");
       result.current.handleNewAuthFieldChange("requestedDays", "3");
     });
@@ -70,7 +71,7 @@ describe("useAuthorizationForm date handling", () => {
   it("clears calculated dates when inputs become invalid, but retains manually entered dates", () => {
     const { result } = renderHook(() => useAuthorizationForm());
     act(() => {
-      result.current.handleNewAuthFieldChange("startDate", "2026-03-06");
+      result.current.handleNewAuthFieldChange("admissionDate", "2026-03-06");
       result.current.handleNewAuthFieldChange("requestedDays", "2");
       result.current.handleNewAuthFieldChange("requestedDays", "1.5");
     });
@@ -125,4 +126,30 @@ describe("useAuthorizationForm date handling", () => {
 
     expect(result.current.newAuthForm.payerReviewRequired).toBe(false);
   });
+});
+
+
+it("links admission and review dates independently and preserves exceptions", () => {
+  const { result } = renderHook(() => useAuthorizationForm());
+  act(() => {
+    result.current.handleNewAuthFieldChange("admissionDate", "2026-03-06");
+    result.current.handleNewAuthFieldChange("requestedDays", "3");
+  });
+  expect(result.current.newAuthForm.startDate).toBe("2026-03-06");
+  expect(result.current.newAuthForm.reviewDueDate).toBe("2026-03-08");
+  act(() => {
+    result.current.handleNewAuthFieldChange("linkStartToAdmission", false);
+    result.current.handleNewAuthFieldChange("startDate", "2026-03-03");
+    result.current.handleNewAuthFieldChange("linkReviewToEnd", false);
+    result.current.handleNewAuthFieldChange("reviewDueDate", "2026-03-07");
+    result.current.handleNewAuthFieldChange("admissionDate", "2026-03-07");
+  });
+  expect(result.current.newAuthForm.startDate).toBe("2026-03-03");
+  expect(result.current.newAuthForm.reviewDueDate).toBe("2026-03-07");
+  act(() => {
+    result.current.handleNewAuthFieldChange("linkStartToAdmission", true);
+    result.current.handleNewAuthFieldChange("linkReviewToEnd", true);
+  });
+  expect(result.current.newAuthForm.startDate).toBe("2026-03-07");
+  expect(result.current.newAuthForm.reviewDueDate).toBe("2026-03-09");
 });

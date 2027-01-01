@@ -110,6 +110,7 @@ def test_get_auth_document_pdf_returns_decrypted_bytes():
         pdf_bytes=pdf_bytes,
     )
 
+    assert document is not None
     result = get_auth_document_pdf(auth["id"], document["id"])
 
     assert result is not None
@@ -486,6 +487,7 @@ def test_delete_auth_document_removes_document_without_deleting_auth():
         pdf_bytes=b"%PDF-1.7\nother",
     )
 
+    assert document is not None
     assert delete_auth_document(auth["id"], document["id"]) is True
     assert get_auth_document(auth["id"], document["id"]) is None
     assert get_auth(auth["id"]) is not None
@@ -495,3 +497,39 @@ def test_delete_auth_document_returns_false_for_missing_document():
     auth = create_auth(make_auth_payload())
 
     assert delete_auth_document(auth["id"], 999) is False
+
+
+def test_compressed_pdf_preserves_bytes_and_rejects_oversized_or_invalid_payload(monkeypatch):
+    from authstatus_api.authorizations.documents import (
+        COMPRESSED_PDF_PREFIX,
+        decrypt_pdf_bytes,
+        encrypt_pdf_bytes,
+    )
+
+    pdf = b"%PDF-1.7\n" + b"synthetic repetitive content " * 5000
+    encrypted = encrypt_pdf_bytes(pdf)
+    assert len(encrypted) < len(pdf) // 10
+    assert decrypt_pdf_bytes(encrypted) == pdf
+    malformed = b"enc:" + crypto.get_fernet().encrypt(COMPRESSED_PDF_PREFIX + b"invalid")
+    with pytest.raises(crypto.DecryptionError, match="Invalid compressed"):
+        decrypt_pdf_bytes(malformed)
+    monkeypatch.setattr(documents_module, "MAX_AUTH_DOCUMENT_BYTES_PER_AUTH", 128)
+    with pytest.raises(crypto.DecryptionError, match="Invalid compressed"):
+        decrypt_pdf_bytes(encrypted)
+
+
+def test_compressed_pdf_survives_field_encryption_rotation(monkeypatch):
+    from authstatus_api.authorizations.documents import decrypt_pdf_bytes, encrypt_pdf_bytes
+
+    pdf = b"%PDF-1.7\n" + b"synthetic content " * 5000
+    previous = get_settings().encryption_key
+    encrypted = encrypt_pdf_bytes(pdf)
+    monkeypatch.setenv("AUTHSTATUS_ENCRYPTION_KEY", crypto.generate_encryption_key())
+    monkeypatch.setenv("AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY", previous)
+    get_settings.cache_clear()
+    assert decrypt_pdf_bytes(encrypted) == pdf
+    rotated, changed = rotate_encrypted_pdf_bytes(encrypted)
+    assert changed
+    monkeypatch.delenv("AUTHSTATUS_PREVIOUS_ENCRYPTION_KEY")
+    get_settings.cache_clear()
+    assert decrypt_pdf_bytes(rotated) == pdf

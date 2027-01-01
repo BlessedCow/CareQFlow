@@ -1154,3 +1154,33 @@ def test_bounded_backup_read_rejects_large_files(tmp_path):
     assert backup_service._read_bounded_backup_file(backup, 5) == b"12345"
     with pytest.raises(BackupError, match="configured size limit"):
         backup_service._read_bounded_backup_file(backup, 4)
+
+
+def test_restore_point_preserves_original_pdf_bytes(tmp_path, monkeypatch):
+    from authstatus_api.authorizations.documents import create_auth_document, decrypt_pdf_bytes
+    from authstatus_api.authorizations.records import create_auth
+
+    monkeypatch.setenv("AUTHSTATUS_ENCRYPTION_KEY", generate_encryption_key())
+    get_settings.cache_clear()
+    auth = create_auth({"facility": "Example", "client_name": "Synthetic", "loc": "RTC",
+                        "submission_methods": "Fax", "auth_type": "Initial", "status": "Pending"})
+    pdf = b"%PDF-1.7\n" + b"synthetic repeated content " * 5000
+    document = create_auth_document(
+        auth["id"], document_type="other", original_filename="synthetic.pdf", pdf_bytes=pdf
+    )
+    assert document is not None
+    backup = create_encrypted_database_backup(
+        database_path=tmp_path / "auth_tracker.db", backup_directory=tmp_path / "backups"
+    )
+    verify_encrypted_database_backup(backup_path=backup)
+    restored = restore_encrypted_database_backup(
+        backup_path=backup, restore_directory=tmp_path / "restores"
+    )
+    with _open_sqlcipher_database(restored) as conn:
+        row = conn.execute(
+            "SELECT encrypted_pdf, file_size_bytes FROM auth_documents WHERE id = ?", (document["id"],)
+        ).fetchone()
+    assert row is not None
+    assert row[1] == len(pdf)
+    assert len(row[0]) < len(pdf) // 10
+    assert decrypt_pdf_bytes(row[0]) == pdf

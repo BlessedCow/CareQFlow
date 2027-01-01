@@ -19,7 +19,8 @@ from authstatus_api.security.password_hashing import (
 )
 from authstatus_api.security.password_policy import validate_password_policy
 from authstatus_api.security.sessions import (
-    get_active_session_by_token,
+    absolute_session_expiration,
+    hash_session_token,
     touch_session,
     utc_now,
 )
@@ -149,7 +150,7 @@ def list_users() -> list[dict[str, Any]]:
             ORDER BY username
             """).fetchall()
 
-    return [user_row_to_dict(row) for row in rows if row is not None]
+    return [user for row in rows if (user := user_row_to_dict(row)) is not None]
 
 
 def update_user(
@@ -493,15 +494,27 @@ def get_user_for_session_token(
     *,
     touch: bool = True,
 ) -> dict[str, Any] | None:
-    session = get_active_session_by_token(token)
+    init_db()
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT u.*, s.created_at AS session_created_at, s.expires_at AS session_expires_at
+            FROM sessions s JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = ? AND s.revoked_at IS NULL AND u.is_active = 1
+            """,
+            (hash_session_token(token),),
+        ).fetchone()
 
-    if session is None:
+    if row is None or min(
+        parse_datetime(row["session_expires_at"]),
+        absolute_session_expiration(parse_datetime(row["session_created_at"])),
+    ) <= utc_now():
         return None
-
-    user = get_user_by_id(session["user_id"])
-
+    user = user_row_to_dict(row)
     if user is None or not user["is_active"]:
         return None
+    user.pop("session_created_at", None)
+    user.pop("session_expires_at", None)
 
     if touch and touch_session(token) is None:
         return None

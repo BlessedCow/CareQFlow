@@ -9,6 +9,7 @@ from authstatus_api.security.users import create_user
 from authstatus_api.settings import get_settings
 
 EXPECTED_API_ENDPOINTS = {
+    ("POST", "/api/auths/quality-alerts/review"),
     ("GET", "/api/notes/registered-name-reviews"),
     ("GET", "/api/notes/registered-name-reviews/status"),
     ("DELETE", "/api/notes/registered-name-reviews/{review_id}"),
@@ -187,6 +188,7 @@ ADMIN_UR_ENDPOINTS = {
 }
 
 ADMIN_ENDPOINTS = {
+    ("POST", "/api/auths/quality-alerts/review"),
     ("GET", "/api/notes/registered-name-reviews"),
     ("GET", "/api/notes/registered-name-reviews/status"),
     ("DELETE", "/api/notes/registered-name-reviews/{review_id}"),

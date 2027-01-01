@@ -1,4 +1,5 @@
 import { API_BASE_URL, authenticatedFetch } from "./client";
+import type { AssessmentDocumentRecord } from "./assessmentDocuments";
 
 export interface ClinicalAssessmentResult {
   component_key: string;
@@ -8,6 +9,8 @@ export interface ClinicalAssessmentResult {
 
 export interface ClinicalAssessmentRecord {
   quality_issues?: string[];
+  documents?: AssessmentDocumentRecord[] | null;
+  original_score?: { assessment_id: number; document_id: number; instrument: string; score: number } | null;
   id: number;
   auth_id: number;
   auth_event_id: number | null;
@@ -47,7 +50,14 @@ export async function fetchClinicalAssessments(
   if (
     !Array.isArray(data?.assessments) ||
     data.assessments.some(
-      (assessment) => !assessment || String(assessment.auth_id) !== authId
+      (assessment) => !assessment || String(assessment.auth_id) !== authId ||
+        (assessment.documents != null && (!Array.isArray(assessment.documents) ||
+          assessment.documents.some((document) => !document || String(document.auth_id) !== authId ||
+            document.assessment_id !== assessment.id || document.document_type !== "clinical_assessment" ||
+            !Number.isSafeInteger(document.id) || document.id <= 0))) ||
+        (assessment.original_score != null && (assessment.original_score.assessment_id !== assessment.id ||
+          !Number.isSafeInteger(assessment.original_score.document_id) || assessment.original_score.document_id <= 0 ||
+          typeof assessment.original_score.instrument !== "string" || !Number.isFinite(assessment.original_score.score)))
     )
   ) {
     throw new Error("Invalid clinical assessment response.");
@@ -57,6 +67,7 @@ export async function fetchClinicalAssessments(
 }
 
 export interface ClinicalAssessmentPayload {
+  score_proof?: string;
   instrument: string;
   score: number | null;
   assessed_at: string;
@@ -182,13 +193,15 @@ export async function createClinicalAssessmentWithDocument(
   const pdfBase64 = await encodeAssessmentPdf(file, signal);
   signal?.throwIfAborted();
 
+  const { score_proof, ...assessment } = payload;
   const response = await authenticatedFetch(
     `${assessmentUrl(authId)}/with-document`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        assessment: payload,
+        assessment,
+        ...(score_proof ? { score_proof } : {}),
         filename: file.name.slice(0, 160),
         pdf_base64: pdfBase64,
       }),

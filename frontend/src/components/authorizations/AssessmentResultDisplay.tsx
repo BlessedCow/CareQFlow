@@ -71,7 +71,14 @@ export function AssessmentResultDisplay({
     <div className="min-w-32 space-y-2">
       {assessment.score !== null && (
         <div>
-          <span className="tabular-nums font-semibold">{assessment.score}</span>
+          {results.length ? (
+            <details>
+              <summary className="cursor-pointer tabular-nums font-semibold" aria-label={`Score ${assessment.score}: component scores`}>
+                {assessment.score}
+              </summary>
+              <div className="mt-2">{resultDetails}</div>
+            </details>
+          ) : <span className="tabular-nums font-semibold">{assessment.score}</span>}
 
           {overallBand && <div className={secondaryClass}>{overallBand}</div>}
 
@@ -84,13 +91,16 @@ export function AssessmentResultDisplay({
         </div>
       )}
 
-      {results.length > 0 && (
-        assessment.score !== null ? (
-          <details className={secondaryClass}>
-            <summary className="cursor-pointer">Show details</summary>
-            <div className="mt-1">{resultDetails}</div>
-          </details>
-        ) : resultDetails
+      {results.length > 0 && assessment.score === null && resultDetails}
+
+      {assessment.original_score && (
+        <div className={secondaryClass}>
+          <div>Original extraction: {assessment.original_score.instrument} {assessment.original_score.score} · PDF #{assessment.original_score.document_id}</div>
+          {(assessment.score !== assessment.original_score.score || assessment.instrument !== assessment.original_score.instrument) &&
+            <div className="font-medium text-[color:var(--cqf-warning)]">Differs from original extracted score</div>}
+          {assessment.documents && !assessment.documents.some(document => document.id === assessment.original_score?.document_id) &&
+            <div>Original PDF removed</div>}
+        </div>
       )}
 
       {assessment.score === null && results.length === 0 && (

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = "0.7.4"
+    [string]$Version = "0.7.5"
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,6 +40,9 @@ $requiredPaths = @(
     "backend\authstatus_api"
     "backend\scripts"
     "backend\requirements.txt"
+    "backend\authstatus_api\pdf_intake\tessdata\eng.traineddata"
+    "backend\authstatus_api\pdf_intake\tessdata\LICENSE.txt"
+    "backend\authstatus_api\pdf_intake\tessdata\NOTICE.txt"
     "frontend\dist\index.html"
     "deployment\linux\Caddyfile"
     "deployment\linux\CareQFlow-AdminSetup.sh"

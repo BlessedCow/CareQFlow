@@ -1,6 +1,7 @@
 export type AppPage =
   | "dashboard"
   | "authorizations"
+  | "clinical-assessments"
   | "voided-authorizations"
   | "calendar"
   | "notes"

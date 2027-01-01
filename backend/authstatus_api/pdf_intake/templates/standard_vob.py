@@ -5,6 +5,7 @@ import re
 from authstatus_api.pdf_intake.extractor import (
     PdfTextExtractionResult,
 )
+from authstatus_api.pdf_intake.schemas import MAX_CANDIDATE_CHARACTERS
 from authstatus_api.pdf_intake.templates.models import (
     ExtractedValue,
     ExtractionConfidence,
@@ -100,7 +101,9 @@ STANDARD_VOB_TEXT_PATTERNS = {
 def is_standard_vob(
     result: PdfTextExtractionResult,
 ) -> bool:
-    normalized_text = result.combined_text.upper()
+    normalized_text = "\n".join(
+        (result.combined_text, *(text for _, text in result.ocr_page_texts))
+    ).upper()
 
     return all(label in normalized_text for label in STANDARD_VOB_REQUIRED_LABELS)
 
@@ -155,13 +158,31 @@ def _embedded_text_values(
     return extracted
 
 
+def _ocr_values(result: PdfTextExtractionResult) -> dict[str, dict[str, set[int]]]:
+    extracted: dict[str, dict[str, set[int]]] = {}
+    for page, text in result.ocr_page_texts:
+        for field_name, pattern in STANDARD_VOB_TEXT_PATTERNS.items():
+            for match in pattern.finditer(text):
+                value = _meaningful_extracted_value(match.group(1))
+                if value is not None and len(value) <= MAX_CANDIDATE_CHARACTERS:
+                    extracted.setdefault(field_name, {}).setdefault(value, set()).add(page)
+    return extracted
+
+
 def _candidate(
     field_name: str,
     *,
     form_values: dict[str, str],
     text_values: dict[str, str],
+    ocr_values: dict[str, dict[str, set[int]]],
+    conflicts: set[str],
 ) -> ExtractedValue | None:
     form_value = form_values.get(field_name)
+    text_value = text_values.get(field_name)
+    ocr = ocr_values.get(field_name, {})
+    if ocr and (len(ocr) > 1 or any(value and value not in ocr for value in (form_value, text_value))):
+        conflicts.add(field_name)
+        return None
 
     if form_value:
         return ExtractedValue(
@@ -169,18 +190,25 @@ def _candidate(
             source=ExtractionSource.FORM_FIELD,
             confidence=ExtractionConfidence.HIGH,
             needs_review=False,
+            ocr_pages=tuple(sorted(ocr.get(form_value, ()))),
         )
-
-    text_value = text_values.get(field_name)
-
     if text_value:
         return ExtractedValue(
             value=text_value,
             source=ExtractionSource.EMBEDDED_TEXT,
             confidence=ExtractionConfidence.MEDIUM,
             needs_review=True,
+            ocr_pages=tuple(sorted(ocr.get(text_value, ()))),
         )
-
+    if ocr:
+        value, pages = next(iter(ocr.items()))
+        return ExtractedValue(
+            value=value,
+            source=ExtractionSource.OCR,
+            confidence=ExtractionConfidence.LOW,
+            needs_review=True,
+            ocr_pages=tuple(sorted(pages)),
+        )
     return None
 
 
@@ -197,11 +225,13 @@ def _resolve_same_identifier(
     if fallback is None:
         return None
 
+    uses_ocr = ExtractionSource.OCR in (candidate.source, fallback.source)
     return ExtractedValue(
         value=fallback.value,
-        source=candidate.source,
-        confidence=candidate.confidence,
-        needs_review=candidate.needs_review,
+        source=ExtractionSource.OCR if uses_ocr else candidate.source,
+        confidence=ExtractionConfidence.LOW if uses_ocr else candidate.confidence,
+        needs_review=candidate.needs_review or uses_ocr,
+        ocr_pages=tuple(sorted(set(candidate.ocr_pages + fallback.ocr_pages))),
     )
 
 
@@ -213,75 +243,40 @@ def parse_standard_vob(
 
     form_values = _form_values(result)
     text_values = _embedded_text_values(result.combined_text)
+    ocr_values = _ocr_values(result)
+    conflicts: set[str] = set()
 
-    medical_member_id = _candidate(
-        "medical_member_id",
-        form_values=form_values,
-        text_values=text_values,
-    )
-    medical_group_number = _candidate(
-        "medical_group_number",
-        form_values=form_values,
-        text_values=text_values,
-    )
-
-    behavioral_health_member_id = _resolve_same_identifier(
-        _candidate(
-            "behavioral_health_member_id",
+    def candidate(field_name: str) -> ExtractedValue | None:
+        return _candidate(
+            field_name,
             form_values=form_values,
             text_values=text_values,
-        ),
-        medical_member_id,
+            ocr_values=ocr_values,
+            conflicts=conflicts,
+        )
+
+    medical_member_id = candidate("medical_member_id")
+    medical_group_number = candidate("medical_group_number")
+    behavioral_health_member_id = _resolve_same_identifier(
+        candidate("behavioral_health_member_id"), medical_member_id,
     )
     behavioral_health_group_number = _resolve_same_identifier(
-        _candidate(
-            "behavioral_health_group_number",
-            form_values=form_values,
-            text_values=text_values,
-        ),
-        medical_group_number,
+        candidate("behavioral_health_group_number"), medical_group_number,
     )
 
     return PdfTemplateExtraction(
         template_id=STANDARD_VOB_TEMPLATE_ID,
         is_match=True,
-        admit_date_range=_candidate(
-            "admit_date_range",
-            form_values=form_values,
-            text_values=text_values,
-        ),
-        facility=_candidate(
-            "facility",
-            form_values=form_values,
-            text_values=text_values,
-        ),
-        patient_name=_candidate(
-            "patient_name",
-            form_values=form_values,
-            text_values=text_values,
-        ),
-        patient_dob=_candidate(
-            "patient_dob",
-            form_values=form_values,
-            text_values=text_values,
-        ),
-        insurance_company=_candidate(
-            "insurance_company",
-            form_values=form_values,
-            text_values=text_values,
-        ),
-        insurance_phone=_candidate(
-            "insurance_phone",
-            form_values=form_values,
-            text_values=text_values,
-        ),
+        admit_date_range=candidate("admit_date_range"),
+        facility=candidate("facility"),
+        patient_name=candidate("patient_name"),
+        patient_dob=candidate("patient_dob"),
+        insurance_company=candidate("insurance_company"),
+        insurance_phone=candidate("insurance_phone"),
         medical_member_id=medical_member_id,
         medical_group_number=medical_group_number,
         behavioral_health_member_id=behavioral_health_member_id,
         behavioral_health_group_number=behavioral_health_group_number,
-        authorization_phone=_candidate(
-            "authorization_phone",
-            form_values=form_values,
-            text_values=text_values,
-        ),
+        authorization_phone=candidate("authorization_phone"),
+        conflicts=tuple(sorted(conflicts)),
     )

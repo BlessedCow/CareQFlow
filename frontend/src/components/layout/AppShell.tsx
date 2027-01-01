@@ -1,4 +1,12 @@
-import { Activity, BellRing, ChevronDown, LogOut, Menu, Moon, Sun } from "lucide-react";
+import {
+  Activity,
+  BellRing,
+  ChevronDown,
+  LogOut,
+  Menu,
+  Moon,
+  Sun,
+} from "lucide-react";
 import { useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import type { AppPage } from "../../types/navigation";
@@ -29,6 +37,7 @@ interface NavigationItem {
 const navigationItems: NavigationItem[] = [
   { page: "dashboard", label: "Dashboard" },
   { page: "authorizations", label: "Authorizations" },
+  { page: "clinical-assessments", label: "Clinical Assessments" },
   { page: "voided-authorizations", label: "Voided Authorizations" },
   { page: "denials-pipeline", label: "Denials / P2P / Retro" },
   { page: "calendar", label: "Calendar" },
@@ -54,6 +63,7 @@ const adminNavigationItems: NavigationItem[] = [
 const PAGE_TITLES: Record<AppPage, string> = {
   dashboard: "Dashboard",
   authorizations: "Authorizations",
+  "clinical-assessments": "Clinical Assessments",
   "voided-authorizations": "Voided Authorizations",
   "denials-pipeline": "Denials / P2P / Retro",
   calendar: "Calendar",
@@ -69,6 +79,8 @@ const PAGE_TITLES: Record<AppPage, string> = {
 const PAGE_DESCRIPTIONS: Record<AppPage, string> = {
   dashboard: "Authorization performance and workload overview",
   authorizations: "View and manage authorization records",
+  "clinical-assessments":
+    "Review scores and supporting evidence by authorization",
   "voided-authorizations": "Search voided records and review preserved history",
   "denials-pipeline":
     "Track denials, peer reviews, appeals, and retro auth follow-up",
@@ -108,7 +120,9 @@ export function AppShell({
     ...navigationItems,
     ...(canViewDenialInsights ? denialInsightsNavigationItems : []),
     settingsNavigationItem,
-    ...(canManageUsers && currentUser.role === "Admin" ? adminNavigationItems : []),
+    ...(canManageUsers && currentUser.role === "Admin"
+      ? adminNavigationItems
+      : []),
   ];
 
   const headerControlClassName =
@@ -230,12 +244,21 @@ export function AppShell({
           >
             <Menu aria-hidden="true" className="h-5 w-5 shrink-0" />
             Navigation
-            {canManageUsers && currentUser.role === "Admin" && hasSystemAlerts && (
-              <BellRing aria-label="Pending system alerts" role="img" className="h-4 w-4 shrink-0 text-amber-300" />
-            )}
+            {canManageUsers &&
+              currentUser.role === "Admin" &&
+              hasSystemAlerts && (
+                <BellRing
+                  aria-label="Pending system alerts"
+                  role="img"
+                  className="h-4 w-4 shrink-0 text-amber-300"
+                />
+              )}
             <ChevronDown
               aria-hidden="true"
-              className={cn("ml-auto h-4 w-4 shrink-0", mobileNavigationOpen && "rotate-180")}
+              className={cn(
+                "ml-auto h-4 w-4 shrink-0",
+                mobileNavigationOpen && "rotate-180"
+              )}
             />
           </button>
         )}
@@ -253,16 +276,18 @@ export function AppShell({
             walkthroughActive
               ? "flex flex-nowrap overflow-x-auto"
               : mobileNavigationOpen
-                ? "flex max-h-[40dvh] flex-col overflow-y-auto md:flex-row"
-                : "hidden md:flex",
+              ? "flex max-h-[40dvh] flex-col overflow-y-auto md:flex-row"
+              : "hidden md:flex",
             "border-b border-[var(--cqf-nav-hover)]",
             "bg-[var(--cqf-nav-secondary)]"
           )}
         >
           {visibleNavigationItems.map((item) => {
             const isActive = activePage === item.page;
-            const showAlertIndicator = item.page === "adminAlerts" &&
-              currentUser.role === "Admin" && hasSystemAlerts;
+            const showAlertIndicator =
+              item.page === "adminAlerts" &&
+              currentUser.role === "Admin" &&
+              hasSystemAlerts;
 
             return (
               <button
@@ -270,11 +295,18 @@ export function AppShell({
                 type="button"
                 data-walkthrough={`nav-${item.page}`}
                 aria-current={isActive ? "page" : undefined}
-                aria-label={showAlertIndicator ? "Alerts Pending system alerts" : undefined}
+                aria-label={
+                  showAlertIndicator
+                    ? "Alerts Pending system alerts"
+                    : undefined
+                }
                 onClick={() => {
                   setMobileNavigationOpen(false);
                   onPageChange(item.page);
-                  if (mobileNavigationOpen && mobileMenuRef.current?.getClientRects().length) {
+                  if (
+                    mobileNavigationOpen &&
+                    mobileMenuRef.current?.getClientRects().length
+                  ) {
                     mobileMenuRef.current.focus();
                   }
                 }}
@@ -303,7 +335,11 @@ export function AppShell({
               >
                 {item.label}
                 {showAlertIndicator && (
-                  <span aria-hidden="true" className="ml-2 inline-flex text-amber-300" title="Pending system alerts">
+                  <span
+                    aria-hidden="true"
+                    className="ml-2 inline-flex text-amber-300"
+                    title="Pending system alerts"
+                  >
                     <BellRing aria-hidden="true" className="h-4 w-4" />
                   </span>
                 )}

@@ -8,12 +8,14 @@ import {
   ArrowUp,
   ArrowUpDown,
   Eye,
+  Plus,
   Pencil,
   Search,
   Trash2,
 } from "lucide-react";
 import type { WorkflowViewMode } from "../hooks/useWorkflowViewMode";
 import { normalizeLoc } from "../utils/levelOfCare";
+import { AuthorizationQualityIndicator } from "./authorizations/AuthorizationQualityIndicator";
 import { Button } from "./ui/Button";
 import { SelectField } from "./ui/SelectField";
 import { StatusIndicator, type StatusTone } from "./ui/StatusIndicator";
@@ -22,6 +24,7 @@ interface DataTableProps {
   data: AuthRequest[];
   darkMode: boolean;
   onView?: (auth: AuthRequest) => void;
+  onAssessment?: (auth: AuthRequest) => void;
   onEdit?: (auth: AuthRequest) => void;
   onDelete?: (auth: AuthRequest) => void;
   onVoid?: (auth: AuthRequest) => void;
@@ -328,6 +331,7 @@ const actionClass =
 export function DataTable({
   data,
   onView,
+  onAssessment,
   onEdit,
   onDelete,
   onVoid,
@@ -348,7 +352,7 @@ export function DataTable({
 
   const isDetailedView = workflowViewMode === "detailed";
   const hasActions =
-    showActions && Boolean(onView || onEdit || onVoid || onRestore || onDelete);
+    showActions && Boolean(onView || onAssessment || onEdit || onVoid || onRestore || onDelete);
   const emptyStateColSpan = 6 + (isDetailedView ? 2 : 0) + (hasActions ? 1 : 0);
 
   const query = searchTerm.trim().toLowerCase();
@@ -550,6 +554,7 @@ export function DataTable({
                     "min-w-32 max-w-64 break-words [overflow-wrap:anywhere]"
                   )}
                 >
+                  <div className="flex flex-wrap items-start gap-1">
                   {!showActions && onView ? (
                     <button
                       type="button"
@@ -565,6 +570,8 @@ export function DataTable({
                   ) : (
                     <div className="font-medium">{row.patientId}</div>
                   )}
+                  <AuthorizationQualityIndicator alerts={row.qualityAlerts} />
+                  </div>
                   <div className={secondaryText}>{row.payer}</div>
                   {row.authNumber && (
                     <div className={secondaryText}>
@@ -664,6 +671,17 @@ export function DataTable({
                 {hasActions && (
                   <td role="cell" data-label="Actions" className={cn(cellClass, "min-w-28")}>
                     <div className="flex flex-wrap items-center justify-end gap-x-1 gap-y-0.5">
+                      {onAssessment && !row.isVoided && (
+                        <button
+                          type="button"
+                          onClick={() => onAssessment(row)}
+                          className={cn(actionClass, "cqf-tone-accent")}
+                          aria-label={`Open clinical assessments for ${row.patientId}`}
+                        >
+                          <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+                          Assessment
+                        </button>
+                      )}
                       {onView && (
                         <button
                           type="button"

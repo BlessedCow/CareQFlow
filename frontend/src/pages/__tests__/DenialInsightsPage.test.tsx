@@ -1,4 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fetchDenialInsights } from "../../api/denialInsights";
@@ -43,6 +49,9 @@ function responseFor(dimensions: string[] = ["insurance"]) {
         overturned_count: 1,
         partially_approved_count: 0,
         overturn_rate: 1 / 3,
+        resolution_rate: 0.75,
+        timed_count: 2,
+        median_days_from_decision: 0,
       },
       appeal: {
         eligible_count: 3,
@@ -55,6 +64,14 @@ function responseFor(dimensions: string[] = ["insurance"]) {
         overturned_count: 1,
         partially_approved_count: 0,
         overturn_rate: 0.5,
+        resolution_rate: 1,
+        timed_count: 2,
+        median_days_from_decision: 4.5,
+        appeal_paths: {
+          direct: { resolved_count: 1, overturned_count: 0 },
+          after_p2p: { resolved_count: 1, overturned_count: 1 },
+          unknown: { resolved_count: 0, overturned_count: 0 },
+        },
       },
       retro: {
         eligible_count: 2,
@@ -159,6 +176,53 @@ describe("DenialInsightsPage", () => {
     mockedFetchDenialInsights.mockResolvedValue(responseFor());
   });
 
+  it("requests reviewer outcomes explicitly and searches the returned groups locally", async () => {
+    const group = {
+      payer: "Example Health",
+      review_type: "concurrent",
+      loc: "RTC",
+      resolved_count: 2,
+      overturned_count: 1,
+      upheld_count: 1,
+      other_count: 0,
+      overturn_rate: 0.5,
+      sample_state: "insufficient" as const,
+    };
+    mockedFetchDenialInsights.mockResolvedValue({
+      ...responseFor(),
+      reviewer_outcomes: [
+        { ...group, reviewer: "Example Reviewer" },
+        { ...group, reviewer: null },
+      ],
+    });
+    render(<DenialInsightsPage darkMode={false} />);
+    await screen.findByText("Observed patterns");
+    expect(screen.queryByText("Example Reviewer")).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "Compare by" }), {
+      target: { value: "p2p_reviewer" },
+    });
+    expect(await screen.findByText("Example Reviewer")).toBeVisible();
+    await waitFor(() =>
+      expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith(
+        { dimensions: ["insurance"], compare_by: "p2p_reviewer" },
+        expect.any(AbortSignal)
+      )
+    );
+    const calls = mockedFetchDenialInsights.mock.calls.length;
+    expect(screen.getByText("Unattributed")).toBeVisible();
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "Search reviewers or payers" }),
+      {
+        target: { value: "reviewer" },
+      }
+    );
+    expect(screen.queryByText("Unattributed")).toBeNull();
+    expect(screen.getByText("1 / 2 (50.0%)")).toBeVisible();
+    expect(mockedFetchDenialInsights).toHaveBeenCalledTimes(calls);
+    fireEvent.click(screen.getByText("Reset analysis"));
+    expect(screen.queryByText("Example Reviewer")).toBeNull();
+  });
+
   it("requests matched peers, searches locally and clears the comparison on reset", async () => {
     const data = responseFor();
     const quality = {
@@ -170,26 +234,40 @@ describe("DenialInsightsPage", () => {
     mockedFetchDenialInsights.mockResolvedValue({
       ...data,
       quality,
-      comparisons: [{
-        names: ["North Center"],
-        review: "concurrent",
-        loc: "RTC",
-        summary: data.summary,
-        classified_count: 10,
-        sample_state: "preliminary",
-        interval: [0.1682, 0.6873],
-        peer_count: 10,
-        peer_denied: 2,
-        peer_rate: 0.2,
-        difference_points: 20,
-        denial_categories: { Administrative: 4 },
-        duration: {
-          valid_count: 10, grant_count: 6, requested_days: 50, approved_days: 30,
-          denied_days: 20, mean_granted_days: 5,
+      comparisons: [
+        {
+          names: ["North Center"],
+          review: "concurrent",
+          loc: "RTC",
+          summary: data.summary,
+          classified_count: 10,
+          sample_state: "preliminary",
+          interval: [0.1682, 0.6873],
+          peer_count: 10,
+          peer_denied: 2,
+          peer_rate: 0.2,
+          difference_points: 20,
+          denial_categories: { Administrative: 4 },
+          duration: {
+            valid_count: 10,
+            grant_count: 6,
+            requested_days: 50,
+            approved_days: 30,
+            denied_days: 20,
+            mean_granted_days: 5,
+            median_granted_days: 4,
+            min_granted_days: 2,
+            max_granted_days: 10,
+            approved_day_share: 0.6,
+            grant_sample_state: "preliminary",
+            peer_grant_count: 8,
+            peer_mean_granted_days: 4.5,
+            difference_days: 0.5,
+          },
+          quality,
+          follow_ups: data.follow_up_metrics,
         },
-        quality,
-        follow_ups: data.follow_up_metrics,
-      }],
+      ],
     });
     render(<DenialInsightsPage darkMode={false} />);
     fireEvent.click(await screen.findByText(/2 of 10 decisions flagged/));
@@ -198,22 +276,44 @@ describe("DenialInsightsPage", () => {
     fireEvent.change(select, { target: { value: "facility" } });
     expect(await screen.findByText("North Center")).toBeVisible();
     expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith(
-      { dimensions: ["insurance"], compare_by: "facility" }, expect.any(AbortSignal)
+      { dimensions: ["insurance"], compare_by: "facility" },
+      expect.any(AbortSignal)
     );
     expect(screen.getByText("20.0% (+20 pp)")).toBeVisible();
     fireEvent.click(screen.getByText("Outcomes, days and data quality"));
-    expect(screen.getByText(/Mean days granted 5 across 6 grants/)).toBeVisible();
+    expect(
+      screen.getByText(/Mean days granted 5 across 6 grants/)
+    ).toBeVisible();
     const requests = mockedFetchDenialInsights.mock.calls.length;
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search comparison groups" }), {
-      target: { value: "South" },
-    });
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Comparison view" }),
+      {
+        target: { value: "duration" },
+      }
+    );
+    expect(screen.getByText("Mean 5 · Median 4")).toBeVisible();
+    expect(screen.getByText("Range 2 to 10 across 6 grants")).toBeVisible();
+    expect(screen.getByText("Mean difference +0.5 days")).toBeVisible();
+    expect(
+      screen.getByText("Requested days approved").nextElementSibling
+    ).toHaveTextContent("60.0%");
+    expect(
+      screen.getByRole("combobox", { name: "Sort comparisons" })
+    ).toHaveValue("grants");
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "Search comparison groups" }),
+      {
+        target: { value: "South" },
+      }
+    );
     expect(screen.queryByText("North Center")).toBeNull();
     expect(mockedFetchDenialInsights).toHaveBeenCalledTimes(requests);
     fireEvent.click(screen.getByRole("button", { name: "Reset analysis" }));
     await screen.findByText(/2 of 10 decisions flagged/);
     expect(select).toHaveValue("");
     expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith(
-      { dimensions: ["insurance"] }, expect.any(AbortSignal)
+      { dimensions: ["insurance"] },
+      expect.any(AbortSignal)
     );
   });
 
@@ -221,29 +321,57 @@ describe("DenialInsightsPage", () => {
     render(<DenialInsightsPage darkMode={false} />);
 
     await waitFor(() => {
-      expect(mockedFetchDenialInsights).toHaveBeenCalledWith({
-        dimensions: ["insurance"],
-      }, expect.any(AbortSignal));
+      expect(mockedFetchDenialInsights).toHaveBeenCalledWith(
+        {
+          dimensions: ["insurance"],
+        },
+        expect.any(AbortSignal)
+      );
     });
   });
 
   it("queries inclusive custom calendar dates and clears them with all dates", async () => {
     render(<DenialInsightsPage darkMode={false} />);
     await screen.findByText("Payer A");
-    fireEvent.click(screen.getByRole("button", { name: "Choose custom date range" }));
-    fireEvent.change(screen.getByLabelText("From"), { target: { value: "09/01/2026" } });
-    fireEvent.change(screen.getByLabelText("To"), { target: { value: "09/30/2026" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Choose custom date range" })
+    );
+    fireEvent.change(screen.getByLabelText("From"), {
+      target: { value: "09/01/2026" },
+    });
+    fireEvent.change(screen.getByLabelText("To"), {
+      target: { value: "09/30/2026" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Apply range" }));
-    await waitFor(() => expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith({ dimensions: ["insurance"], start_at: "2026-09-01", end_at: "2026-09-30" }, expect.any(AbortSignal)));
-    fireEvent.change(screen.getByRole("combobox", { name: "Decision date range" }), { target: { value: "all" } });
-    await waitFor(() => expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith({ dimensions: ["insurance"] }, expect.any(AbortSignal)));
+    await waitFor(() =>
+      expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith(
+        {
+          dimensions: ["insurance"],
+          start_at: "2026-09-01",
+          end_at: "2026-09-30",
+        },
+        expect.any(AbortSignal)
+      )
+    );
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Decision date range" }),
+      { target: { value: "all" } }
+    );
+    await waitFor(() =>
+      expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith(
+        { dimensions: ["insurance"] },
+        expect.any(AbortSignal)
+      )
+    );
   });
 
   it("groups by the origin of the clinical score", async () => {
     render(<DenialInsightsPage darkMode={false} />);
     await screen.findByText("Payer A");
     fireEvent.click(screen.getByText(/^Clinical assessment dimensions/));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Clinical Score Origin" }));
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Clinical Score Origin" })
+    );
 
     await waitFor(() => {
       expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith(
@@ -265,9 +393,12 @@ describe("DenialInsightsPage", () => {
     );
 
     await waitFor(() => {
-      expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith({
-        dimensions: ["insurance", "loc"],
-      }, expect.any(AbortSignal));
+      expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith(
+        {
+          dimensions: ["insurance", "loc"],
+        },
+        expect.any(AbortSignal)
+      );
     });
   });
 
@@ -428,10 +559,13 @@ describe("DenialInsightsPage", () => {
     );
 
     await waitFor(() => {
-      expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith({
-        dimensions: ["insurance"],
-        include_evidence_calculation: true,
-      }, expect.any(AbortSignal));
+      expect(mockedFetchDenialInsights).toHaveBeenLastCalledWith(
+        {
+          dimensions: ["insurance"],
+          include_evidence_calculation: true,
+        },
+        expect.any(AbortSignal)
+      );
     });
 
     expect(await screen.findByText(/Sample strength:/)).toBeInTheDocument();
@@ -442,62 +576,100 @@ describe("DenialInsightsPage", () => {
   it("shows follow-up and standalone Retro metrics", async () => {
     render(<DenialInsightsPage darkMode={false} />);
 
-    expect(
-      await screen.findByText("Follow-up outcomes")
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Follow-up outcomes")).toBeInTheDocument();
 
     expect(screen.getByText("Peer to Peer")).toBeInTheDocument();
     expect(screen.getByText("Appeal")).toBeInTheDocument();
     expect(screen.getByText("Retro Follow-up")).toBeInTheDocument();
 
-    expect(
-      screen.getByText("Standalone Retro decisions")
-    ).toBeInTheDocument();
+    expect(screen.getByText("Standalone Retro decisions")).toBeInTheDocument();
 
     expect(screen.getByText("33.3%")).toBeInTheDocument();
+    const details = screen.getAllByText("Resolution and timing");
+    expect(details).toHaveLength(2);
+    fireEvent.click(details[0]);
+    expect(
+      screen.getByText("3 of 4 initiated reviews resolved (75.0%)")
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Median from original decision: 0 calendar days/)
+    ).toBeVisible();
+    fireEvent.click(details[1]);
+    expect(
+      screen.getByText("Direct appeal · 0 overturned of 1 resolved (0.0%)")
+    ).toBeVisible();
+    expect(
+      screen.getByText("Appeal after P2P · 1 overturned of 1 resolved (100.0%)")
+    ).toBeVisible();
+    expect(screen.queryByText(/Unconfirmed path/)).toBeNull();
   });
 
   it("aborts superseded queries and ignores their late responses", async () => {
     let resolveOld!: (value: ReturnType<typeof responseFor>) => void;
     mockedFetchDenialInsights.mockReset();
-    mockedFetchDenialInsights.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }));
-    mockedFetchDenialInsights.mockResolvedValueOnce(responseFor(["insurance", "loc"]));
+    mockedFetchDenialInsights.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOld = resolve;
+        })
+    );
+    mockedFetchDenialInsights.mockResolvedValueOnce(
+      responseFor(["insurance", "loc"])
+    );
     render(<DenialInsightsPage darkMode={false} />);
     const signal = mockedFetchDenialInsights.mock.calls[0][1];
     fireEvent.click(screen.getByRole("checkbox", { name: "Level of Care" }));
     expect(signal?.aborted).toBe(true);
     expect(await screen.findByText("RTC")).toBeInTheDocument();
-    await act(async () => resolveOld({ ...responseFor(), groups: [], evaluations: [] }));
+    await act(async () =>
+      resolveOld({ ...responseFor(), groups: [], evaluations: [] })
+    );
     expect(screen.getByText("RTC")).toBeInTheDocument();
   });
 
   it("keeps the query cohort unchanged when filtering displayed results", async () => {
     render(<DenialInsightsPage darkMode={false} />);
     await screen.findByText("Payer A");
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search grouped results" }), { target: { value: "missing" } });
-    expect(screen.getByText("No grouped results match the display filters.")).toBeInTheDocument();
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "Search grouped results" }),
+      { target: { value: "missing" } }
+    );
+    expect(
+      screen.getByText("No grouped results match the display filters.")
+    ).toBeInTheDocument();
     expect(mockedFetchDenialInsights).toHaveBeenCalledTimes(1);
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search grouped results" }), { target: { value: "payer a" } });
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "Search grouped results" }),
+      { target: { value: "payer a" } }
+    );
     expect(screen.getByText("Payer A")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Elevated vs baseline only" }));
-    expect(screen.getByText("No grouped results match the display filters.")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Elevated vs baseline only" })
+    );
+    expect(
+      screen.getByText("No grouped results match the display filters.")
+    ).toBeInTheDocument();
   });
 
   it("allows retry after a failed query", async () => {
-    mockedFetchDenialInsights.mockRejectedValueOnce(new Error("Analysis unavailable"));
+    mockedFetchDenialInsights.mockRejectedValueOnce(
+      new Error("Analysis unavailable")
+    );
     render(<DenialInsightsPage darkMode={false} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Analysis unavailable");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Analysis unavailable"
+    );
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Payer A")).toBeInTheDocument();
   });
 
   it("aborts an outstanding query on unmount", () => {
-    mockedFetchDenialInsights.mockImplementationOnce(() => new Promise(() => {}));
+    mockedFetchDenialInsights.mockImplementationOnce(
+      () => new Promise(() => {})
+    );
     const view = render(<DenialInsightsPage darkMode={false} />);
     const signal = mockedFetchDenialInsights.mock.calls[0][1];
     view.unmount();
     expect(signal?.aborted).toBe(true);
   });
-
-
 });

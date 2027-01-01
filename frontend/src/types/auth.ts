@@ -28,8 +28,17 @@ export type DenialReason =
   | "Administrative"
   | "Other";
 
+export interface AuthorizationQualityAlert {
+  assessment_id: number | null;
+  instrument: string | null;
+  assessed_at: string | null;
+  days_before_admission?: number | null;
+  issues: string[];
+}
+
 export interface AuthRequest {
   id: string;
+  qualityAlerts?: AuthorizationQualityAlert[];
   isVoided?: boolean;
   voidedAt?: string | null;
   voidedByUserId?: number | null;

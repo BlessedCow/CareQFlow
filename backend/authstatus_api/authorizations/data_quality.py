@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from math import isfinite
 from typing import Any
 
 from authstatus_api.authorizations.assessment_instruments import (
@@ -17,6 +18,7 @@ from authstatus_api.authorizations.denial_insights.aggregation import (
 
 Record = dict[str, Any]
 KNOWN_OUTCOMES = APPROVED_OUTCOMES | DENIED_OUTCOMES | PARTIAL_OUTCOMES
+UNREGISTERED_INSTRUMENT_ISSUE = "Unregistered instrument. Score range cannot be verified"
 
 
 def dimension(value: Any) -> str:
@@ -44,10 +46,16 @@ def _time_key(value: str) -> str | None:
 
 
 def validate_assessment_history(
-    rows: list[Record], admission_date: str | None, documented: set[int]
+    rows: list[Record],
+    admission_date: str | None,
+    documented: set[int],
+    *,
+    date_of_birth: str | None = None,
 ) -> list[Record]:
     """Check the current history without rewriting scores or choosing between duplicates."""
     admission = _timestamp(admission_date)
+    birth = _timestamp(date_of_birth)
+    today = date.today()
     keys = []
     for row in rows:
         definition = get_assessment_instrument(row["instrument"])
@@ -60,13 +68,24 @@ def validate_assessment_history(
         assessed = _timestamp(row["assessed_at"])
         if assessed is None or instant is None:
             issues.append("Invalid assessment date")
-        elif admission_date and admission is None:
-            issues.append("Invalid admission date")
-        elif admission and assessed.date() < admission.date() and row["id"] not in documented:
-            issues.append("Pre-admission assessment has no linked PDF")
-        if definition is None:
-            issues.append("Unregistered instrument. Score range cannot be verified")
         else:
+            if assessed.date() > today:
+                issues.append("Assessment date cannot be in the future")
+            if birth and assessed.date() < birth.date():
+                issues.append("Assessment date precedes date of birth")
+            if admission_date and admission is None:
+                issues.append("Invalid admission date")
+            elif admission and assessed.date() < admission.date() and row["id"] not in documented:
+                issues.append("Pre-admission assessment has no linked PDF")
+        score = row["score"]
+        invalid_score = score is not None and (
+            isinstance(score, bool) or not isinstance(score, (int, float)) or not isfinite(score)
+        )
+        if invalid_score:
+            issues.append("Invalid numeric assessment score")
+        if definition is None:
+            issues.append(UNREGISTERED_INSTRUMENT_ISSUE)
+        elif not invalid_score:
             try:
                 validate_registered_assessment(
                     definition,
@@ -75,8 +94,11 @@ def validate_assessment_history(
                     scoring_method=method,
                     results=row["results"],
                 )
-            except ValueError:
+            except (TypeError, ValueError, OverflowError):
                 issues.append("Check score, components, version and scoring method for this instrument")
+        original = row.get("original_score")
+        if original and (row["instrument"] != original["instrument"] or score != original["score"]):
+            issues.append("Recorded result differs from original extracted score")
         if row["score"] is None and not row["results"]:
             issues.append("No score or component results")
         row["quality_issues"] = issues
@@ -97,16 +119,16 @@ def day_issues(row: Record) -> list[str]:
     if min(requested, approved, denied) < 0:
         return ["Negative day count"]
     issues = []
+    classification = classify_decision(row)
     if not requested:
         issues.append("Requested days missing or zero")
-    elif approved + denied != requested:
+    elif approved + denied > requested or (not classification.partial and approved + denied != requested):
         issues.append("Approved and denied days do not add up to requested days")
-    classification = classify_decision(row)
     split_expected = classification.partial and dimension(row.get("outcome")).casefold() != "modified loc"
     if (
         (classification.approved and denied)
         or (classification.denied and approved)
-        or (split_expected and not (approved and denied))
+        or (split_expected and not (0 < approved < requested))
     ):
         issues.append("Day allocation conflicts with decision outcome")
     return issues
@@ -120,7 +142,8 @@ def decision_issues(row: Record) -> list[str]:
         "loc": "level of care",
         "auth_type": "review type",
     }
-    if classification.adverse and row.get("snapshot_role") != "follow_up":
+    has_denial = classification.denied or (classification.partial and int(row.get("denied_days") or 0) > 0)
+    if has_denial and row.get("snapshot_role") != "follow_up":
         fields.update(denial_reason_category="denial category", denial_source="denial source")
     issues = [f"Missing {label}" for key, label in fields.items() if dimension(row.get(key)) == "Unknown"]
     if not classification.approved and not classification.adverse:

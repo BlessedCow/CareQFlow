@@ -18,6 +18,8 @@ export interface NewAuthFormState {
   loc: string;
   status: string;
   startDate: string;
+  linkStartToAdmission: boolean;
+  linkReviewToEnd: boolean;
   endDate: string;
   programmingDays: string;
   reviewDueDate: string;
@@ -74,6 +76,8 @@ export const DEFAULT_AUTH_FORM: NewAuthFormState = {
   loc: "DTX",
   status: "Pending",
   startDate: "",
+  linkStartToAdmission: true,
+  linkReviewToEnd: true,
   endDate: "",
   programmingDays: "7 days/week",
   reviewDueDate: "",
@@ -157,6 +161,8 @@ export function getAuthFormFromAuth(auth: AuthRequest): NewAuthFormState {
     loc: normalizeFormLoc(auth.loc),
     status: auth.status,
     startDate: auth.dateStr || "",
+    linkStartToAdmission: (auth.admissionDate ?? "") === (auth.dateStr || ""),
+    linkReviewToEnd: (auth.reviewDueDate ?? "") === (auth.authEndDate ?? ""),
     endDate: auth.authEndDate ?? "",
     programmingDays: auth.programmingDays ?? "",
     reviewDueDate: auth.reviewDueDate ?? "",
@@ -204,6 +210,8 @@ export function getLocChangeAuthFormFromCurrentForm(
     ...currentForm,
     status: "Pending",
     authType: "Concurrent",
+    linkStartToAdmission: false,
+    linkReviewToEnd: true,
     startDate: "",
     endDate: "",
     reviewDueDate: "",
@@ -214,14 +222,12 @@ export function getLocChangeAuthFormFromCurrentForm(
 
 interface AuthorizationDraft {
   form: NewAuthFormState;
-  reviewDueDateWasEdited: boolean;
   endDateCalculated: boolean;
 }
 
 function initialDraft(form: NewAuthFormState = DEFAULT_AUTH_FORM): AuthorizationDraft {
   return {
     form,
-    reviewDueDateWasEdited: form.reviewDueDate !== form.endDate,
     endDateCalculated: false,
   };
 }
@@ -239,16 +245,28 @@ export function useAuthorizationForm() {
       if (current.form[field] === value) return current;
       const form = { ...current.form, [field]: value };
 
+      if (field === "linkReviewToEnd") {
+        if (form.linkReviewToEnd) form.reviewDueDate = form.endDate;
+        return { ...current, form };
+      }
+
       if (field === "reviewDueDate") {
-        return { ...current, form, reviewDueDateWasEdited: true };
+        if (form.linkReviewToEnd) return current;
+        return { ...current, form };
+      }
+
+      if (field === "startDate" && form.linkStartToAdmission) return current;
+      if (field === "admissionDate" || field === "linkStartToAdmission") {
+        if (!form.linkStartToAdmission) return { ...current, form };
+        form.startDate = form.admissionDate;
       }
 
       if (field === "endDate") {
-        if (!current.reviewDueDateWasEdited) form.reviewDueDate = form.endDate;
+        if (form.linkReviewToEnd) form.reviewDueDate = form.endDate;
         return { ...current, form, endDateCalculated: false };
       }
 
-      if (!["startDate", "requestedDays", "approvedDays", "programmingDays"].includes(field)) {
+      if (!["startDate", "admissionDate", "linkStartToAdmission", "requestedDays", "approvedDays", "programmingDays"].includes(field)) {
         return { ...current, form };
       }
 
@@ -264,7 +282,7 @@ export function useAuthorizationForm() {
 
       if (calculatedEnd || current.endDateCalculated) {
         form.endDate = calculatedEnd;
-        if (!current.reviewDueDateWasEdited) form.reviewDueDate = calculatedEnd;
+        if (form.linkReviewToEnd) form.reviewDueDate = calculatedEnd;
       }
 
       return { ...current, form, endDateCalculated: !!calculatedEnd };

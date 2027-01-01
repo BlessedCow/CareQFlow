@@ -26,6 +26,10 @@ def test_assessment_instrument_names_are_unique():
         ("Drug Use Questionnaire (DAST-10)", "DAST-10"),
         ("moca standard", "MoCA Standard"),
         ("PHQ9", "PHQ-9"),
+        ("PHQ2", "PHQ-2"),
+        ("Generalized Anxiety Disorder 2-item", "GAD-2"),
+        ("Insomnia Severity Index", "ISI"),
+        ("CAGE AID", "CAGE-AID"),
         ("PHQ 9", "PHQ-9"),
         ("GAD7", "GAD-7"),
         ("DASS21", "DASS-21"),
@@ -45,6 +49,12 @@ def test_get_assessment_instrument_normalizes_name(name, canonical_name):
     assert instrument.instrument == canonical_name
 
 
+def test_all_catalog_aliases_resolve_to_their_own_instrument():
+    for instrument in ASSESSMENT_INSTRUMENTS:
+        for name in (instrument.instrument, *instrument.aliases):
+            assert get_assessment_instrument(name) == instrument
+
+
 def test_get_unknown_assessment_instrument():
     assert get_assessment_instrument("Custom Assessment") is None
 
@@ -52,6 +62,11 @@ def test_get_unknown_assessment_instrument():
 @pytest.mark.parametrize(
     ("name", "maximum"),
     [
+        ("PHQ-2", 6),
+        ("GAD-2", 6),
+        ("ISI", 28),
+        ("CAGE", 4),
+        ("CAGE-AID", 4),
         ("AUDIT", 40),
         ("AUDIT-C", 12),
         ("BDI-II", 63),

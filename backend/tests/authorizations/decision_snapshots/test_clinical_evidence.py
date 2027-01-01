@@ -60,7 +60,9 @@ def _assessment(auth_id, score, date, **fields):
 
 
 def _decision(auth_id, when="2025-04-04"):
-    record = create_auth_decision_snapshot(auth_id, {"outcome": "Denied", "decision_at": when})
+    record = create_auth_decision_snapshot(
+        auth_id, {"outcome": "Denied", "decision_at": when}
+    )
     assert record is not None
     return record["id"]
 
@@ -69,7 +71,9 @@ def _history(auth_id):
     snapshots = list_auth_decision_snapshots(auth_id)
     assert snapshots is not None
     validated = AuthDecisionSnapshotListResponse(snapshots=snapshots)
-    return {item.id: item.clinical_evidence.model_dump() for item in validated.snapshots}
+    return {
+        item.id: item.clinical_evidence.model_dump() for item in validated.snapshots
+    }
 
 
 def _attach(auth_id, assessment_id):
@@ -91,6 +95,9 @@ def test_history_preserves_source_values_across_correction_and_deletion(auth_id)
     decision = _decision(auth_id)
     saved = _history(auth_id)[decision]
     assert saved["origin"] == "captured"
+    assert saved["source_changes"] == {}
+    assert saved["saved_updated_at"] == latest["updated_at"]
+    assert saved["added_document_ids"] == []
     assert saved["assessment_state"] == "matches"
     assert saved["assessment_id"] == latest["id"]
     assert saved["source"] == "imported"
@@ -109,13 +116,25 @@ def test_history_preserves_source_values_across_correction_and_deletion(auth_id)
             "UPDATE clinical_assessments SET updated_at = ? WHERE id = ?",
             (latest["updated_at"], latest["id"]),
         )
-    assert _history(auth_id)[decision] == {**saved, "assessment_state": "modified"}
+    assert _history(auth_id)[decision] == {
+        **saved,
+        "assessment_state": "modified",
+        "source_changes": {"score": 9},
+    }
     assert delete_auth_document(auth_id, document_id, assessment_id=latest["id"])
-    _attach(auth_id, latest["id"])
+    replacement = _attach(auth_id, latest["id"])
     removed = [{"id": document_id, "still_linked": False}]
-    assert _history(auth_id)[decision]["documents"] == removed
+    corrected = _history(auth_id)[decision]
+    assert corrected["documents"] == removed
+    assert corrected["added_document_ids"] == [replacement]
     assert delete_clinical_assessment(auth_id, latest["id"], delete_documents=True)
-    assert _history(auth_id)[decision] == {**saved, "assessment_state": "deleted", "documents": removed}
+    assert _history(auth_id)[decision] == {
+        **saved,
+        "assessment_state": "deleted",
+        "documents": removed,
+        "source_changes": None,
+        "added_document_ids": None,
+    }
 
 
 def test_history_distinguishes_backdated_input_from_reconstruction(auth_id):
@@ -143,12 +162,22 @@ def test_history_distinguishes_backdated_input_from_reconstruction(auth_id):
     assert history[legacy]["score"] == 0
     assert history[legacy]["documents"] is None
     assert history[legacy]["assessment_state"] is None
+    for item in history.values():
+        assert item["source_changes"] is None
+        assert item["added_document_ids"] is None
+        assert item["saved_updated_at"] is None
 
 
 def test_history_keeps_follow_up_timing_and_comparable_scores_separate(auth_id):
-    _assessment(auth_id, 10, "2025-04-01", instrument="PCL-5", instrument_version="Past Week")
+    _assessment(
+        auth_id, 10, "2025-04-01", instrument="PCL-5", instrument_version="Past Week"
+    )
     original = _decision(auth_id, "2025-04-02")
-    identity = {"instrument": "PCL-5", "instrument_version": "Past Month", "scoring_method": "total"}
+    identity = {
+        "instrument": "PCL-5",
+        "instrument_version": "Past Month",
+        "scoring_method": "total",
+    }
     _assessment(auth_id, 11, "2025-04-02T09:30:00Z", **identity)
     latest = _assessment(auth_id, 8, "2025-04-02T02:30:00-07:00", **identity)
     _assessment(auth_id, 15, "2025-04-02T09:30:01Z", **identity)
@@ -193,3 +222,21 @@ def test_invalid_legacy_timestamp_does_not_hide_valid_decisions(auth_id):
     evidence = {item.id: item.clinical_evidence for item in response.snapshots}
     assert evidence[older] is None
     assert evidence[current].origin == "no_score"
+
+
+def test_source_comparison_separates_later_links_and_current_values(auth_id):
+    record = _assessment(auth_id, 7, "2025-04-01")
+    decision = _decision(auth_id)
+    added = _attach(auth_id, record["id"])
+    linked = _history(auth_id)[decision]
+    assert linked["assessment_state"] == "matches"
+    assert linked["documents"] == []
+    assert linked["added_document_ids"] == [added]
+    update_clinical_assessment(
+        auth_id, record["id"], {"score": 0, "assessed_at": "2025-04-02"}
+    )
+    evidence = _history(auth_id)[decision]
+    assert evidence["score"] == 7
+    assert evidence["source_changes"]["score"] == 0
+    assert evidence["source_changes"]["assessed_at"] == "2025-04-02"
+    assert evidence["assessed_at"] == "2025-04-01"

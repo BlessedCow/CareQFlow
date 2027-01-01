@@ -149,7 +149,8 @@ const record: ClinicalAssessmentRecord = {
 function renderForm(
   assessment?: ClinicalAssessmentRecord,
   admissionDate?: string,
-  hasSupportingPdf = false
+  hasSupportingPdf = false,
+  dateOfBirth?: string
 ) {
   const onSave = vi.fn();
 
@@ -157,6 +158,7 @@ function renderForm(
     <ClinicalAssessmentForm
       assessment={assessment}
       admissionDate={admissionDate}
+      dateOfBirth={dateOfBirth}
       hasSupportingPdf={hasSupportingPdf}
       catalog={catalog}
       events={[]}
@@ -489,6 +491,20 @@ describe("Catalog-driven assessment form", () => {
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ score: 15 }), null);
   });
 
+  it("blocks assessment dates before birth even with an attached PDF", () => {
+    const onSave = renderForm(undefined, "2026-12-02", false, "2000-01-01");
+    selectInstrument("PHQ-9");
+    fireEvent.change(screen.getByLabelText("Assessed at"), { target: { value: "12311999" } });
+    fireEvent.change(screen.getByLabelText("Score"), { target: { value: "15" } });
+    const file = new File(["%PDF-1.7"], "evidence.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText("Supporting PDF (required)"), { target: { files: [file] } });
+    submitForm();
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Assessment date cannot precede date of birth.");
+    expect(screen.getByLabelText("Assessed at")).toHaveFocus();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
   it("displays future date validation only after submission", () => {
     const onSave = renderForm(undefined, "2026-12-01");
     selectInstrument("PHQ-9");
@@ -688,7 +704,8 @@ describe("Assessment result display", () => {
 });
 
 
-vi.mock("../../api/assessmentPdfIntake", () => ({
+vi.mock("../../api/assessmentPdfIntake", async (original) => ({
+  ...(await original<typeof import("../../api/assessmentPdfIntake")>()),
   previewAssessmentPdf: vi.fn(),
 }));
 
@@ -702,7 +719,7 @@ const extractedCandidate = (value: string) => ({
 
 const extractedPreview: AssessmentPdfPreview = {
   instrument: extractedCandidate("PHQ-9"),
-  score: extractedCandidate("15.0"),
+  score: { ...extractedCandidate("15.0"), text_pages: [2], form_pages: [1] },
   assessed_at: extractedCandidate("2026-12-01T09:30:15-08:00"),
   instrument_version: null,
   scoring_method: null,
@@ -733,7 +750,7 @@ describe("Assessment PDF assisted entry", () => {
   beforeEach(() => { mockPreview.mockReset(); });
 
   it("populates editable fields and requires review before saving with the selected PDF", async () => {
-    mockPreview.mockResolvedValue(extractedPreview);
+    mockPreview.mockResolvedValue({ ...extractedPreview, score_proof: "test-proof" });
     const onSave = renderForm(undefined, "2026-12-02");
     const file = selectedPdf();
     selectPdf(file);
@@ -742,6 +759,7 @@ describe("Assessment PDF assisted entry", () => {
     await screen.findByRole("checkbox", { name: /I reviewed the results/ });
     expect(screen.getByLabelText("Instrument")).toHaveValue("PHQ-9");
     expect(screen.getByLabelText("Score")).toHaveValue(15);
+    expect(screen.getByText("Form field · p. 1 / PDF text · p. 2")).toBeVisible();
     expect(screen.getByLabelText("Assessed at")).toHaveValue("12/01/2026");
     expect(screen.getByLabelText("Assessment time (optional)")).toHaveValue("09:30");
     expect(screen.getByLabelText("Supporting PDF (required)")).toBeInTheDocument();
@@ -750,6 +768,7 @@ describe("Assessment PDF assisted entry", () => {
     expect(onSave).not.toHaveBeenCalled();
     confirmReview();
     fireEvent.change(screen.getByLabelText("Score"), { target: { value: "14" } });
+    expect(screen.getByText(/Recorded result differs from the original extracted result/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Save assessment" })).toBeDisabled();
     confirmReview();
     submitForm();
@@ -760,9 +779,64 @@ describe("Assessment PDF assisted entry", () => {
         assessed_at: "2026-12-01T09:30:15-08:00",
         score: 14,
         source: "imported",
+        score_proof: "test-proof",
       }),
       file
     );
+  });
+
+  it("shows OCR provenance and requires confirmation before saving", async () => {
+    mockPreview.mockResolvedValue({
+      ...extractedPreview,
+      ocr_status: "limited",
+      score: { ...extractedCandidate("15.0"), source: "ocr", confidence: "low", ocr_pages: [2] },
+    });
+    const onSave = renderForm(undefined, "2026-12-02");
+    selectPdf(selectedPdf());
+    extract();
+    await screen.findByRole("checkbox", { name: /I reviewed the results/ });
+    expect(screen.getByText("Local OCR · p. 2")).toBeVisible();
+    expect(screen.getByText(/OCR processed only the first eligible pages/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save assessment" })).toBeDisabled();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("displays calculated visual scores and requires review", async () => {
+    const calculation = {
+      ...extractedCandidate("12.0"), source: "visual_mark" as const, confidence: "low" as const,
+      calculated_from_responses: true, mark_pages: [1],
+    };
+    mockPreview.mockResolvedValue({
+      ...extractedPreview, score: calculation, calculated_score: calculation,
+      response_status: "calculated", response_count: 9,
+    });
+    renderForm(undefined, "2026-12-02");
+    selectPdf(selectedPdf());
+    extract();
+    await screen.findByRole("checkbox", { name: /I reviewed the results/ });
+    expect(screen.getByLabelText("Score")).toHaveValue(12);
+    expect(screen.getByText(/Calculated from responses · Visual marks/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save assessment" })).toBeDisabled();
+  });
+
+  it("retains the instrument and leaves the score blank when totals disagree", async () => {
+    mockPreview.mockResolvedValue({
+      ...extractedPreview, score: null, reported_score: extractedCandidate("15.0"),
+      calculated_score: {
+        ...extractedCandidate("12.0"), source: "form_field", confidence: "low",
+        calculated_from_responses: true, form_pages: [1],
+      },
+      response_status: "mismatch", response_count: 9,
+    });
+    const onSave = renderForm(undefined, "2026-12-02");
+    selectPdf(selectedPdf());
+    extract();
+    await screen.findByText(/The reported score differs from the calculated score/);
+    expect(screen.getByLabelText("Instrument")).toHaveValue("PHQ-9");
+    expect(screen.getByLabelText("Score")).toHaveValue(null);
+    expect(screen.getByText("Reported score")).toBeVisible();
+    expect(screen.getByText("Calculated score")).toBeVisible();
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it("fills structured results and leaves missing dates blank", async () => {
@@ -810,7 +884,7 @@ describe("Assessment PDF assisted entry", () => {
   it("does not apply an ambiguous preview to the manual draft", async () => {
     mockPreview.mockResolvedValue({
       ...extractedPreview,
-      instrument: null, score: null, assessed_at: null, ambiguous: true,
+      instrument: null, score: null, assessed_at: null, ambiguous: true, conflicts: ["date", "score"],
     });
     const onSave = renderForm();
     selectInstrument("PHQ-9");
@@ -819,7 +893,7 @@ describe("Assessment PDF assisted entry", () => {
     selectPdf(file);
     extract();
 
-    await screen.findByText(/Conflicting assessment information was found/);
+    await screen.findByText(/Check assessment date, score/);
     expect(screen.getByLabelText("Score")).toHaveValue(8);
     submitForm();
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ source: "manual", score: 8 }), file);
@@ -916,8 +990,8 @@ describe("Optional withdrawal assessment details", () => {
     mockPreview.mockResolvedValue({
       ...extractedPreview,
       instrument: extractedCandidate("COWS"),
-      score: extractedCandidate("12"),
-      results: [{ component_key: "pulse", candidate: extractedCandidate("2") }],
+      score: extractedCandidate("12.0"),
+      results: [{ component_key: "pulse", candidate: extractedCandidate("2.0") }],
     });
     const onSave = renderForm();
     const file = selectedPdf();
@@ -926,6 +1000,8 @@ describe("Optional withdrawal assessment details", () => {
     await screen.findByRole("checkbox", { name: /I reviewed the results/ });
     expect(screen.getByText("Show details (optional)").closest("details")).toHaveAttribute("open");
     expect(screen.getByLabelText("Pulse score")).toHaveValue(2);
+    expect(screen.queryByText("12.0")).not.toBeInTheDocument();
+    expect(screen.queryByText("2.0")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Sweating")).toHaveValue(null);
     confirmReview();
     fireEvent.change(screen.getByLabelText("Pulse score"), { target: { value: "1" } });
@@ -957,7 +1033,7 @@ describe("Optional withdrawal assessment details", () => {
     );
     expect(screen.getByText("12")).toBeVisible();
     expect(screen.getByText("Mild opioid withdrawal score")).toBeVisible();
-    const summary = screen.getByText("Show details");
+    const summary = screen.getByLabelText("Score 12: component scores");
     expect(summary.closest("details")).not.toHaveAttribute("open");
     fireEvent.click(summary);
     expect(summary.closest("details")).toHaveAttribute("open");

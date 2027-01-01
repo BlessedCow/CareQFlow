@@ -4,7 +4,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-PdfCandidateSource = Literal["form_field", "embedded_text"]
+from authstatus_api.pdf_intake.extractor import PdfOcrStatus
+
+PdfCandidateSource = Literal["form_field", "embedded_text", "ocr", "visual_mark"]
 MAX_CANDIDATE_CHARACTERS = 4096
 
 
@@ -13,6 +15,7 @@ class PdfIntakeCandidate(BaseModel):
     source: PdfCandidateSource
     confidence: Literal["high", "medium", "low"]
     needs_review: bool
+    ocr_pages: list[int] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -32,5 +35,7 @@ class PdfIntakePreviewResponse(BaseModel):
     behavioral_health_member_id: PdfIntakeCandidate | None = None
     behavioral_health_group_number: PdfIntakeCandidate | None = None
     has_usable_text: bool
+    ocr_status: PdfOcrStatus = "not_requested"
+    conflicts: list[str] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid")

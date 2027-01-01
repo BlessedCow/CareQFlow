@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,7 +27,11 @@ def _installer_without_main(tmp_path: Path) -> Path:
     content = content.rsplit('main "$@"', maxsplit=1)[0]
 
     script_path = tmp_path / "invoke-install-functions.sh"
-    script_path.write_text(content, encoding="utf-8")
+    config_directory = shlex.quote(str(tmp_path / "config"))
+    script_path.write_text(
+        f"CONFIG_DIRECTORY={config_directory}\n{content}",
+        encoding="utf-8",
+    )
 
     return script_path
 
@@ -1698,9 +1703,22 @@ def test_rollback_rejects_invalid_application_checksum_metadata(
     )
 
 
+@pytest.mark.parametrize("isolated_services_required", [False, True])
 def test_rollback_application_staging_extracts_expected_payload(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_services_required: bool,
 ):
+    host_config = tmp_path / "host-config"
+    host_config.mkdir()
+    (host_config / "isolated-services-required").touch()
+    monkeypatch.setenv("CONFIG_DIRECTORY", str(host_config))
+
+    if isolated_services_required:
+        config = tmp_path / "config"
+        config.mkdir()
+        (config / "isolated-services-required").touch()
+
     installer = _installer_without_main(tmp_path)
 
     source_directory = tmp_path / "source"
@@ -1752,6 +1770,11 @@ def test_rollback_application_staging_extracts_expected_payload(
 
         printf 'STAGED=%s\\n' "${{ROLLBACK_APPLICATION_STAGING_ROOT}}"
         """)
+
+    if isolated_services_required:
+        assert result.returncode != 0
+        assert "Rollback would restore a shared service identity" in result.stderr
+        return
 
     assert result.returncode == 0
 
@@ -2875,12 +2898,16 @@ def test_license_acceptance_is_skipped_for_existing_install_operations(
     ("installed", "incoming", "allowed"),
     [("0.7.3", "0.7.3", True), ("0.7.2", "0.7.3", False), ("0.7.4", "0.7.3", False)],
 )
-def test_repair_requires_matching_installed_version(tmp_path, installed, incoming, allowed):
+def test_repair_requires_matching_installed_version(
+    tmp_path, installed, incoming, allowed
+):
     installer = _installer_without_main(tmp_path)
     release_metadata = tmp_path / "carequeue-release.env"
     install_state = tmp_path / "install-state.env"
     release_metadata.write_text(f"CAREQUEUE_APP_VERSION={incoming}\n", encoding="utf-8")
-    install_state.write_text(f"CAREQUEUE_INSTALLED_VERSION={installed}\n", encoding="utf-8")
+    install_state.write_text(
+        f"CAREQUEUE_INSTALLED_VERSION={installed}\n", encoding="utf-8"
+    )
     result = _run_bash(f"""
         source "{installer}"
         MODE="repair"
@@ -2896,9 +2923,12 @@ def test_repair_requires_matching_installed_version(tmp_path, installed, incomin
 @pytest.mark.parametrize(
     ("state", "mode", "allowed"),
     [
-        ("empty", "install", True), ("empty", "repair", False),
-        ("partial", "install", False), ("partial", "repair", True),
-        ("partial", "upgrade", False), ("complete", "upgrade", True),
+        ("empty", "install", True),
+        ("empty", "repair", False),
+        ("partial", "install", False),
+        ("partial", "repair", True),
+        ("partial", "upgrade", False),
+        ("complete", "upgrade", True),
         ("data_only", "install", True),
     ],
 )

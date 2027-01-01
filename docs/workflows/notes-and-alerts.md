@@ -29,11 +29,13 @@ flowchart TD
 > [!TIP]
 > Check the existing payer list and any similar-name warnings before adding an option. Different regional plans can have similar names.
 
+Authorization data quality alerts also appear in the Admin Alerts workspace. Acknowledge an alert to move it out of Active, or dismiss it with a reason to archive it. Acknowledged and dismissed alerts can be restored while the underlying issue remains current. When the source record changes, unresolved issues can reappear for review; corrected issues are retained in the archive. These actions do not remove the clinical record or its quality checks. Review actions and status transitions are recorded in the audit log. Administrators can acknowledge all active quality alerts or dismiss all alerts in the current Active or Acknowledged view, with a common dismissal reason. Batches contain up to 1,000 alerts and are applied atomically. The navigation bell reflects only pending registered-name reviews or active quality alerts.
+
 ## Security
 
 Note contents and registered-name review values are protected by field-level encryption in addition to the database encryption configuration. Note ownership, administrative access and governance are enforced by the backend. Audit events record operations without copying note bodies into audit metadata. Background alert status checks do not extend session inactivity timeouts.
 
 > [!NOTE]
-> Alerts currently cover registered-name reviews. They are not a general intrusion detection or email/SMS notification service. Personal notes are not a substitute for an authoritative clinical record.
+> Alerts cover registered-name reviews and authorization data quality. They are not a general intrusion detection or email/SMS notification service. Personal notes are not a substitute for an authoritative clinical record.
 
 See [registered options](../administration/registered-options.md), [users and security](../administration/users-and-security.md) and [audit log](../administration/audit-log.md).

@@ -10,26 +10,23 @@ from authstatus_api.authorizations.denial_insights.clinical_context import (
 )
 
 
-def _assessment_state(row: dict[str, Any]) -> str | None:
-    if row["assessment_id"] is None:
-        return None
-    if row["current_id"] is None:
-        return "deleted"
-
-    # Update timestamps have second precision. Compare the recorded values as well.
+def _source_changes(row: dict[str, Any]) -> dict[str, Any]:
+    # Compare values as well as timestamps because edits can share the same second.
     fields = (
-        ("assessment_updated_at", "current_updated_at"),
-        ("assessment_event_id", "current_event_id"),
-        ("assessed_at", "current_assessed_at"),
-        ("clinical_instrument", "current_instrument"),
-        ("instrument_version", "current_version"),
-        ("scoring_method", "current_method"),
-        ("clinical_latest_score", "current_score"),
-        ("assessment_source", "current_source"),
+        ("updated_at", "assessment_updated_at", "current_updated_at"),
+        ("assessment_event_id", "assessment_event_id", "current_event_id"),
+        ("assessed_at", "assessed_at", "current_assessed_at"),
+        ("instrument", "clinical_instrument", "current_instrument"),
+        ("instrument_version", "instrument_version", "current_version"),
+        ("scoring_method", "scoring_method", "current_method"),
+        ("score", "clinical_latest_score", "current_score"),
+        ("source", "assessment_source", "current_source"),
     )
-    if any(row[saved] != row[current] for saved, current in fields):
-        return "modified"
-    return "matches"
+    return {
+        key: row[current]
+        for key, saved, current in fields
+        if row[saved] != row[current]
+    }
 
 
 def _document_references(
@@ -61,16 +58,34 @@ def _history_evidence(
     if captured:
         origin = "captured" if context["assessment_id"] is not None else "no_score"
 
+    state = None
+    changes = None
+    added_documents = None
+    documents = _document_references(context.get("document_ids_json"), linked_ids)
+    if origin == "captured":
+        if context["current_id"] is None:
+            state = "deleted"
+        else:
+            changes = _source_changes(context)
+            state = "modified" if changes else "matches"
+            if documents is not None:
+                added_documents = sorted(linked_ids - {doc["id"] for doc in documents})
+
     previous = context["previous_score"]
     change = context["clinical_score_change"]
     calculated = previous is None and change is not None
     if calculated:
         # Older score summaries stored the change without the previous value.
-        previous = float(Decimal(str(context["clinical_latest_score"])) - Decimal(str(change)))
+        previous = float(
+            Decimal(str(context["clinical_latest_score"])) - Decimal(str(change))
+        )
 
     return {
         "origin": origin,
-        "assessment_state": _assessment_state(context) if captured else None,
+        "assessment_state": state,
+        "source_changes": changes,
+        "saved_updated_at": context.get("assessment_updated_at") if captured else None,
+        "added_document_ids": added_documents,
         "assessment_id": context["assessment_id"],
         "assessment_event_id": context["assessment_event_id"],
         "source": context["assessment_source"],
@@ -88,7 +103,7 @@ def _history_evidence(
         "minimum": context["clinical_min_score"],
         "maximum": context["clinical_max_score"],
         "matching_time_count": context["matching_time_count"],
-        "documents": _document_references(context.get("document_ids_json"), linked_ids),
+        "documents": documents,
     }
 
 

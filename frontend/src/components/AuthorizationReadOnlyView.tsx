@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { AuthEvent } from "../api/authEvents";
 import type { AuthRequest } from "../types/auth";
-import { AuthorizationRecordTabs } from "./authorizations/AuthorizationRecordTabs";
+import { AuthorizationRecordTabs, type RecordTab } from "./authorizations/AuthorizationRecordTabs";
 import { AuthorizationOverview } from "./authorizations/AuthorizationOverview";
 import { ClinicalAssessmentsSection } from "./authorizations/ClinicalAssessmentsSection";
 import { formatDateOnly, formatValue } from "./authorizations/recordFormatting";
@@ -15,6 +15,8 @@ import { getFollowUpItems } from "../pages/denialsPipeline/followUpModels";
 
 interface AuthorizationReadOnlyViewProps {
   auth: AuthRequest;
+  initialTab?: RecordTab;
+  onAssessmentRecordsChanged?: () => void;
   darkMode: boolean;
   workflowViewMode?: "relaxed" | "detailed";
   pdfViewingAllowed?: boolean;
@@ -48,6 +50,8 @@ function getStatusTone(status: AuthRequest["status"]): StatusTone {
 
 export function AuthorizationReadOnlyView({
   auth,
+  initialTab = "overview",
+  onAssessmentRecordsChanged,
   darkMode,
   workflowViewMode = "relaxed",
   pdfViewingAllowed = true,
@@ -90,6 +94,7 @@ export function AuthorizationReadOnlyView({
   return (
     <AuthorizationRecordTabs
       key={auth.id}
+      initialTab={initialTab}
       header={
         <div className="space-y-3 px-4 py-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -160,10 +165,14 @@ export function AuthorizationReadOnlyView({
           <ClinicalAssessmentsSection
             authId={auth.id}
             admissionDate={auth.admissionDate}
+            dateOfBirth={auth.dateOfBirth}
             canManage={canEdit}
             events={recordEvents}
             active={active}
-            onRecordsChanged={() => setEvidenceRevision((value) => value + 1)}
+            onRecordsChanged={() => {
+              setEvidenceRevision((value) => value + 1);
+              onAssessmentRecordsChanged?.();
+            }}
             pdfViewingAllowed={pdfViewingAllowed}
           />
         ),

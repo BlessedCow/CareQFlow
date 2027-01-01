@@ -53,7 +53,9 @@ def test_windows_backend_diagnostics_omit_sensitive_validation_input(tmp_path):
         ),
     ],
 )
-def test_windows_backend_diagnostics_handle_import_failure(tmp_path, module_body, expected):
+def test_windows_backend_diagnostics_handle_import_failure(
+    tmp_path, module_body, expected
+):
     package = tmp_path / "authstatus_api"
     package.mkdir()
     (package / "__init__.py").touch()
@@ -77,6 +79,15 @@ def test_windows_backend_diagnostics_preserve_success(tmp_path):
     package.mkdir()
     (package / "__init__.py").touch()
     (package / "main.py").touch()
+
+    pdf_intake = package / "pdf_intake"
+    pdf_intake.mkdir()
+    (pdf_intake / "__init__.py").touch()
+    (pdf_intake / "ocr.py").write_text(
+        "def validate_ocr_runtime():\n" "    pass\n",
+        encoding="utf-8",
+    )
+
     (tmp_path / "uvicorn.py").touch()
     result = subprocess.run(
         [sys.executable, "-c", _validation_script()],
@@ -91,7 +102,9 @@ def test_windows_backend_diagnostics_preserve_success(tmp_path):
 
 def test_windows_native_stderr_is_logged_before_exit_code_is_checked():
     content = WRAPPER.read_text(encoding="utf-8")
-    capture = content.split("$previousErrorActionPreference = $ErrorActionPreference", 1)[1]
+    capture = content.split(
+        "$previousErrorActionPreference = $ErrorActionPreference", 1
+    )[1]
     capture = capture.split("if ($productionInstallerExitCode -ne 0)", 1)[0]
     assert '$ErrorActionPreference = "Continue"' in capture
     assert "& powershell.exe @installerArguments 2>&1" in capture

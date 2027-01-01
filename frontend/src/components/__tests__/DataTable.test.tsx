@@ -381,3 +381,32 @@ describe("DataTable responsive record layout", () => {
     expect(onView).toHaveBeenCalledExactlyOnceWith(record);
   });
 });
+
+it("shows live quality details and opens assessment shortcut before other actions", () => {
+  const record = {
+    ...makeRecord("Approved", 1),
+    qualityAlerts: [{
+      assessment_id: 12, instrument: "PHQ-9", assessed_at: "2025-01-01",
+      issues: ["Assessment date precedes date of birth"],
+    }],
+  };
+  const onAssessment = vi.fn();
+  const onView = vi.fn();
+  const onEdit = vi.fn();
+  const onVoid = vi.fn();
+  const { rerender } = render(<DataTable data={[record]} darkMode={false}
+    onAssessment={onAssessment} onView={onView} onEdit={onEdit} onVoid={onVoid} />);
+  const indicator = screen.getByLabelText("1 data quality issue");
+  fireEvent.click(indicator);
+  expect(screen.getByText("Assessment date precedes date of birth")).toBeInTheDocument();
+  const row = screen.getByText("Sample 1").closest("tr")!;
+  const actions = within(row).getAllByRole("button");
+  expect(actions.map((button) => button.textContent)).toEqual(["Assessment", "View", "Edit", "Void"]);
+  fireEvent.click(screen.getByRole("button", { name: "Open clinical assessments for Sample 1" }));
+  expect(onAssessment).toHaveBeenCalledWith(record);
+  expect(onView).not.toHaveBeenCalled();
+
+  rerender(<DataTable data={[{ ...record, qualityAlerts: [] }]} darkMode={false} onView={onView} />);
+  expect(screen.queryByLabelText("1 data quality issue")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Open clinical assessments/ })).toBeNull();
+});

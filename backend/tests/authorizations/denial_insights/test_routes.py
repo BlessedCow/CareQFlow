@@ -428,3 +428,22 @@ def test_comparison_rejects_identifiers_as_dimensions(client):
         headers=_login(client, role="UR"),
     )
     assert response.status_code == 422
+
+
+def test_reviewer_comparison_audits_only_group_count(client):
+    import json
+
+    from authstatus_api.persistence.connections import get_conn
+
+    response = client.post(
+        "/api/denial-insights/query",
+        json={"dimensions": ["insurance"], "compare_by": "p2p_reviewer"},
+        headers=_login(client, role="UR"),
+    )
+    assert response.status_code == 200
+    assert response.json()["reviewer_outcomes"] == []
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT metadata FROM audit_events WHERE action = 'denial_insights.reviewer_outcomes'"
+        ).fetchone()
+    assert json.loads(row["metadata"]) == {"result_count": 0}

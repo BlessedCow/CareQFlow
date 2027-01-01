@@ -521,6 +521,9 @@ create_python_environment() {
 
         "${virtual_environment}/bin/python" \
             -c 'import authstatus_api.main'
+
+        "${virtual_environment}/bin/python" \
+            -c 'from authstatus_api.pdf_intake.ocr import validate_ocr_runtime; validate_ocr_runtime()'
     )
 
     chown -R root:"${CAREQUEUE_GROUP}" "${virtual_environment}"
@@ -1143,6 +1146,9 @@ validate_source() {
         "backend/authstatus_api"
         "backend/scripts"
         "backend/requirements.txt"
+        "backend/authstatus_api/pdf_intake/tessdata/eng.traineddata"
+        "backend/authstatus_api/pdf_intake/tessdata/LICENSE.txt"
+        "backend/authstatus_api/pdf_intake/tessdata/NOTICE.txt"
         "frontend/dist/index.html"
         "deployment/linux/vendor/caddy"
         "deployment/linux/vendor/sha256.txt"

@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 from sqlcipher3 import IntegrityError
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-PROJECT_ROOT = BACKEND_ROOT.parents[1]
+PROJECT_ROOT = BACKEND_ROOT.parent
 load_dotenv(PROJECT_ROOT / ".env")
 sys.path.insert(0, str(BACKEND_ROOT))
 

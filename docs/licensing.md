@@ -153,7 +153,9 @@ CareQFlow may require a Contributor License Agreement or other contributor terms
 
 CareQFlow may include or depend on third-party software distributed under separate licenses.
 
-The CareQFlow license does not replace or override the licenses of third-party components.
+The CareQFlow license does not replace or override the licenses of third-party components. The bundled English OCR language data retains its Apache 2.0 license and attribution in `backend/authstatus_api/pdf_intake/tessdata/`. PDFium, Tesseract, their Python bindings and bundled native dependencies retain their own distribution licenses and notices.
+
+The Linux tesserocr 2.13.0 x86-64 wheel includes JBIG-KIT, a GPL-licensed native library. Review the applicable GPL or alternative commercial licensing terms and the native dependency notices before redistributing binaries containing this component. The Windows x64 wheel contains a different native dependency set and includes its own license notices. The license of a Python wrapper alone does not establish the redistribution terms for its bundled libraries.
 
 Users and distributors are responsible for complying with applicable third-party license terms.
 

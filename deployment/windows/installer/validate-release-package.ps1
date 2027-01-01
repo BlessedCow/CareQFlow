@@ -114,7 +114,7 @@ if (-not $PayloadDirectory) {
 if (-not $InstallerPath) {
     $InstallerPath = Join-Path `
         $repositoryRoot `
-        "build\windows\installer\CareQFlow-Setup-0.7.4.exe"
+        "build\windows\installer\CareQFlow-Setup-0.7.5.exe"
 }
 
 $resolvedPayloadDirectory = (
@@ -168,6 +168,9 @@ $requiredPayloadFiles = @(
     "LICENSES/BUSL-1.1.txt",
     "LICENSES/MIT.txt",
     "backend/requirements.txt",
+    "backend/authstatus_api/pdf_intake/tessdata/eng.traineddata",
+    "backend/authstatus_api/pdf_intake/tessdata/LICENSE.txt",
+    "backend/authstatus_api/pdf_intake/tessdata/NOTICE.txt",
     "frontend/package.json",
     "frontend/package-lock.json",
     "frontend/dist/index.html",
@@ -212,6 +215,9 @@ foreach ($requiredManifestEntry in @(
         "LICENSES/BUSL-1.1.txt",
         "LICENSES/MIT.txt",
         "backend/requirements.txt",
+        "backend/authstatus_api/pdf_intake/tessdata/eng.traineddata",
+        "backend/authstatus_api/pdf_intake/tessdata/LICENSE.txt",
+        "backend/authstatus_api/pdf_intake/tessdata/NOTICE.txt",
         "frontend/dist/index.html",
         "payload.json",
         "vendor/versions.json"

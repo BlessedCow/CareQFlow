@@ -2,7 +2,7 @@
 
 [Restore points](#restore-points) · [Scheduled backups](#scheduled-backups) · [Staged recovery](#staged-recovery) · [Recovery verification](#recovery-verification)
 
-CareQFlow creates separately encrypted database backups. Backup verification and recovery staging do not replace the running database. Activation is a distinct offline maintenance operation.
+CareQFlow creates separately encrypted database backups. Restore points include attached PDFs stored in the database. Newly uploaded PDFs are losslessly compressed before field encryption when compression reduces storage size, and downloads restore the original bytes. Existing documents and restore points are not rewritten; already-compressed PDFs may see little change in size. Restore points containing compressed documents require an application version that supports this document encoding. Backup verification and recovery staging do not replace the running database. Activation is a distinct offline maintenance operation.
 
 > [!WARNING]
 > Keep the matching backup, SQLCipher and field-encryption keys available through approved recovery procedures. Losing the required keys can make retained data unrecoverable. A backup file alone is not a recovery plan.
@@ -24,7 +24,7 @@ The script creates and verifies the encrypted backup and applies retention. Do n
 `AUTHSTATUS_BACKUP_MAX_DATABASE_MIB` defaults to 128 MiB. The limit applies to the
 SQLCipher snapshot before encryption and to the decrypted database during recovery.
 The encrypted file has a separate derived size limit that accounts for Fernet overhead.
-Existing backup formats are unchanged. Check database and backup sizes before upgrading;
+Existing backup container formats are unchanged. Check database and backup sizes before upgrading;
 set a suitable explicit limit (1–2048 MiB) if needed, with sufficient available memory
 for encryption and verification. A size rejection is a backup failure and must be
 investigated; do not disable scheduled backups or delete existing restore points.

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import pytest
+
 from authstatus_api.authorizations.data_quality import (
+    day_issues,
     decision_issues,
     quality_summary,
     review_decisions,
@@ -144,6 +147,14 @@ def test_invalid_days_stay_in_outcome_rates_but_are_excluded_from_duration():
         "approved_days": 6,
         "denied_days": 6,
         "mean_granted_days": 3,
+        "median_granted_days": 3,
+        "min_granted_days": 2,
+        "max_granted_days": 4,
+        "approved_day_share": 0.5,
+        "peer_grant_count": 0,
+        "peer_mean_granted_days": None,
+        "difference_days": None,
+        "grant_sample_state": "preliminary",
     }
     unknown = _compare([_record(outcome="Pending", approved_days=0)])[0]
     assert unknown["interval"] is None
@@ -162,3 +173,132 @@ def test_duplicate_review_keys_respect_events_and_auths_without_removing_decisio
     assert quality_summary(reviewed)["flagged_count"] == 2
     assert _compare(reviewed)[0]["classified_count"] == 4
     assert "quality_issues" not in records[0]
+
+
+def test_reviewer_groups_keep_payers_review_types_and_levels_separate(monkeypatch):
+    from authstatus_api.authorizations.denial_insights import reviewers
+    from authstatus_api.crypto import ENCRYPTED_TEXT_PREFIX
+
+    names = ["Example Name", " example  NAME ", "Example Name", "Example Name", "Example Name"]
+    tokens = {f"{ENCRYPTED_TEXT_PREFIX}{i}": name for i, name in enumerate(names)}
+    monkeypatch.setattr(reviewers, "decrypt_text", tokens.__getitem__)
+    roots = [
+        _record(id=0), _record(id=1, insurance="payer a"), _record(id=2, insurance="Payer B"),
+        _record(id=3, review_type="initial"), _record(id=4, loc="PHP"),
+    ]
+    cases = {
+        i: {"p2p": {
+            "eligible": True, "initiated": True, "resolved": True, "reviewer_token": token,
+            "outcome": "P2P Overturned" if i == 0 else "P2P Partially Approved",
+        }}
+        for i, token in enumerate(tokens)
+    }
+    rows = reviewers.reviewer_outcomes(roots, cases, preliminary_minimum=2, standard_minimum=3)
+    assert len(rows) == 4
+    merged = next(row for row in rows if row["resolved_count"] == 2)
+    assert merged["other_count"] == 1
+    assert merged["overturn_rate"] == 0.5
+    assert merged["sample_state"] == "preliminary"
+    assert "enc:" not in str(rows)
+
+
+def test_duration_pools_matched_grants_and_uses_day_weighted_share():
+    rows = [
+        _record(requested_days=8, approved_days=8),
+        _record(outcome="Partial", requested_days=2, approved_days=1, denied_days=1),
+        _record(insurance="Payer B"),
+        _record(insurance="Payer B"),
+        _record(insurance="Payer C", requested_days=1, approved_days=1),
+        _record(insurance="Payer D", loc="PHP"),
+        _record(insurance="Payer D", review_type="initial"),
+        _record(insurance=None),
+        _record(insurance="Payer B", outcome="Denied", approved_days=0, denied_days=4),
+        _record(insurance="Payer B", approved_days=7),
+    ]
+    duration = next(row["duration"] for row in _compare(rows, minimum=2) if row["names"] == ["Payer A"])
+    assert duration["approved_day_share"] == 0.9
+    assert duration["median_granted_days"] == 4.5
+    assert duration["peer_grant_count"] == 3
+    assert duration["peer_mean_granted_days"] == 3
+    assert duration["difference_days"] == 1.5
+    small = next(row["duration"] for row in _compare(rows, minimum=3) if row["names"] == ["Payer A"])
+    assert small["difference_days"] is None
+    assert small["peer_mean_granted_days"] is None
+    assert small["grant_sample_state"] == "insufficient"
+
+
+def test_denied_days_are_distinct_from_missing_data_and_inherited_days():
+    rows = [
+        _record(outcome="Denied", approved_days=0, denied_days=4),
+        _record(snapshot_role="follow_up"),
+        _record(snapshot_role="legacy", outcome="P2P Approved"),
+        _record(requested_days=0, approved_days=0),
+    ]
+    duration = _compare(rows)[0]["duration"]
+    assert duration["valid_count"] == 1
+    assert duration["approved_day_share"] == 0
+    assert duration["median_granted_days"] is None
+    assert duration["grant_count"] == 0
+    assert _compare(rows[1:])[0]["duration"]["approved_day_share"] is None
+
+
+
+@pytest.mark.parametrize("approved,denied", [(3, 0), (3, 2), (3, 4)])
+def test_partial_approval_accepts_unallocated_requested_days(approved, denied):
+    row = _record(
+        outcome="Partial",
+        requested_days=7,
+        approved_days=approved,
+        denied_days=denied,
+        denial_reason_category="Other",
+        denial_source="Payer",
+    )
+    assert day_issues(row) == []
+    assert decision_issues(row) == []
+    result = _compare([row])[0]
+    assert result["duration"]["valid_count"] == 1
+    assert result["duration"]["denied_days"] == denied
+    assert result["duration"]["approved_days"] == approved
+    assert result["summary"]["partial_count"] == 1
+    assert result["summary"]["denied_count"] == 0
+
+
+def test_partial_approval_without_denied_days_does_not_require_denial_metadata():
+    row = _record(outcome="Partial", requested_days=7, approved_days=3, denied_days=0)
+    assert decision_issues(row) == []
+
+
+def test_partial_approval_with_explicit_denied_days_requires_denial_metadata():
+    row = _record(outcome="Partial", requested_days=7, approved_days=3, denied_days=2)
+    assert decision_issues(row) == ["Missing denial category", "Missing denial source"]
+
+
+@pytest.mark.parametrize(
+    "outcome,approved,denied,issue",
+    [
+        ("Partial", 0, 3, "Day allocation conflicts with decision outcome"),
+        ("Partial", 7, 0, "Day allocation conflicts with decision outcome"),
+        ("Partial", 3, 5, "Approved and denied days do not add up to requested days"),
+        ("Partial", 3, -1, "Negative day count"),
+        ("Approved", 3, 0, "Approved and denied days do not add up to requested days"),
+        ("Denied", 3, 4, "Day allocation conflicts with decision outcome"),
+    ],
+)
+def test_invalid_day_allocations_remain_flagged(outcome, approved, denied, issue):
+    row = _record(outcome=outcome, requested_days=7, approved_days=approved, denied_days=denied)
+    assert issue in day_issues(row)
+
+
+def test_assessment_history_detects_impossible_dates_even_with_documentation():
+    original = {"id": 1, "instrument": "PHQ-9", "score": 0, "results": []}
+    rows = [
+        dict(original, assessed_at="1990-01-01"),
+        dict(original, id=2, assessed_at="9999-12-31"),
+        dict(original, id=3, assessed_at="2001-01-01"),
+    ]
+    history = validate_assessment_history(
+        rows, "2025-02-02", {1, 2, 3}, date_of_birth="2000-01-01"
+    )
+    assert history[0]["quality_issues"] == ["Assessment date precedes date of birth"]
+    assert history[1]["quality_issues"] == ["Assessment date cannot be in the future"]
+    assert history[2]["quality_issues"] == []

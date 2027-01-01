@@ -83,12 +83,26 @@ describe("PDF intake review", () => {
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
     expect(screen.getByLabelText("Client Name")).toHaveValue("Extracted Patient");
     expect(screen.getByLabelText("Insurance")).toHaveValue("Other Payer");
-    expect(screen.getByLabelText("Authorization Start Date")).toHaveValue("2026-03-06");
+    expect(screen.getByLabelText("Admission Date")).toHaveValue("2026-03-06");
     expect(screen.getByText("Current: Existing Patient")).toBeInTheDocument();
     expect(applyButton()).toBeEnabled();
     fireEvent.click(applyButton());
     expect(onApply).toHaveBeenCalledOnce();
-    expect(onApply).toHaveBeenCalledWith({ clientName: "Extracted Patient", dateOfBirth: "2000-02-29", facility: "Test Facility", startDate: "2026-03-06", insurance: "Other Payer", phoneNumber: "555-111-2222 ext. 9" });
+    expect(onApply).toHaveBeenCalledWith({ clientName: "Extracted Patient", dateOfBirth: "2000-02-29", facility: "Test Facility", admissionDate: "2026-03-06", insurance: "Other Payer", phoneNumber: "555-111-2222 ext. 9" });
+  });
+
+  it("labels OCR suggestions and leaves conflicting fields blank", () => {
+    renderReview({
+      client_name: { ...candidate("Scanned Patient", true), source: "ocr", ocr_pages: [2] },
+      facility: null,
+      conflicts: ["facility"],
+      ocr_status: "limited",
+    });
+    expect(screen.getByLabelText("Client Name")).toHaveValue("Scanned Patient");
+    expect(screen.getByText(/confidence from local OCR/)).toBeVisible();
+    expect(screen.getByText(/OCR processed only the first eligible pages/)).toBeVisible();
+    expect(screen.getByText(/Conflicting PDF and OCR values were withheld for: facility/)).toBeVisible();
+    expect(screen.getByLabelText("Facility")).toHaveValue("");
   });
 
   it("applies edited values and preserves skipped fields", () => {
@@ -99,7 +113,7 @@ describe("PDF intake review", () => {
     expect(applyButton()).toBeEnabled();
     change("Insurance", "Other Payer");
     fireEvent.click(applyButton());
-    expect(onApply).toHaveBeenCalledWith({ dateOfBirth: "2000-02-29", facility: "Test Facility", startDate: "2026-03-06", insurance: "Other Payer", phoneNumber: "555-111-2222 ext. 9" });
+    expect(onApply).toHaveBeenCalledWith({ dateOfBirth: "2000-02-29", facility: "Test Facility", admissionDate: "2026-03-06", insurance: "Other Payer", phoneNumber: "555-111-2222 ext. 9" });
   });
 
   it("groups behavioral health on the left and medical on the right and imports one source only", () => {
@@ -142,7 +156,7 @@ describe("PDF intake review", () => {
     expect(Array.from(facility.options).every((option) => !!option.value)).toBe(true);
     keep("Insurance");
     fireEvent.click(applyButton());
-    expect(onApply).toHaveBeenCalledWith({ clientName: "Extracted Patient", dateOfBirth: "2000-02-29", facility: "Test Facility", startDate: "2026-03-06", phoneNumber: "555-111-2222 ext. 9" });
+    expect(onApply).toHaveBeenCalledWith({ clientName: "Extracted Patient", dateOfBirth: "2000-02-29", facility: "Test Facility", admissionDate: "2026-03-06", phoneNumber: "555-111-2222 ext. 9" });
   });
 
   it("requires explicit acceptance of an unregistered name and preserves its value", () => {
@@ -195,24 +209,24 @@ describe("PDF intake review", () => {
     const { onApply } = renderReview();
     expect(screen.getByLabelText("Facility")).toHaveValue("Test Facility");
     expect(screen.getByLabelText("Date of Birth")).toHaveValue("2000-02-29");
-    expect(screen.getByLabelText("Authorization Start Date")).toHaveValue("2026-03-06");
-    change("Authorization Start Date", "2026-03-07");
-    expect(screen.getByLabelText("Authorization Start Date")).toHaveValue("2026-03-07");
+    expect(screen.getByLabelText("Admission Date")).toHaveValue("2026-03-06");
+    change("Admission Date", "2026-03-07");
+    expect(screen.getByLabelText("Admission Date")).toHaveValue("2026-03-07");
     fireEvent.click(applyButton());
-    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ startDate: "2026-03-07", facility: "Test Facility", dateOfBirth: "2000-02-29" }));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ admissionDate: "2026-03-07", facility: "Test Facility", dateOfBirth: "2000-02-29" }));
   });
 
   it("prefills a single high-confidence date and allows the user to skip it", () => {
     const { onApply } = renderReview({ admit_date_range: candidate("12/04/2026") });
-    const date = screen.getByLabelText("Authorization Start Date");
+    const date = screen.getByLabelText("Admission Date");
     expect(date).toHaveValue("2026-12-04");
     const card = date.closest("div")!;
     expect(card).not.toHaveClass("bg-[var(--cqf-warning-surface)]");
     expect(within(card).getByText("High confidence", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText(/Admission and authorization start dates may differ/)).not.toBeInTheDocument();
-    keep("Authorization Start Date");
+    keep("Admission Date");
     fireEvent.click(applyButton());
-    expect(onApply.mock.calls[0][0]).not.toHaveProperty("startDate");
+    expect(onApply.mock.calls[0][0]).not.toHaveProperty("admissionDate");
   });
 
   it.each([
@@ -220,7 +234,7 @@ describe("PDF intake review", () => {
     { ...candidate("12/04/2026"), needs_review: true },
   ])("leaves uncertain authorization start dates for manual entry", (admit_date_range) => {
     renderReview({ admit_date_range });
-    const date = screen.getByLabelText("Authorization Start Date");
+    const date = screen.getByLabelText("Admission Date");
     expect(date).toHaveValue("");
     expect(date.closest("div")).toHaveClass("bg-[var(--cqf-warning-surface)]");
   });
@@ -240,7 +254,7 @@ describe("PDF intake review", () => {
     const { onApply } = renderReview({ date_of_birth: candidate("2/29/2025"), admit_date_range: candidate("2026-02-30 - 2026-03-06") });
     expect(screen.getByText("Extracted: 2/29/2025")).toBeInTheDocument();
     expect(screen.getByLabelText("Date of Birth")).toHaveValue("");
-    expect(screen.getByLabelText("Authorization Start Date")).toHaveValue("");
+    expect(screen.getByLabelText("Admission Date")).toHaveValue("");
     change("Date of Birth", "2999-01-01");
     expect(screen.getByText("Date of birth cannot be in the future.")).toBeInTheDocument();
     expect(applyButton()).toBeDisabled();

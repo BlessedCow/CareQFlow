@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable, Coroutine
+from hashlib import sha256
 from threading import BoundedSemaphore
-from typing import NoReturn, TypeVar
+from typing import Any, NoReturn, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.routing import APIRoute
@@ -12,6 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 
 from authstatus_api.audit.service import record_audit_event
+from authstatus_api.crypto import EncryptionConfigError
 from authstatus_api.pdf_intake.assessment_preview import (
     AssessmentPdfPreviewResponse,
     parse_assessment_pdf,
@@ -23,6 +25,7 @@ from authstatus_api.pdf_intake.extractor import (
     PdfExtractionError,
     PdfTextExtractionResult,
 )
+from authstatus_api.pdf_intake.ocr import DEFAULT_OCR_TESSDATA_PATH
 from authstatus_api.pdf_intake.request_body import (
     PdfRequestBodyTooLargeError,
     read_pdf_request_body,
@@ -32,6 +35,7 @@ from authstatus_api.pdf_intake.schemas import (
     PdfIntakeCandidate,
     PdfIntakePreviewResponse,
 )
+from authstatus_api.pdf_intake.score_provenance import issue_score_proof
 from authstatus_api.pdf_intake.templates.models import ExtractedValue
 from authstatus_api.pdf_intake.templates.registry import parse_pdf_intake
 from authstatus_api.pdf_intake.worker import (
@@ -57,7 +61,7 @@ NO_STORE_HEADERS = {
 
 
 class PdfIntakeRoute(APIRoute):
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
 
         async def handle(request: Request) -> Response:
@@ -99,7 +103,10 @@ def _candidate(
     if extracted_value is None:
         return None
 
-    if not extracted_value.value.strip() or len(extracted_value.value) > MAX_CANDIDATE_CHARACTERS:
+    if (
+        not extracted_value.value.strip()
+        or len(extracted_value.value) > MAX_CANDIDATE_CHARACTERS
+    ):
         _raise_pdf_error(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="The uploaded PDF could not be processed.",
@@ -110,6 +117,7 @@ def _candidate(
         source=extracted_value.source.value,
         confidence=extracted_value.confidence.value,
         needs_review=extracted_value.needs_review,
+        ocr_pages=list(extracted_value.ocr_pages),
     )
 
 
@@ -139,7 +147,9 @@ def _recheck_preview_access(request: Request, original_user: dict) -> dict:
         raise HTTPException(status_code=401, detail="Authentication required.")
     user = get_current_user(user)
     if user["role"] not in {"Admin", "UR"}:
-        raise HTTPException(status_code=403, detail="Operation not permitted for this role.")
+        raise HTTPException(
+            status_code=403, detail="Operation not permitted for this role."
+        )
     return user
 
 
@@ -149,7 +159,7 @@ PreviewResult = TypeVar("PreviewResult")
 async def _extract_and_parse_preview(
     request: Request,
     parser: Callable[[PdfTextExtractionResult], PreviewResult],
-) -> tuple[PdfTextExtractionResult, PreviewResult]:
+) -> tuple[PdfTextExtractionResult, PreviewResult, str]:
     content_type = (
         request.headers.get("content-type", "").partition(";")[0].strip().lower()
     )
@@ -170,7 +180,19 @@ async def _extract_and_parse_preview(
     try:
         async with asyncio.timeout(PDF_UPLOAD_TIMEOUT_SECONDS):
             pdf_bytes = await read_pdf_request_body(request)
-        extraction_result = await run_in_threadpool(extract_pdf_text_isolated, pdf_bytes)
+        if parser is parse_assessment_pdf:
+            extraction_result = await run_in_threadpool(
+                extract_pdf_text_isolated,
+                pdf_bytes,
+                ocr_tessdata_path=DEFAULT_OCR_TESSDATA_PATH,
+                assessment_responses=True,
+            )
+        else:
+            extraction_result = await run_in_threadpool(
+                extract_pdf_text_isolated,
+                pdf_bytes,
+                ocr_tessdata_path=DEFAULT_OCR_TESSDATA_PATH,
+            )
         parsed = await run_in_threadpool(parser, extraction_result)
     except TimeoutError:
         _raise_pdf_error(
@@ -213,7 +235,7 @@ async def _extract_and_parse_preview(
     finally:
         _pdf_preview_slots.release()
 
-    return extraction_result, parsed
+    return extraction_result, parsed, sha256(pdf_bytes).hexdigest()
 
 
 @router.post(
@@ -225,7 +247,9 @@ async def preview_pdf_intake(
     response: Response,
     current_user: dict = PdfIntakeUser,
 ) -> PdfIntakePreviewResponse:
-    extraction_result, parsed = await _extract_and_parse_preview(request, parse_pdf_intake)
+    extraction_result, parsed, _ = await _extract_and_parse_preview(
+        request, parse_pdf_intake
+    )
 
     preview = PdfIntakePreviewResponse(
         template_id=parsed.template_id,
@@ -244,9 +268,13 @@ async def preview_pdf_intake(
             parsed.behavioral_health_group_number
         ),
         has_usable_text=extraction_result.has_usable_text,
+        ocr_status=extraction_result.ocr_status,
+        conflicts=list(parsed.conflicts),
     )
 
-    current_user = await run_in_threadpool(_recheck_preview_access, request, current_user)
+    current_user = await run_in_threadpool(
+        _recheck_preview_access, request, current_user
+    )
     response.headers.update(NO_STORE_HEADERS)
 
     record_audit_event(
@@ -257,12 +285,12 @@ async def preview_pdf_intake(
             "template_matched": preview.template_matched,
             "candidate_count": _candidate_count(preview),
             "has_usable_text": preview.has_usable_text,
+            "ocr_status": preview.ocr_status,
         },
         request=request,
     )
 
     return preview
-
 
 
 @router.post(
@@ -274,8 +302,10 @@ async def preview_assessment_pdf(
     response: Response,
     current_user: dict = PdfIntakeUser,
 ) -> AssessmentPdfPreviewResponse:
-    _, preview = await _extract_and_parse_preview(request, parse_assessment_pdf)
-    current_user = await run_in_threadpool(_recheck_preview_access, request, current_user)
+    _, preview, digest = await _extract_and_parse_preview(request, parse_assessment_pdf)
+    current_user = await run_in_threadpool(
+        _recheck_preview_access, request, current_user
+    )
     response.headers.update(NO_STORE_HEADERS)
 
     record_audit_event(
@@ -286,13 +316,26 @@ async def preview_assessment_pdf(
             "candidate_count": sum(
                 candidate is not None
                 for candidate in (
-                    preview.instrument, preview.score, preview.assessed_at,
-                    preview.instrument_version, preview.scoring_method,
+                    preview.instrument,
+                    preview.score,
+                    preview.assessed_at,
+                    preview.instrument_version,
+                    preview.scoring_method,
                 )
-            ) + len(preview.results),
+            )
+            + len(preview.results),
             "has_usable_text": preview.has_usable_text,
+            "ocr_status": preview.ocr_status,
             "ambiguous": preview.ambiguous,
+            "response_status": preview.response_status,
         },
         request=request,
     )
+    if preview.instrument and preview.score and not preview.ambiguous:
+        try:
+            preview.score_proof = issue_score_proof(
+                current_user["id"], digest, preview.instrument.value, preview.score.value
+            )
+        except EncryptionConfigError:
+            preview.score_proof = None
     return preview

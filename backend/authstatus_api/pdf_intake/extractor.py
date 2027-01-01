@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from io import BytesIO
+from typing import Literal
 
-from pypdf import PdfReader
+from pypdf import PageObject, PdfReader
 from pypdf.errors import PdfReadError
 
 PDF_FILE_SIGNATURE = b"%PDF-"
@@ -13,6 +15,19 @@ MAX_PDF_PAGES = 500
 MAX_EXTRACTED_TEXT_CHARACTERS = 1_000_000
 MAX_FORM_FIELDS = 4096
 MAX_FORM_FIELD_CHARACTERS = 16_384
+MAX_IMAGE_RESOURCE_OBJECTS = 256
+MAX_IMAGE_RESOURCE_DEPTH = 8
+MIN_IMAGE_DIMENSION = 128
+MIN_IMAGE_PIXELS = 65_536
+PdfOcrStatus = Literal[
+    "not_requested",
+    "not_needed",
+    "completed",
+    "limited",
+    "unavailable",
+    "failed",
+    "timed_out",
+]
 
 
 class PdfExtractionError(ValueError):
@@ -41,12 +56,24 @@ class PdfFormField:
 
 
 @dataclass(frozen=True)
+class PdfMarkedResponse:
+    item: int
+    answer: str | None
+    page_number: int
+    ambiguous: bool = False
+
+
+@dataclass(frozen=True)
 class PdfTextExtractionResult:
     page_count: int
     page_texts: tuple[str, ...]
     combined_text: str
     has_usable_text: bool
     form_fields: tuple[PdfFormField, ...]
+    ocr_page_texts: tuple[tuple[int, str], ...] = ()
+    ocr_status: PdfOcrStatus = "not_requested"
+    image_pages: tuple[int, ...] = ()
+    marked_responses: tuple[PdfMarkedResponse, ...] = ()
 
 
 def _normalize_page_text(text: str | None) -> str:
@@ -65,6 +92,61 @@ def _resolve_pdf_object(value: object) -> object:
         return get_object()
 
     return value
+
+
+def _large_image_dimensions(width: object, height: object) -> bool:
+    width = _resolve_pdf_object(width)
+    height = _resolve_pdf_object(height)
+    if not isinstance(width, int | float) or not isinstance(height, int | float):
+        return False
+    return (
+        min(width, height) >= MIN_IMAGE_DIMENSION and width * height >= MIN_IMAGE_PIXELS
+    )
+
+
+def _has_raster_image(page: PageObject) -> bool:
+    try:
+        resources = _resolve_pdf_object(page.get("/Resources"))
+        pending = [(resources, 0)]
+        seen: set[int] = set()
+        inspected = 0
+        while pending and inspected < MAX_IMAGE_RESOURCE_OBJECTS:
+            resource, depth = pending.pop()
+            if not isinstance(resource, Mapping) or id(resource) in seen:
+                continue
+            seen.add(id(resource))
+            objects = _resolve_pdf_object(resource.get("/XObject"))
+            if not isinstance(objects, Mapping):
+                continue
+            for reference in objects.values():
+                inspected += 1
+                if inspected > MAX_IMAGE_RESOURCE_OBJECTS:
+                    break
+                obj = _resolve_pdf_object(reference)
+                if not isinstance(obj, Mapping):
+                    continue
+                subtype = obj.get("/Subtype")
+                if subtype == "/Image" and _large_image_dimensions(
+                    obj.get("/Width"), obj.get("/Height")
+                ):
+                    return True
+                if subtype == "/Form" and depth < MAX_IMAGE_RESOURCE_DEPTH:
+                    pending.append(
+                        (_resolve_pdf_object(obj.get("/Resources")), depth + 1)
+                    )
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, PdfReadError):
+        return False
+    return False
+
+
+def _is_inline_raster_image(operands: object) -> bool:
+    if not isinstance(operands, Mapping):
+        return False
+    settings = operands.get("settings")
+    return isinstance(settings, Mapping) and _large_image_dimensions(
+        settings.get("/W", settings.get("/Width")),
+        settings.get("/H", settings.get("/Height")),
+    )
 
 
 def _pdf_value_to_text(value: object) -> str:
@@ -142,17 +224,23 @@ def _rectangle_from_widget(
 
     resolved_rectangle = _resolve_pdf_object(rectangle)
 
+    if (
+        not isinstance(resolved_rectangle, (list, tuple))
+        or len(resolved_rectangle) != 4
+    ):
+        return None
+
+    values: list[float] = []
     try:
-        values = tuple(
-            float(_resolve_pdf_object(value)) for value in resolved_rectangle
-        )
-    except (TypeError, ValueError):
+        for value in resolved_rectangle:
+            coordinate = _resolve_pdf_object(value)
+            if not isinstance(coordinate, (int, float, str, bytes, bytearray)):
+                return None
+            values.append(float(coordinate))
+    except (TypeError, ValueError, OverflowError):
         return None
 
-    if len(values) != 4:
-        return None
-
-    return values
+    return values[0], values[1], values[2], values[3]
 
 
 def _extract_form_fields(reader: PdfReader) -> tuple[PdfFormField, ...]:
@@ -173,12 +261,10 @@ def _extract_form_fields(reader: PdfReader) -> tuple[PdfFormField, ...]:
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
 
-        try:
-            annotation_items = list(resolved_annotations)
-        except TypeError:
+        if not isinstance(resolved_annotations, (list, tuple)):
             continue
 
-        for annotation_reference in annotation_items:
+        for annotation_reference in resolved_annotations:
             try:
                 widget = _resolve_pdf_object(annotation_reference)
                 get_value = getattr(widget, "get", None)
@@ -256,6 +342,7 @@ def extract_pdf_text(
     pdf_bytes: bytes,
     *,
     max_size_bytes: int = DEFAULT_MAX_PDF_SIZE_BYTES,
+    detect_images: bool = False,
 ) -> PdfTextExtractionResult:
     _validate_pdf_bytes(
         pdf_bytes,
@@ -274,15 +361,32 @@ def extract_pdf_text(
     form_fields = _extract_form_fields(reader)
 
     page_texts: list[str] = []
+    image_pages: list[int] = []
     extracted_characters = 0
 
     try:
-        for page in reader.pages:
-            text = page.extract_text() or ""
+        for page_number, page in enumerate(reader.pages, start=1):
+            inline_image = False
+
+            def detect_inline(
+                operator: bytes, operands: object, _cm: object, _tm: object
+            ) -> None:
+                nonlocal inline_image
+                if operator == b"INLINE IMAGE" and _is_inline_raster_image(operands):
+                    inline_image = True
+
+            text = (
+                page.extract_text(visitor_operand_before=detect_inline)
+                if detect_images
+                else page.extract_text()
+            ) or ""
             extracted_characters += len(text)
             if extracted_characters > MAX_EXTRACTED_TEXT_CHARACTERS:
                 raise PdfExtractionError("PDF extracted text limit exceeded.")
-            page_texts.append(_normalize_page_text(text))
+            normalized = _normalize_page_text(text)
+            page_texts.append(normalized)
+            if detect_images and (inline_image or _has_raster_image(page)):
+                image_pages.append(page_number)
     except PdfExtractionError:
         raise
     except (PdfReadError, OSError, ValueError, KeyError) as error:
@@ -302,4 +406,5 @@ def extract_pdf_text(
         combined_text=combined_text,
         has_usable_text=(usable_character_count >= MINIMUM_USABLE_TEXT_CHARACTERS),
         form_fields=form_fields,
+        image_pages=tuple(image_pages),
     )

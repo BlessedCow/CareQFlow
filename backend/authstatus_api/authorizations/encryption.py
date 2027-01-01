@@ -8,6 +8,7 @@ from authstatus_api.audit.service import record_audit_event
 from authstatus_api.audit.verification import verify_audit_chain
 from authstatus_api.authorizations.documents import (
     ENCRYPTED_BYTES_PREFIX,
+    _decode_pdf_payload,
     rotate_encrypted_pdf_bytes,
 )
 from authstatus_api.backups.service import (
@@ -164,6 +165,24 @@ def _verify_field_encryption_uses_current_key(
                     "Authorization data failed current-key verification."
                 ) from exc
 
+    for row in conn.execute("""
+        SELECT p2p_reviewer FROM auth_decision_snapshots
+        WHERE p2p_reviewer IS NOT NULL AND p2p_reviewer != ''
+        """):
+        reviewer = row["p2p_reviewer"]
+        if not isinstance(reviewer, str) or not reviewer.startswith(
+            ENCRYPTED_TEXT_PREFIX
+        ):
+            raise DecryptionError("Decision reviewer is not encrypted.")
+        try:
+            current_fernet.decrypt(
+                reviewer.removeprefix(ENCRYPTED_TEXT_PREFIX).encode("utf-8")
+            )
+        except InvalidToken as exc:
+            raise DecryptionError(
+                "Decision reviewer failed current-key verification."
+            ) from exc
+
     event_rows = conn.execute("""
         SELECT notes
         FROM auth_events
@@ -260,7 +279,7 @@ def _verify_field_encryption_uses_current_key(
         token = pdf_bytes.removeprefix(ENCRYPTED_BYTES_PREFIX)
 
         try:
-            current_fernet.decrypt(token)
+            _decode_pdf_payload(current_fernet.decrypt(token))
         except InvalidToken as exc:
             raise DecryptionError(
                 "Authorization document failed current-key verification."
@@ -337,6 +356,24 @@ def rotate_field_encryption_data() -> dict[str, int]:
                     f"UPDATE auths SET {assignments} WHERE id = ?",  # nosec
                     [*updates.values(), row["id"]],
                 )
+
+        reviewers = conn.execute("""
+            SELECT id, p2p_reviewer FROM auth_decision_snapshots
+            WHERE p2p_reviewer IS NOT NULL AND p2p_reviewer != ''
+            """).fetchall()
+        for row in reviewers:
+            reviewer = row["p2p_reviewer"]
+            if not isinstance(reviewer, str) or not reviewer.startswith(
+                ENCRYPTED_TEXT_PREFIX
+            ):
+                raise DecryptionError("Decision reviewer is not encrypted.")
+            rotated, changed = rotate_encrypted_text(reviewer)
+            if changed:
+                conn.execute(
+                    "UPDATE auth_decision_snapshots SET p2p_reviewer = ? WHERE id = ?",
+                    (rotated, row["id"]),
+                )
+                counts["authorization_fields"] += 1
 
         event_rows = conn.execute("""
             SELECT id, notes

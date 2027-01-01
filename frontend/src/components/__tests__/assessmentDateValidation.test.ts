@@ -47,4 +47,13 @@ describe("clinical assessment date validation", () => {
       "Enter a valid assessment date."
     );
   });
+  it("rejects assessments before birth even with evidence", () => {
+    expect(getAssessmentDateError("1999-12-31", "2026-01-02", true, "2000-01-01")).toBe(
+      "Assessment date cannot precede date of birth."
+    );
+  });
+
+  it("allows historical assessments after birth with evidence", () => {
+    expect(getAssessmentDateError("2005-01-01", "2026-01-02", true, "2000-01-01")).toBeNull();
+  });
 });

@@ -15,10 +15,11 @@ const recordTabs = [
   { id: "decisions", label: "Decision History" },
 ] as const;
 
-type RecordTab = (typeof recordTabs)[number]["id"];
+export type RecordTab = (typeof recordTabs)[number]["id"];
 
 interface AuthorizationRecordTabsProps {
   header: ReactNode;
+  initialTab?: RecordTab;
   panels: Record<Exclude<RecordTab, "assessments">, ReactNode> & {
     assessments: (active: boolean) => ReactNode;
   };
@@ -26,12 +27,13 @@ interface AuthorizationRecordTabsProps {
 
 export function AuthorizationRecordTabs({
   header,
+  initialTab = "overview",
   panels,
 }: AuthorizationRecordTabsProps) {
   const instanceId = useId();
-  const [activeTab, setActiveTab] = useState<RecordTab>("overview");
+  const [activeTab, setActiveTab] = useState<RecordTab>(initialTab);
   const [openedTabs, setOpenedTabs] = useState<ReadonlySet<RecordTab>>(
-    () => new Set<RecordTab>(["overview"])
+    () => new Set<RecordTab>([initialTab])
   );
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 

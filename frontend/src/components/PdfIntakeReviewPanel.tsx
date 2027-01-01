@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 
 import type { PdfIntakeCandidate, PdfIntakePreview } from "../api/pdfIntake";
+import { pdfOcrNotice, vobConflictLabels } from "../api/pdfOcr";
 import type { NewAuthFormState } from "../hooks/useAuthorizationForm";
 import { parseDateOnly } from "../utils/authSchedule";
 import { validateAuthorizationForm } from "../utils/authorizationFormValidation";
@@ -21,7 +22,7 @@ export type PdfIntakeFormValues = Partial<
     | "groupNumber"
     | "dateOfBirth"
     | "facility"
-    | "startDate"
+    | "admissionDate"
     | "insurance"
     | "phoneNumber"
   >
@@ -41,7 +42,7 @@ type ReviewKey =
   | "clientName"
   | "dateOfBirth"
   | "facility"
-  | "startDate"
+  | "admissionDate"
   | "insurance"
   | "authorizationPhone"
   | "medicalMemberId"
@@ -86,9 +87,9 @@ function getFields(preview: PdfIntakePreview): ReviewField[] {
       kind: "facility",
     },
     {
-      key: "startDate",
-      target: "startDate",
-      label: "Authorization Start Date",
+      key: "admissionDate",
+      target: "admissionDate",
+      label: "Admission Date",
       candidate: preview.admit_date_range,
       kind: "admit_date",
     },
@@ -166,7 +167,8 @@ function getInitialValues(preview: PdfIntakePreview): ReviewValues {
       field.key,
       preview.template_matched &&
       (field.kind !== "admit_date" ||
-        (field.candidate?.confidence === "high" && !field.candidate.needs_review))
+        (field.candidate?.confidence === "high" &&
+          !field.candidate.needs_review))
         ? initialValue(field)
         : "",
     ])
@@ -212,7 +214,14 @@ function CandidateSourceLabel({
     >
       {candidate.confidence[0].toUpperCase() + candidate.confidence.slice(1)}{" "}
       confidence from{" "}
-      {candidate.source === "form_field" ? "fillable field" : "embedded text"}
+      {candidate.source === "form_field"
+        ? "fillable field"
+        : candidate.source === "ocr"
+        ? "local OCR"
+        : "embedded text"}
+      {candidate.ocr_pages?.length
+        ? ` (OCR p. ${candidate.ocr_pages.join(", ")})`
+        : ""}
       {candidate.needs_review ? ". Review required." : ""}
     </span>
   );
@@ -255,7 +264,9 @@ export function PdfIntakeReviewPanel({
     const options = optionsFor(field);
     return options
       ? findRegisteredName(values[field.key], options) ??
-        (acceptedNames[field.key] === values[field.key].trim() ? values[field.key].trim() : "")
+          (acceptedNames[field.key] === values[field.key].trim()
+            ? values[field.key].trim()
+            : "")
       : values[field.key].trim();
   };
   const currentValue = (field: ReviewField) =>
@@ -271,7 +282,7 @@ export function PdfIntakeReviewPanel({
       return validateAuthorizationForm({ ...form, dateOfBirth: value })
         .dateOfBirth;
     }
-    if (field.target === "startDate" && !parseDateOnly(value))
+    if (field.target === "admissionDate" && !parseDateOnly(value))
       return "Enter a valid calendar date.";
     return undefined;
   };
@@ -294,7 +305,10 @@ export function PdfIntakeReviewPanel({
     const options = optionsFor(field);
     const matched = options ? findRegisteredName(value, options) : undefined;
     const accepted =
-      !!options && !matched && !!value.trim() && acceptedNames[field.key] === value.trim();
+      !!options &&
+      !matched &&
+      !!value.trim() &&
+      acceptedNames[field.key] === value.trim();
     const error = active ? errorFor(field) : undefined;
     const current = currentValue(field);
     const proposed = proposedValue(field);
@@ -366,7 +380,11 @@ export function PdfIntakeReviewPanel({
                   : "Choose insurance"}
               </option>
             )}
-            {accepted && <option value={value.trim()}>{value.trim()} (unregistered)</option>}
+            {accepted && (
+              <option value={value.trim()}>
+                {value.trim()} (unregistered)
+              </option>
+            )}
             {[...new Set(options)]
               .filter((option) => option.trim())
               .map((option) => (
@@ -436,14 +454,18 @@ export function PdfIntakeReviewPanel({
             onChoose={(name) => {
               update(name);
               if (!findRegisteredName(name, options)) {
-                setAcceptedNames((previous) => ({ ...previous, [field.key]: name }));
+                setAcceptedNames((previous) => ({
+                  ...previous,
+                  [field.key]: name,
+                }));
               }
             }}
           />
         )}
         {accepted && (
           <p className="text-xs text-[color:var(--cqf-warning)]">
-            Unregistered name confirmed for this draft only. Admin review is requested when the authorization is saved.
+            Unregistered name confirmed for this draft only. Admin review is
+            requested when the authorization is saved.
           </p>
         )}
         {error && (
@@ -477,10 +499,22 @@ export function PdfIntakeReviewPanel({
             manually if needed.
           </Notice>
         )}
-        {!preview.has_usable_text && (
+        {!preview.has_usable_text &&
+          preview.ocr_status !== "completed" &&
+          preview.ocr_status !== "limited" && (
+            <Notice tone="warning">
+              The PDF did not contain enough embedded text for text-based
+              extraction.
+            </Notice>
+          )}
+        {pdfOcrNotice(preview.ocr_status) && (
+          <Notice tone="warning">{pdfOcrNotice(preview.ocr_status)}</Notice>
+        )}
+        {!!preview.conflicts?.length && (
           <Notice tone="warning">
-            The PDF did not contain enough embedded text for text-based
-            extraction.
+            Conflicting PDF and OCR values were withheld for:{" "}
+            {preview.conflicts.map((key) => vobConflictLabels[key]).join(", ")}.
+            Verify these fields manually.
           </Notice>
         )}
         <Notice tone="info">

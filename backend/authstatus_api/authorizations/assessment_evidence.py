@@ -5,6 +5,7 @@ from typing import Any
 
 from authstatus_api.crypto import decrypt_text
 
+ASSESSMENT_DOCUMENT_TYPE = "clinical_assessment"
 MAX_ASSESSMENT_PDF_BYTES = 10 * 1024 * 1024
 
 

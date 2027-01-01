@@ -48,6 +48,13 @@ export interface FollowUpMetricSummary {
   overturned_count: number;
   partially_approved_count: number;
   overturn_rate: number | null;
+  resolution_rate?: number | null;
+  timed_count?: number;
+  median_days_from_decision?: number | null;
+  appeal_paths?: Record<"direct" | "after_p2p" | "unknown", {
+    resolved_count: number;
+    overturned_count: number;
+  }> | null;
 }
 
 export interface DenialInsightsFollowUpMetrics {
@@ -147,12 +154,36 @@ export interface DecisionComparison {
     approved_days: number;
     denied_days: number;
     mean_granted_days: number | null;
+    median_granted_days: number | null;
+    min_granted_days: number | null;
+    max_granted_days: number | null;
+    approved_day_share: number | null;
+    grant_sample_state: string;
+    peer_grant_count: number;
+    peer_mean_granted_days: number | null;
+    difference_days: number | null;
   };
   quality: DecisionQuality;
   follow_ups: Pick<DenialInsightsFollowUpMetrics, "p2p" | "appeal">;
 }
 
+export type ComparisonChoice = ComparisonAxis | "p2p_reviewer";
+
+export interface ReviewerOutcome {
+  payer: string;
+  review_type: string;
+  loc: string;
+  reviewer: string | null;
+  resolved_count: number;
+  overturned_count: number;
+  upheld_count: number;
+  other_count: number;
+  overturn_rate: number;
+  sample_state: "insufficient" | "preliminary" | "standard";
+}
+
 export interface DenialInsightsResponse {
+  reviewer_outcomes?: ReviewerOutcome[] | null;
   quality?: DecisionQuality;
   comparisons?: DecisionComparison[] | null;
   dimensions: string[];
@@ -169,7 +200,7 @@ export interface DenialInsightsResponse {
 }
 
 export interface DenialInsightsQuery {
-  compare_by?: ComparisonAxis;
+  compare_by?: ComparisonChoice;
   dimensions: DenialInsightsDimension[];
   filters?: Record<string, string>;
   baseline_filters?: Record<string, string>;

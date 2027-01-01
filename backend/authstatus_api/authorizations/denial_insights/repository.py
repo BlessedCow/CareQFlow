@@ -14,10 +14,14 @@ from authstatus_api.authorizations.denial_insights.aggregation import (
 from authstatus_api.authorizations.denial_insights.clinical_context import (
     enrich_snapshots_with_clinical_context,
 )
-from authstatus_api.authorizations.denial_insights.comparisons import ComparisonAxis, build_comparisons
+from authstatus_api.authorizations.denial_insights.comparisons import (
+    ComparisonChoice,
+    build_comparisons,
+)
 from authstatus_api.authorizations.denial_insights.evidence import (
     calculate_evidence_strength,
 )
+from authstatus_api.authorizations.denial_insights.reviewers import reviewer_outcomes
 from authstatus_api.authorizations.denial_insights.rules import (
     RuleThresholds,
     evaluate_groups_against_baseline,
@@ -158,9 +162,7 @@ def _list_snapshot_population(
             == normalized_start
         )
         clauses.append(
-            "substr(decision_at, 1, 10) >= ?"
-            if start_is_date
-            else "decision_at >= ?"
+            "substr(decision_at, 1, 10) >= ?" if start_is_date else "decision_at >= ?"
         )
         params.append(normalized_start)
 
@@ -170,13 +172,10 @@ def _list_snapshot_population(
             "end_at",
         )
         end_is_date = (
-            datetime.fromisoformat(normalized_end).date().isoformat()
-            == normalized_end
+            datetime.fromisoformat(normalized_end).date().isoformat() == normalized_end
         )
         clauses.append(
-            "substr(decision_at, 1, 10) <= ?"
-            if end_is_date
-            else "decision_at <= ?"
+            "substr(decision_at, 1, 10) <= ?" if end_is_date else "decision_at <= ?"
         )
         params.append(normalized_end)
 
@@ -287,7 +286,7 @@ def _list_follow_up_snapshots(
                 SELECT id FROM auths WHERE is_voided = 0
             )
         ORDER BY
-            COALESCE(follow_up_decision_at, decision_at),
+            julianday(COALESCE(follow_up_decision_at, decision_at)),
             id
     """  # nosec B608
 
@@ -297,7 +296,9 @@ def _list_follow_up_snapshots(
             root_snapshot_ids,
         ).fetchall()
 
-    return [_row_to_dict(row) for row in rows]
+    return [
+        {**_row_to_dict(row), "reviewer_token": row["p2p_reviewer"]} for row in rows
+    ]
 
 
 def _list_follow_up_auth_states(
@@ -312,6 +313,14 @@ def _list_follow_up_auth_states(
     query = f"""
         SELECT
             id,
+            (
+                SELECT s.id FROM auth_decision_snapshots AS s
+                WHERE s.auth_id = auths.id AND s.snapshot_role = 'root'
+                  AND lower(trim(s.review_type)) != 'retro'
+                  AND lower(trim(s.outcome)) IN ('denied', 'partial')
+                ORDER BY julianday(s.decision_at) DESC, s.id DESC
+                LIMIT 1
+            ) AS current_root_id,
             p2p_requested,
             p2p_decided_at,
             p2p_outcome,
@@ -334,6 +343,7 @@ def _list_follow_up_auth_states(
 
     return {
         int(row["id"]): {
+            "current_root_id": row["current_root_id"],
             "p2p_requested": bool(row["p2p_requested"]),
             "p2p_decided_at": str(row["p2p_decided_at"] or "").strip(),
             "p2p_outcome": str(row["p2p_outcome"] or "").strip(),
@@ -359,6 +369,22 @@ def _resolved_follow_up_by_root(
     for snapshot in snapshots:
         root_snapshot_id = snapshot.get("root_snapshot_id")
         review_type = str(snapshot.get("review_type") or "").strip().lower()
+
+        if review_type in {"p2p", "appeal"}:
+            outcome = str(snapshot.get("outcome") or "").lower().strip()
+            outcome = outcome.removeprefix(f"{review_type} ").removeprefix(
+                "peer to peer "
+            )
+            if outcome not in {
+                "approved",
+                "denied",
+                "upheld",
+                "overturned",
+                "partially approved",
+                "partial",
+                "partial approval",
+            }:
+                continue
 
         if root_snapshot_id is None or not review_type:
             continue
@@ -406,7 +432,14 @@ def _build_follow_up_metrics(
 
     follow_up_snapshots = _list_follow_up_snapshots(root_snapshot_ids)
     auth_states = _list_follow_up_auth_states(auth_ids)
-    resolved_by_root = _resolved_follow_up_by_root(follow_up_snapshots)
+    owners = {root["id"]: root["auth_id"] for root in roots}
+    linked = [
+        row
+        for row in follow_up_snapshots
+        if owners.get(row["root_snapshot_id"]) == row["auth_id"]
+    ]
+    resolved_by_root = _resolved_follow_up_by_root(linked)
+    by_id = {row["id"]: row for row in linked}
 
     cases: dict[str, list[dict[str, Any]]] = {
         "p2p": [],
@@ -442,15 +475,17 @@ def _build_follow_up_metrics(
             )
         )
 
+        # Live flags belong to one authorization, even when the query selects older roots.
+        live = (
+            auth_state if auth_state.get("current_root_id") == root_snapshot_id else {}
+        )
         p2p_resolved = p2p_snapshot is not None
         p2p_pending = (
             not p2p_resolved
-            and bool(auth_state.get("p2p_requested"))
-            and not bool(auth_state.get("p2p_decided_at"))
+            and bool(live.get("p2p_requested"))
+            and not bool(live.get("p2p_decided_at"))
         )
-        p2p_initiated = (
-            p2p_resolved or p2p_pending or bool(auth_state.get("p2p_requested"))
-        )
+        p2p_initiated = p2p_resolved or p2p_pending or bool(live.get("p2p_requested"))
 
         cases["p2p"].append(
             {
@@ -458,25 +493,48 @@ def _build_follow_up_metrics(
                 "initiated": p2p_initiated,
                 "pending": p2p_pending,
                 "resolved": p2p_resolved,
+                "root_date": root["decision_at"],
+                "resolved_date": (
+                    p2p_snapshot.get("follow_up_decision_at") if p2p_snapshot else None
+                ),
+                "reviewer_token": (
+                    p2p_snapshot.get("reviewer_token")
+                    if p2p_snapshot and p2p_snapshot["auth_id"] == auth_id
+                    else None
+                ),
                 "outcome": (
                     p2p_snapshot["outcome"] if p2p_snapshot is not None else None
                 ),
             }
         )
 
-        appeal_eligible = not p2p_pending and not _follow_up_is_successful(p2p_snapshot)
+        appeal_eligible = appeal_snapshot is not None or (
+            not p2p_pending and not _follow_up_is_successful(p2p_snapshot)
+        )
+        route = "unknown"
+        if appeal_snapshot:
+            parent_id = appeal_snapshot["parent_snapshot_id"]
+            parent = by_id.get(parent_id)
+            if parent_id == root_snapshot_id:
+                route = "direct"
+            elif (
+                parent
+                and parent["root_snapshot_id"] == root_snapshot_id
+                and parent["review_type"] == "p2p"
+            ):
+                route = "after_p2p"
 
         appeal_resolved = appeal_snapshot is not None
         appeal_pending = (
             appeal_eligible
             and not appeal_resolved
-            and bool(auth_state.get("appeal_submitted"))
-            and not bool(auth_state.get("appeal_decided_at"))
+            and bool(live.get("appeal_submitted"))
+            and not bool(live.get("appeal_decided_at"))
         )
         appeal_initiated = (
             appeal_resolved
             or appeal_pending
-            or (appeal_eligible and bool(auth_state.get("appeal_submitted")))
+            or (appeal_eligible and bool(live.get("appeal_submitted")))
         )
 
         cases["appeal"].append(
@@ -485,6 +543,13 @@ def _build_follow_up_metrics(
                 "initiated": appeal_initiated,
                 "pending": appeal_pending,
                 "resolved": appeal_resolved,
+                "root_date": root["decision_at"],
+                "resolved_date": (
+                    appeal_snapshot.get("follow_up_decision_at")
+                    if appeal_snapshot
+                    else None
+                ),
+                "route": route,
                 "outcome": (
                     appeal_snapshot["outcome"] if appeal_snapshot is not None else None
                 ),
@@ -522,7 +587,9 @@ def _build_follow_up_metrics(
             }
         )
 
-        by_root[root_snapshot_id] = {kind: entries[-1] for kind, entries in cases.items()}
+        by_root[root_snapshot_id] = {
+            kind: entries[-1] for kind, entries in cases.items()
+        }
 
     return {
         review_type: summarize_follow_up_cases(
@@ -544,19 +611,31 @@ def build_denial_insights(
     standard_minimum: int = 20,
     rule_thresholds: RuleThresholds | None = None,
     include_evidence_calculation: bool = False,
-    compare_by: ComparisonAxis | None = None,
+    compare_by: ComparisonChoice | None = None,
 ) -> dict[str, Any]:
-    snapshots = list_decision_snapshots(start_at=start_at, end_at=end_at, filters=filters)
+    snapshots = list_decision_snapshots(
+        start_at=start_at, end_at=end_at, filters=filters
+    )
     records = review_decisions(enrich_snapshots_with_clinical_context(snapshots))
 
     baseline_records = (
         records
         if (filters or {}) == (baseline_filters or {})
-        else list_decision_snapshots(start_at=start_at, end_at=end_at, filters=baseline_filters)
+        else list_decision_snapshots(
+            start_at=start_at, end_at=end_at, filters=baseline_filters
+        )
     )
     follow_up_metrics, by_root = _build_follow_up_metrics(records)
     comparisons = None
-    if compare_by is not None:
+    reviewers = None
+    if compare_by == "p2p_reviewer":
+        reviewers = reviewer_outcomes(
+            records,
+            by_root,
+            preliminary_minimum=preliminary_minimum,
+            standard_minimum=standard_minimum,
+        )
+    elif compare_by is not None:
         comparisons = build_comparisons(
             records,
             compare_by,
@@ -621,6 +700,7 @@ def build_denial_insights(
         "summary": summarize_decisions(records),
         "quality": quality_summary(records),
         "comparisons": comparisons,
+        "reviewer_outcomes": reviewers,
         "follow_up_metrics": follow_up_metrics,
         "retro_root_metrics": retro_root_metrics,
         "baseline": baseline,

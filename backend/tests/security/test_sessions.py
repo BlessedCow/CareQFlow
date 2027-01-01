@@ -15,7 +15,7 @@ from authstatus_api.security.sessions import (
     revoke_user_sessions,
     touch_session,
 )
-from authstatus_api.security.users import create_user
+from authstatus_api.security.users import create_user, get_user_for_session_token
 from authstatus_api.settings import get_settings
 
 
@@ -367,3 +367,20 @@ def test_legacy_session_with_later_expiration_cannot_bypass_absolute_limit(
     assert get_active_session_by_token(created["token"]) is None
     assert touch_session(created["token"]) is None
     assert renew_session(created["token"]) is None
+
+
+def test_session_user_lookup_preserves_revocation_and_activity_checks():
+    user = create_user("session-user@example.com", "password value", role="UR")
+    session = create_user_session(user["id"])
+    token = session["token"]
+    current = get_user_for_session_token(token, touch=False)
+    assert current is not None
+    assert current["id"] == user["id"]
+    assert "session_expires_at" not in current
+    assert revoke_session(token)
+    assert get_user_for_session_token(token, touch=False) is None
+
+    fresh = create_user_session(user["id"])
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET is_active = 0 WHERE id = ?", (user["id"],))
+    assert get_user_for_session_token(fresh["token"], touch=False) is None

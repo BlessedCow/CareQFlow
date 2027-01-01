@@ -55,6 +55,11 @@ from authstatus_api.authorizations.loc_episodes import (
     list_auth_loc_episodes,
     update_auth_loc_episode,
 )
+from authstatus_api.authorizations.quality_alert_management import (
+    QualityReviewRequest,
+    manage_quality_alerts,
+)
+from authstatus_api.authorizations.quality_alerts import attach_quality_alerts
 from authstatus_api.authorizations.records import (
     create_auth,
     delete_auth,
@@ -70,6 +75,7 @@ from authstatus_api.pdf_intake.request_body import (
     PdfRequestBodyTooLargeError,
     read_pdf_request_body,
 )
+from authstatus_api.pdf_intake.score_provenance import ImportedScore, verify_score_proof
 from authstatus_api.schemas import (
     AssessmentDocumentListResponse,
     AssessmentDocumentRecord,
@@ -140,6 +146,7 @@ _assessment_upload_slots = BoundedSemaphore(2)
 class AssessmentWithDocumentUpload(BaseModel):
     assessment: ClinicalAssessmentCreate
     filename: str = Field(max_length=160)
+    score_proof: str | None = Field(default=None, max_length=2048)
     pdf_base64: str = Field(min_length=1, max_length=MAX_ASSESSMENT_PDF_BASE64_LENGTH)
 
     model_config = ConfigDict(extra="forbid")
@@ -193,9 +200,11 @@ def _download_headers(filename: str) -> dict[str, str]:
 @router.get("", response_model=AuthListResponse)
 def read_auths(
     request: Request,
+    response: Response,
     current_user: dict = ReadAuthUser,
 ) -> AuthListResponse:
     records = list_auths()
+    response.headers.update(NO_STORE_HEADERS)
 
     record_audit_event(
         action="auth.list",
@@ -214,6 +223,7 @@ def read_auths(
 def create_auth_record(
     payload: AuthCreate,
     request: Request,
+    response: Response,
     current_user: dict = WriteAuthUser,
 ) -> AuthRecord:
     payload_data = payload.model_dump()
@@ -238,7 +248,19 @@ def create_auth_record(
         before_commit=audit_create,
     )
 
-    return AuthRecord(**record)
+    response.headers.update(NO_STORE_HEADERS)
+    return AuthRecord(**attach_quality_alerts([record])[0])
+
+
+@router.post("/quality-alerts/review")
+def review_quality_alerts(
+    request: Request,
+    response: Response,
+    payload: QualityReviewRequest | None = None,
+    current_user: dict = AdminAuthUser,
+) -> dict[str, Any]:
+    response.headers.update(NO_STORE_HEADERS)
+    return {"alerts": manage_quality_alerts(current_user, request, payload)}
 
 
 @router.get(
@@ -262,6 +284,7 @@ def read_clinical_assessment_instruments() -> ClinicalAssessmentInstrumentListRe
 def read_auth(
     auth_id: int,
     request: Request,
+    response: Response,
     current_user: dict = ReadAuthUser,
 ) -> AuthRecord:
     record = get_auth(auth_id)
@@ -280,7 +303,8 @@ def read_auth(
         request=request,
     )
 
-    return AuthRecord(**record)
+    response.headers.update(NO_STORE_HEADERS)
+    return AuthRecord(**attach_quality_alerts([record])[0])
 
 
 @router.get("/{auth_id}/documents", response_model=AuthDocumentListResponse)
@@ -470,6 +494,7 @@ def update_auth_record(
     auth_id: int,
     payload: AuthUpdate,
     request: Request,
+    response: Response,
     current_user: dict = WriteAuthUser,
 ) -> AuthRecord:
     payload_data = payload.model_dump(exclude_unset=True)
@@ -507,7 +532,8 @@ def update_auth_record(
             detail="Auth record not found.",
         )
 
-    return AuthRecord(**record)
+    response.headers.update(NO_STORE_HEADERS)
+    return AuthRecord(**attach_quality_alerts([record])[0])
 
 
 @router.get("/{auth_id}/events", response_model=AuthEventListResponse)
@@ -889,7 +915,7 @@ def read_clinical_assessments(
     request: Request,
     current_user: dict = ReadAuthUser,
 ) -> ClinicalAssessmentListResponse:
-    assessments = list_clinical_assessments(auth_id, include_quality=True)
+    assessments = list_clinical_assessments(auth_id, include_quality=True, include_documents=True)
 
     if assessments is None:
         raise HTTPException(
@@ -904,6 +930,7 @@ def read_clinical_assessments(
         metadata={
             "auth_id": auth_id,
             "result_count": len(assessments),
+            "document_metadata_count": sum(len(row.get("documents", [])) for row in assessments),
         },
         request=request,
     )
@@ -937,6 +964,7 @@ def _create_clinical_assessment_response(
     *,
     pdf_bytes: bytes | None = None,
     filename: str | None = None,
+    imported_score: ImportedScore | None = None,
 ) -> ClinicalAssessmentRecord:
     payload_data = payload.model_dump()
 
@@ -978,6 +1006,7 @@ def _create_clinical_assessment_response(
             payload_data,
             pdf_bytes=pdf_bytes,
             original_filename=filename,
+            imported_score=imported_score,
             before_commit=audit_create_clinical_assessment,
             document_before_commit=audit_create_document,
         )
@@ -1046,6 +1075,15 @@ def _save_assessment_upload(
             detail="Operation not permitted for this role.",
         )
 
+    imported_score = None
+    if upload.score_proof:
+        try:
+            imported_score = verify_score_proof(upload.score_proof, user["id"], pdf_bytes)
+        except ValueError:
+            _raise_document_error(
+                status_code=422, detail="Invalid or expired assessment preview. Extract again."
+            )
+
     return _create_clinical_assessment_response(
         auth_id,
         upload.assessment,
@@ -1053,6 +1091,7 @@ def _save_assessment_upload(
         user,
         pdf_bytes=pdf_bytes,
         filename=upload.filename,
+        imported_score=imported_score,
     )
 
 

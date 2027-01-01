@@ -593,20 +593,11 @@ The intake workflow should not:
 
 Uploaded documents may contain PHI, PII, payer identifiers, member identifiers, dates of birth, clinical information, and facility details.
 
-The current extraction workflow reads embedded PDF text and does not depend on an external OCR service. PDF parsing runs in an isolated worker process with timeout handling so a stalled parser can be terminated without blocking the API process indefinitely.
+Native extraction and local OCR run in separate spawned worker processes with a shared deadline, memory limits and bounded OCR rendering. PDFium and Tesseract exchange in-memory pixel buffers; the bundled language data is static and no runtime downloads or external OCR service are used. OCR worker diagnostic output is redirected to the null device; raw recognized text is not included in audit metadata or preview responses.
 
-Scanned PDFs without a usable text layer may require a separately reviewed local OCR implementation.
+Assessment mark recognition uses a separate spawned worker with the same deadline, memory and rendering limits. It returns only bounded numbered response observations rather than image buffers or item text. Incomplete, ambiguous and inconsistent scores are not automatically accepted.
 
-Any future OCR dependency should be evaluated for:
-
-- Telemetry
-- Network communication
-- Temporary-file behavior
-- Model downloads
-- Logging
-- Update behavior
-- Licensing
-- Data retention
+The worker process boundary is a resource isolation mechanism, not a complete operating-system sandbox. Deployments must account for swap or paging, crash dumps, endpoint security and process permissions. The OCR and PDF renderer are native dependencies and remain subject to dependency auditing, patching and supported-platform validation.
 
 Fields marked as needing review must be confirmed or corrected before intake values are accepted.
 

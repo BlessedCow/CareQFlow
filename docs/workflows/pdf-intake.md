@@ -55,6 +55,7 @@ It can:
 - Accept a PDF from the add-authorization form
 - Read fillable PDF fields
 - Read embedded page text
+- Recognize text from scanned pages using local OCR
 - Match supported templates
 - Extract supported candidate values
 - Report each candidate source
@@ -71,7 +72,7 @@ It does not:
 - Guarantee extracted values are correct
 - Store the uploaded PDF with the authorization
 - Store extracted page text
-- Perform OCR
+- Interpret handwritten responses or unsupported checkbox and radio-button scores
 - Support encrypted PDFs
 - Support every document layout
 - Add unknown facilities or insurers automatically
@@ -131,9 +132,7 @@ Oversized requests return:
 
 ## Processing and Persistence
 
-The current preview workflow processes the PDF in memory through an isolated extraction worker.
-
-The worker has timeout handling so a stalled parser can be terminated without blocking the API process indefinitely.
+The preview workflow reads native PDF text and form fields in an isolated worker. Eligible pages are rendered and recognized by a separate OCR worker. Both workers share the same extraction deadline and are subject to the worker memory limit. No PDF, rendered image or recognized text is written to an intermediate file.
 
 It does not write the uploaded document to the CareQFlow database or a permanent upload directory.
 
@@ -170,6 +169,7 @@ Candidate source values:
 ```text
 form_field
 embedded_text
+ocr
 ```
 
 ### Fillable fields
@@ -212,14 +212,32 @@ A PDF may still contain usable fillable fields even when embedded text is limite
 
 ## Scanned PDFs
 
-The current pipeline does not perform OCR.
+The preview endpoints use PDFium and Tesseract for local English OCR. Pages with qualifying raster images and fewer than 20 native alphanumeric characters are prioritized, followed by text-bearing raster pages, then remaining sparse pages. Image resources and inline images are recognized using bounded detection; small or unsupported images may be missed.
 
-Image-only scanned documents may produce:
+OCR is limited to four pages per preview at 200 DPI, with a five-million-pixel page cap, a 4,096-pixel maximum dimension, a 40,000-character output cap and the shared ten-second extraction deadline. Each worker has a 768 MiB memory limit.
 
-- No template match
-- No usable text
-- Few or no candidates
-- A requirement for manual entry
+OCR-derived candidates have low confidence and require review. Page numbers are returned as `ocr_pages`. Native and OCR candidates are evaluated separately; conflicting assessment values and affected VOB fields are withheld. A matching OCR value may corroborate a native candidate without overriding its source.
+
+The preview reports `ocr_status`: `not_requested`, `not_needed`, `completed`, `limited`, `unavailable`, `failed`, or `timed_out`. Native extraction remains available if OCR cannot complete. `has_usable_text` continues to describe native text, not OCR.
+
+Recognition accuracy depends on scan quality, font, orientation and document layout. A scanned document may still require manual entry. The assessment preview first recognizes explicit instrument titles and documented results. It also supports deterministic response scoring for PHQ-2, PHQ-9, GAD-2, GAD-7, PCL-5, DAST-10, PC-PTSD-5, BDI-II, AUDIT, AUDIT-C, CAGE, CAGE-AID and ISI when the response encoding is recognized. Complete documented withdrawal components can be summed. Instruments with other scoring formats retain documented result extraction.
+PHQ-2 and GAD-2 accept integer totals from 0 to 6; CAGE and CAGE-AID accept 0 to 4;
+the Insomnia Severity Index (ISI) accepts 0 to 28. Scoring references include the
+[NIH Common Data Elements PHQ-2 entry](https://cde.nlm.nih.gov/formView?tinyId=XJzVz1TZDe),
+[NICE GAD-2 scoring guidance](https://pmc.ncbi.nlm.nih.gov/articles/PMC3252532/),
+[Oregon Health Authority CAGE/CAGE-AID reference](https://www.oregon.gov/oha/BH/Providers/Shared%20Documents/CAGE-and-CAGE-AID.pdf),
+and the [VA Insomnia Disorder Screening Guide](https://www.healthquality.va.gov/HEALTHQUALITY/guidelines/CD/insomnia/CST-03-Insomnia-Disorder-Screening-Guide-Final-508.pdf).
+These are result-recording rules, not clinical diagnosis or authorization decisions.
+
+Numbered form fields, explicitly labeled text responses, and supported visual response grids can provide response evidence. A separate bounded local mark-recognition worker uses PDFium text positions or Tesseract word positions and in-memory grayscale pixels. It recognizes supported circled options, filled radial bubbles, and marked checkboxes without relying on a facility-specific template or fixed page coordinates. Question numbering, unique response options and complete response sets are required. The mark worker shares the existing extraction deadline, memory limit and rendering limits, and does not return images or raw item text. It processes documents of up to four pages.
+
+The preview distinguishes reported scores from scores calculated from responses. Calculated values have low confidence, require review and include form, text, OCR or visual-mark page provenance. An explicit reported total that disagrees with a calculated total is withheld from the editable score field; the conflicting values remain available for review. Unanswered, ambiguous or unsupported selections are not assigned default values. Verified PC-PTSD-5 negative exposure screening is a defined exception; DAST-10 item 3 is reverse-scored and AUDIT items 9–10 use their instrument-specific values.
+
+The response-scoring rules are based on the scoring documentation for the relevant instruments, including the [NIDA DAST-10](https://cde.nida.nih.gov/system/files/DrugAbuseScreeningTest_2014Mar24.pdf), [NIDA AUDIT](https://nida.nih.gov/sites/default/files/files/AUDIT.pdf), and VA [PCL-5](https://www.ptsd.va.gov/professional/assessment/adult-sr/ptsd-checklist.asp) and [PC-PTSD-5](https://www.ptsd.va.gov/professional/assessment/screens/pc-ptsd.asp) reference materials. The preview does not diagnose, recommend care, or automatically save clinical information.
+
+Unsupported layouts, unclear handwriting, missing item identifiers and visual marks that cannot be confidently associated with one response still require manual verification. Extraction of an instrument or a reported score does not imply that every item was readable.
+
+When an extracted numeric score is saved with its supporting PDF, CareQFlow retains the original suggested instrument and score separately from the recorded result. Changing the recorded result does not overwrite the original suggestion. A discrepancy is displayed for review and remains visible in the assessment history. The original suggestion is not treated as the authoritative clinical result. Preview verification is tied to the signed-in user and exact PDF and expires after one hour; repeat extraction if the preview expires.
 
 An empty preview means the current extraction method found no mapped values. It does not mean the document contains no information.
 
@@ -286,7 +304,8 @@ Example:
   "value": "Example value",
   "source": "form_field",
   "confidence": "high",
-  "needs_review": false
+  "needs_review": false,
+  "ocr_pages": []
 }
 ```
 
@@ -407,9 +426,7 @@ M/D/YYYY
 MM/DD/YYYY
 ```
 
-For admit-date ranges, it applies the first recognized date as the initial admit date.
-
-The user must confirm that this is the actual original admit date.
+For supported, high-confidence admit-date ranges, it proposes the first recognized date as the admission date. The user must confirm that it is the actual original admit date. Applying the date updates the authorization start date when **Same as admission date** is enabled. Uncheck that option when the payer requires a different date.
 
 ## Registered Facility and Insurance Matching
 
@@ -459,6 +476,7 @@ Current metadata includes:
 template_matched
 candidate_count
 has_usable_text
+ocr_status
 ```
 
 It does not include PDF bytes, extracted text, candidate values, patient identifiers, or authorization data.
@@ -594,8 +612,8 @@ Do not create fixtures by partially redacting a real document.
 Possible causes:
 
 - Template did not match
-- Document is scanned
-- Embedded text is missing
+- OCR could not recognize the scanned document, or processing limits were reached
+- Embedded text is missing and OCR is unavailable
 - Fillable fields use unknown names
 - Labels changed
 - Document is a different layout

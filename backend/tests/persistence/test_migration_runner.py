@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 import pytest
 
@@ -339,6 +340,8 @@ def test_registered_migrations_apply_registered_registry(conn):
         "0021_authorization_admission_date",
         "0022_decision_clinical_context",
         "0023_decision_evidence_details",
+        "0024_decision_p2p_reviewer",
+        "0025_assessment_review",
     ]
     assert get_applied_migration_ids(conn) == {
         "0001_security_walkthrough_columns",
@@ -364,6 +367,8 @@ def test_registered_migrations_apply_registered_registry(conn):
         "0021_authorization_admission_date",
         "0022_decision_clinical_context",
         "0023_decision_evidence_details",
+        "0024_decision_p2p_reviewer",
+        "0025_assessment_review",
     }
 
     governance_triggers = {row["name"] for row in conn.execute("""
@@ -762,6 +767,8 @@ def test_init_db_applies_registered_migrations_in_order(
         "0021_authorization_admission_date",
         "0022_decision_clinical_context",
         "0023_decision_evidence_details",
+        "0024_decision_p2p_reviewer",
+        "0025_assessment_review",
     ]
 
     assert user_row is not None
@@ -1044,6 +1051,8 @@ def test_init_db_upgrades_legacy_database_through_all_registered_migrations(
         "0021_authorization_admission_date",
         "0022_decision_clinical_context",
         "0023_decision_evidence_details",
+        "0024_decision_p2p_reviewer",
+        "0025_assessment_review",
     ]
 
     assert user_row is not None
@@ -3097,7 +3106,11 @@ def test_admission_date_upgrade_preserves_existing_authorizations(
 
     assert "admission_date" not in before
 
-    migration = next(item for item in migration_runner.MIGRATIONS if item.migration_id == migration_id)
+    migration = next(
+        item
+        for item in migration_runner.MIGRATIONS
+        if item.migration_id == migration_id
+    )
     assert run_migrations(conn, [migration]) == [migration_id]
     assert run_migrations(conn, [migration]) == []
 
@@ -3116,12 +3129,20 @@ def test_clinical_context_upgrade_preserves_old_decisions_and_protects_new_evide
 
     conn.execute("PRAGMA foreign_keys = ON")
     migration_id = "0022_decision_clinical_context"
-    migration = next(item for item in migration_runner.MIGRATIONS if item.migration_id == migration_id)
+    migration = next(
+        item
+        for item in migration_runner.MIGRATIONS
+        if item.migration_id == migration_id
+    )
     with monkeypatch.context() as patch:
         patch.setattr(
             migration_runner,
             "MIGRATIONS",
-            tuple(item for item in migration_runner.MIGRATIONS if item.migration_id < migration_id),
+            tuple(
+                item
+                for item in migration_runner.MIGRATIONS
+                if item.migration_id < migration_id
+            ),
         )
         initialize_schema(conn)
 
@@ -3138,14 +3159,18 @@ def test_clinical_context_upgrade_preserves_old_decisions_and_protects_new_evide
     before = dict(conn.execute("SELECT * FROM auth_decision_snapshots").fetchone())
     assert run_migrations(conn, [migration]) == [migration_id]
     assert run_migrations(conn, [migration]) == []
-    assert dict(conn.execute("SELECT * FROM auth_decision_snapshots").fetchone()) == before
+    assert (
+        dict(conn.execute("SELECT * FROM auth_decision_snapshots").fetchone()) == before
+    )
     assert not conn.execute("SELECT 1 FROM decision_clinical_context").fetchone()
 
     conn.execute(
         "INSERT INTO decision_clinical_context (snapshot_id, clinical_assessment_count) VALUES (1, 0)"
     )
     with pytest.raises(IntegrityError):
-        conn.execute("UPDATE decision_clinical_context SET assessment_source = 'manual'")
+        conn.execute(
+            "UPDATE decision_clinical_context SET assessment_source = 'manual'"
+        )
     with pytest.raises(IntegrityError):
         conn.execute("DELETE FROM decision_clinical_context")
     conn.execute("DELETE FROM auth_decision_snapshots WHERE id = 1")
@@ -3158,12 +3183,20 @@ def test_decision_evidence_upgrade_preserves_existing_captures(conn, monkeypatch
     from authstatus_api.persistence.schema import initialize_schema
 
     migration_id = "0023_decision_evidence_details"
-    migration = next(item for item in migration_runner.MIGRATIONS if item.migration_id == migration_id)
+    migration = next(
+        item
+        for item in migration_runner.MIGRATIONS
+        if item.migration_id == migration_id
+    )
     with monkeypatch.context() as patch:
         patch.setattr(
             migration_runner,
             "MIGRATIONS",
-            tuple(item for item in migration_runner.MIGRATIONS if item.migration_id < migration_id),
+            tuple(
+                item
+                for item in migration_runner.MIGRATIONS
+                if item.migration_id < migration_id
+            ),
         )
         initialize_schema(conn)
 
@@ -3192,9 +3225,10 @@ def test_decision_evidence_upgrade_preserves_existing_captures(conn, monkeypatch
     assert saved["previous_score"] is None
     assert saved["matching_time_count"] is None
     assert saved["document_ids_json"] is None
-    snapshots = [{"id": 1, "auth_id": 1}]
+    snapshots: list[dict[str, Any]] = [{"id": 1, "auth_id": 1}]
     attach_decision_evidence(conn, 1, snapshots)
     evidence = snapshots[0]["clinical_evidence"]
+    assert isinstance(evidence, dict)
     assert evidence["origin"] == "captured"
     assert evidence["assessment_state"] == "deleted"
     assert evidence["score"] == 8
@@ -3202,4 +3236,22 @@ def test_decision_evidence_upgrade_preserves_existing_captures(conn, monkeypatch
     assert evidence["previous_score_calculated"] is True
     assert evidence["documents"] is None
     with pytest.raises(IntegrityError):
-        conn.execute("UPDATE decision_clinical_context SET previous_score = 10 WHERE snapshot_id = 1")
+        conn.execute(
+            "UPDATE decision_clinical_context SET previous_score = 10 WHERE snapshot_id = 1"
+        )
+
+
+def test_decision_reviewer_upgrade_leaves_earlier_reviews_unattributed(conn):
+    from authstatus_api.persistence.migration_runner import MIGRATIONS
+
+    migration_id = "0024_decision_p2p_reviewer"
+    migration = next(item for item in MIGRATIONS if item.migration_id == migration_id)
+    conn.execute(
+        "CREATE TABLE auth_decision_snapshots (id INTEGER PRIMARY KEY, review_type TEXT)"
+    )
+    conn.execute("INSERT INTO auth_decision_snapshots VALUES (1, 'p2p')")
+    assert run_migrations(conn, [migration]) == [migration_id]
+    assert run_migrations(conn, [migration]) == []
+    row = conn.execute("SELECT * FROM auth_decision_snapshots WHERE id = 1").fetchone()
+    assert row["review_type"] == "p2p"
+    assert row["p2p_reviewer"] is None

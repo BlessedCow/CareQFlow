@@ -243,6 +243,7 @@ def test_list_clinical_assessments_writes_phi_read_audit_event(
     assert metadata == {
         "auth_id": auth_id,
         "result_count": len(response.json()["assessments"]),
+        "document_metadata_count": 0,
     }
 
     assert "CIWA-Ar" not in row["metadata"]
@@ -1132,6 +1133,8 @@ def test_structured_assessment_update_rolls_back_on_audit_failure(
     assert response.json()["assessments"] == [
         {
             **assessment,
+            "documents": [],
+            "original_score": None,
             "quality_issues": [
                 "Unregistered instrument. Score range cannot be verified",
             ],
@@ -1363,6 +1366,8 @@ def test_existing_assessment_is_preserved_after_admission_date_is_recorded(
     assert response.json()["assessments"] == [
         {
             **assessment,
+            "documents": [],
+            "original_score": None,
             "quality_issues": [
                 "Pre-admission assessment has no linked PDF",
             ],
@@ -1432,7 +1437,7 @@ def test_pre_admission_assessment_with_document(client, auth_headers):
 
 
 @pytest.mark.parametrize(
-    "failure", ["invalid_pdf", "invalid_base64", "future", "quota"]
+    "failure", ["invalid_pdf", "invalid_base64", "future", "before_birth", "quota"]
 )
 def test_assessment_upload_rejection_leaves_no_assessment_or_document(
     client, auth_headers, monkeypatch, failure
@@ -1452,6 +1457,15 @@ def test_assessment_upload_rejection_leaves_no_assessment_or_document(
         upload["pdf_base64"] = "!!!"
     elif failure == "future":
         upload["assessment"]["assessed_at"] = "9999-12-31"
+        expected_status = 400
+    elif failure == "before_birth":
+        response = client.patch(
+            f"/api/auths/{auth_id}",
+            json={"date_of_birth": "2000-01-01"},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200
+        upload["assessment"]["assessed_at"] = "1999-12-31"
         expected_status = 400
     elif failure == "quota":
         monkeypatch.setattr(
@@ -1571,3 +1585,192 @@ def test_assessment_upload_requires_authentication_and_csrf(client, auth_headers
         ).status_code
         == 401
     )
+
+
+
+def test_authorization_quality_alerts_are_live_and_record_scoped(client, auth_headers):
+    auth_id = _create_auth(client, auth_headers)
+    other_id = _create_auth(client, auth_headers)
+    path = f"/api/auths/{auth_id}/clinical-assessments"
+    payload = {"instrument": "PHQ-9", "score": 15, "assessed_at": "2025-01-01"}
+    first = client.post(path, json=payload, headers=auth_headers)
+    second = client.post(path, json=payload, headers=auth_headers)
+    assert first.status_code == second.status_code == 201
+
+    listing = client.get("/api/auths", headers=auth_headers)
+    assert listing.status_code == 200
+    assert listing.headers["cache-control"] == "no-store, private"
+    records = {row["id"]: row for row in listing.json()["auths"]}
+    alerts = records[auth_id]["quality_alerts"]
+    assert {alert["assessment_id"] for alert in alerts} == {first.json()["id"], second.json()["id"]}
+    assert all(alert["instrument"] == "PHQ-9" for alert in alerts)
+    assert all("Possible duplicate" in alert["issues"][0] for alert in alerts)
+    assert records[other_id]["quality_alerts"] == []
+
+    corrected = client.patch(
+        f"{path}/{second.json()['id']}", json={"assessed_at": "2025-01-02"}, headers=auth_headers
+    )
+    assert corrected.status_code == 200
+    assert client.get(f"/api/auths/{auth_id}", headers=auth_headers).json()["quality_alerts"] == []
+    updated = client.patch(
+        f"/api/auths/{auth_id}", json={"date_of_birth": "2025-01-03"}, headers=auth_headers
+    )
+    assert updated.status_code == 200
+    assert len(updated.json()["quality_alerts"]) == 2
+
+    client.post("/api/security/logout", headers=auth_headers)
+    assert client.get("/api/auths").status_code == 401
+    create_user("quality-reader@example.com", "correct horse battery staple", role="Read Only")
+    login = client.post("/api/security/login", json={
+        "username": "quality-reader@example.com", "password": "correct horse battery staple"
+    })
+    assert login.status_code == 200
+    assert len(client.get(f"/api/auths/{auth_id}").json()["quality_alerts"]) == 2
+    csrf = client.cookies.get("carequeue_csrf")
+    denied = client.patch(
+        f"{path}/{first.json()['id']}",
+        json={"assessed_at": "2025-02-01"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert denied.status_code == 403
+
+
+def test_original_score_proof_persists_and_is_bound_to_document(client, auth_headers):
+    from base64 import b64decode
+    from hashlib import sha256
+
+    from authstatus_api.pdf_intake.score_provenance import issue_score_proof, verify_score_proof
+    from authstatus_api.security.users import get_user_by_username
+
+    auth_id, path, upload = _pre_admission_upload(client, auth_headers)
+    user = get_user_by_username("ur@example.com")
+    assert user is not None
+    upload["assessment"].update(instrument="PHQ-9", score=23, source="imported")
+    digest = sha256(b64decode(upload["pdf_base64"])).hexdigest()
+    proof = issue_score_proof(user["id"], digest, "PHQ-9", "21")
+    assert proof
+    with pytest.raises(ValueError, match="Invalid or expired"):
+        verify_score_proof(proof, user["id"] + 1, b64decode(upload["pdf_base64"]))
+    with pytest.raises(ValueError, match="Invalid or expired"):
+        verify_score_proof(proof, user["id"], b"different PDF")
+    upload["score_proof"] = proof
+    invalid = client.post(
+        f"{path}/with-document", json={**upload, "score_proof": proof[:-4] + "aaaa"},
+        headers=auth_headers,
+    )
+    assert invalid.status_code == 422
+    created = client.post(f"{path}/with-document", json=upload, headers=auth_headers)
+    assert created.status_code == 201
+    assessment_id = created.json()["id"]
+    row = client.get(path, headers=auth_headers).json()["assessments"][0]
+    assert row["original_score"]["score"] == 21
+    assert row["documents"][0]["id"] == row["original_score"]["document_id"]
+    assert row["documents"][0]["auth_id"] == auth_id
+    assert "Recorded result differs from original extracted score" in row["quality_issues"]
+    assert client.patch(
+        f"{path}/{assessment_id}", json={"score": 20}, headers=auth_headers
+    ).status_code == 200
+    assert client.get(path, headers=auth_headers).json()["assessments"][0]["original_score"]["score"] == 21
+    assert client.patch(
+        f"{path}/{assessment_id}", json={"score": 21}, headers=auth_headers
+    ).status_code == 200
+    row = client.get(path, headers=auth_headers).json()["assessments"][0]
+    assert "Recorded result differs from original extracted score" not in row["quality_issues"]
+
+
+def test_review_quality_alerts_admin_only_and_audited(client, auth_headers, monkeypatch):
+    from authstatus_api.authorizations import quality_alert_management
+    from authstatus_api.security.users import get_user_by_username
+
+    auth_id = _create_auth(client, auth_headers)
+    path = f"/api/auths/{auth_id}/clinical-assessments"
+    payload = {"instrument": "PHQ-9", "score": 12, "assessed_at": "2025-01-01"}
+    for _ in range(2):
+        assert client.post(path, json=payload, headers=auth_headers).status_code == 201
+    endpoint = "/api/auths/quality-alerts/review"
+    assert client.post(endpoint, headers=auth_headers).status_code == 403
+    ur = get_user_by_username("ur@example.com")
+    assert ur is not None
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET role = 'Admin' WHERE id = ?", (ur["id"],))
+    listed = client.post(endpoint, headers=auth_headers)
+    assert listed.status_code == 200
+    alert = next(row for row in listed.json()["alerts"] if row["assessment_id"])
+    key = alert["key"]
+    request = {"key": key, "action": "dismiss", "reason": "reviewed_no_action"}
+    with monkeypatch.context() as patch:
+        def fail(**_kwargs):
+            raise RuntimeError("audit failure")
+        patch.setattr(quality_alert_management, "record_audit_event", fail)
+        with pytest.raises(RuntimeError, match="audit failure"):
+            client.post(endpoint, json=request, headers=auth_headers)
+    assert next(row for row in client.post(endpoint, headers=auth_headers).json()["alerts"]
+                if row["key"] == key)["status"] == "active"
+    dismissed = client.post(endpoint, json=request, headers=auth_headers)
+    assert dismissed.status_code == 200
+    assert next(row for row in dismissed.json()["alerts"] if row["key"] == key)["status"] == "dismissed"
+    assert client.post(
+        endpoint, json={"key": key, "action": "restore"}, headers=auth_headers
+    ).status_code == 200
+    assert client.post(
+        endpoint, json={"key": key, "action": "acknowledge"}, headers=auth_headers
+    ).status_code == 200
+    assert client.patch(
+        f"{path}/{alert['assessment_id']}", json={"assessed_at": "2025-01-02"}, headers=auth_headers
+    ).status_code == 200
+    archived = client.post(endpoint, headers=auth_headers).json()["alerts"]
+    assert next(row for row in archived if row["key"] == key)["status"] == "resolved"
+    with get_conn() as conn:
+        actions = {row["action"] for row in conn.execute("SELECT action FROM audit_events")}
+    assert {"quality_alert.dismiss", "quality_alert.restore", "quality_alert.acknowledge",
+            "quality_alert.resolve"} <= actions
+
+
+def test_bulk_quality_alert_review_and_pending_status(client, auth_headers):
+    from authstatus_api.security.users import get_user_by_username
+
+    auth_id = _create_auth(client, auth_headers)
+    path = f"/api/auths/{auth_id}/clinical-assessments"
+    for _ in range(2):
+        assert client.post(
+            path, json={"instrument": "PHQ-9", "score": 12, "assessed_at": "2025-01-01"},
+            headers=auth_headers,
+        ).status_code == 201
+
+    endpoint = "/api/auths/quality-alerts/review"
+    status_url = "/api/notes/registered-name-reviews/status"
+    user = get_user_by_username("ur@example.com")
+    assert user is not None
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET role = 'Admin' WHERE id = ?", (user["id"],))
+        conn.execute("DELETE FROM registered_name_reviews")
+
+    assert client.get(status_url).json() == {"pending": True}
+    active = client.post(endpoint, headers=auth_headers).json()["alerts"]
+    keys = [row["key"] for row in active if row["status"] == "active"]
+    assert len(keys) >= 2
+    stale = client.post(
+        endpoint, json={"keys": [keys[0], "f" * 64], "action": "acknowledge"}, headers=auth_headers
+    )
+    assert stale.status_code == 409
+    assert client.get(status_url).json() == {"pending": True}
+    after_stale = client.post(endpoint, headers=auth_headers).json()["alerts"]
+    assert all(row["status"] == "active" for row in after_stale)
+    result = client.post(endpoint, json={"keys": keys, "action": "acknowledge"}, headers=auth_headers)
+    assert result.status_code == 200
+    assert client.get(status_url).json() == {"pending": False}
+    dismissed = client.post(
+        endpoint, json={"keys": keys, "action": "dismiss", "reason": "reviewed_no_action"},
+        headers=auth_headers,
+    )
+    assert dismissed.status_code == 200
+    assert all(row["status"] == "dismissed" for row in dismissed.json()["alerts"])
+    assert client.get(status_url).json() == {"pending": False}
+    with get_conn() as conn:
+        for action in ("quality_alert.acknowledge", "quality_alert.dismiss"):
+            count = conn.execute("SELECT COUNT(*) FROM audit_events WHERE action = ?", (action,)).fetchone()
+            assert count[0] == len(keys)
+    assert client.post(
+        endpoint, json={"key": keys[0], "action": "restore"}, headers=auth_headers
+    ).status_code == 200
+    assert client.get(status_url).json() == {"pending": True}

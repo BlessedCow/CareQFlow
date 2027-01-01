@@ -7,6 +7,7 @@ from enum import StrEnum
 class ExtractionSource(StrEnum):
     FORM_FIELD = "form_field"
     EMBEDDED_TEXT = "embedded_text"
+    OCR = "ocr"
 
 
 class ExtractionConfidence(StrEnum):
@@ -21,6 +22,7 @@ class ExtractedValue:
     source: ExtractionSource
     confidence: ExtractionConfidence
     needs_review: bool
+    ocr_pages: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,7 @@ class PdfTemplateExtraction:
     behavioral_health_member_id: ExtractedValue | None
     behavioral_health_group_number: ExtractedValue | None
     authorization_phone: ExtractedValue | None
+    conflicts: tuple[str, ...] = ()
 
 
 def empty_pdf_template_extraction() -> PdfTemplateExtraction:

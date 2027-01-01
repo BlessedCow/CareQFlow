@@ -102,6 +102,13 @@ describe("Clinical assessment management", () => {
     mockDelete.mockReset().mockResolvedValue(undefined);
   });
 
+  it("uses the document metadata returned with assessment history without extra requests", async () => {
+    mockList.mockResolvedValue([{ ...record, documents: [] }, { ...record, id: 2, documents: [] }]);
+    render(<ClinicalAssessmentsSection authId="42" canManage events={[]} />);
+    await screen.findByRole("table");
+    expect(fetchAssessmentDocuments).not.toHaveBeenCalled();
+  });
+
   it("records zero and links only events belonging to the authorization, then refreshes", async () => {
     mockList.mockResolvedValueOnce([]).mockResolvedValueOnce([record]);
     render(

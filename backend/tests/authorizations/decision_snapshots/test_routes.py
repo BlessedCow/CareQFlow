@@ -187,10 +187,15 @@ def test_list_decision_snapshots_endpoint(client, auth_headers):
 
     assert response.status_code == 200
     assert len(response.json()["snapshots"]) == 1
-    assert "Requested days missing or zero" in response.json()["snapshots"][0]["quality_issues"]
+    assert (
+        "Requested days missing or zero"
+        in response.json()["snapshots"][0]["quality_issues"]
+    )
 
 
-def test_snapshot_evidence_is_read_only_and_excluded_from_audit_metadata(client, auth_headers):
+def test_snapshot_evidence_is_read_only_and_excluded_from_audit_metadata(
+    client, auth_headers
+):
     auth_id = _create_auth(client, auth_headers)
     url = f"/api/auths/{auth_id}/decision-snapshots"
     payload = {
@@ -505,3 +510,47 @@ def test_negative_snapshot_days_are_rejected_before_persistence(client, auth_hea
     )
     assert response.status_code == 422
     assert client.get(path, headers=auth_headers).json()["snapshots"] == []
+
+
+def test_p2p_reviewer_history_is_read_only_and_excluded_from_audit_metadata(
+    client, auth_headers
+):
+    auth_id = _create_auth(client, auth_headers)
+    url = f"/api/auths/{auth_id}"
+    denial = {
+        "status": "Denied",
+        "decision_at": "2025-04-04",
+        "insurance": "Sample Health",
+        "requested_days": 3,
+        "denied_days": 3,
+    }
+    assert client.patch(url, json=denial, headers=auth_headers).status_code == 200
+    review = {
+        "p2p_requested": True,
+        "p2p_outcome": "Upheld",
+        "p2p_decided_at": "2025-04-05",
+        "p2p_reviewer": "Example Reviewer",
+    }
+    assert client.patch(url, json=review, headers=auth_headers).status_code == 200
+    history = client.get(f"{url}/decision-snapshots")
+    assert history.status_code == 200
+    snapshots = history.json()["snapshots"]
+    peer = next(row for row in snapshots if row["review_type"] == "p2p")
+    assert peer["p2p_reviewer"] == "Example Reviewer"
+    assert peer["insurance"] == "Sample Health"
+    with get_conn() as conn:
+        rows = conn.execute("SELECT metadata FROM audit_events").fetchall()
+    assert all("Example Reviewer" not in str(row["metadata"]) for row in rows)
+    forged = client.post(
+        f"{url}/decision-snapshots",
+        json={
+            "facility": "Facility A",
+            "loc": "RTC",
+            "auth_type": "Concurrent",
+            "outcome": "Denied",
+            "decision_at": "2025-04-04",
+            "p2p_reviewer": "Other",
+        },
+        headers=auth_headers,
+    )
+    assert forged.status_code == 422

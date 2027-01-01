@@ -338,6 +338,9 @@ $requiredSourcePaths = @(
     "backend\authstatus_api",
     "backend\scripts",
     "backend\requirements.txt",
+    "backend\authstatus_api\pdf_intake\tessdata\eng.traineddata",
+    "backend\authstatus_api\pdf_intake\tessdata\LICENSE.txt",
+    "backend\authstatus_api\pdf_intake\tessdata\NOTICE.txt",
     "deployment\windows\run-api.ps1",
     "deployment\windows\ServiceSecurity.ps1",
     "deployment\windows\CareQueueApi.xml",
@@ -1719,6 +1722,8 @@ import traceback
 try:
     import authstatus_api.main
     import uvicorn
+    from authstatus_api.pdf_intake.ocr import validate_ocr_runtime
+    validate_ocr_runtime()
 except Exception as exc:
     print("CareQFlow backend validation failed.", flush=True)
     print("Traceback (most recent call last; values omitted):", flush=True)

@@ -777,3 +777,10 @@ describe("Authorization clinical assessment management integration", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+it("opens the existing clinical assessment tab directly", () => {
+  render(<AuthorizationReadOnlyView {...makeProps({ initialTab: "assessments" })} />);
+  expect(screen.getByRole("tab", { name: "Clinical Assessments" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tabpanel", { name: "Clinical Assessments" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "false");
+});

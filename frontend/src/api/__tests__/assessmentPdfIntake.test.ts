@@ -58,10 +58,56 @@ describe("Assessment PDF preview API", () => {
     );
   });
 
+  it("retains OCR page provenance and extraction status", async () => {
+    const ocrPreview = {
+      ...preview,
+      ocr_status: "completed",
+      score: { ...candidate("15"), source: "ocr", confidence: "low", ocr_pages: [2] },
+    };
+    mockFetch.mockResolvedValue(response(ocrPreview));
+    await expect(previewAssessmentPdf(file())).resolves.toEqual(ocrPreview);
+  });
+
+  it("retains a calculated mark-derived score with mandatory review", async () => {
+    const calculation = {
+      ...candidate("15"), source: "visual_mark", confidence: "low",
+      calculated_from_responses: true, mark_pages: [1, 2],
+    };
+    const calculatedPreview = {
+      ...preview, score: calculation, calculated_score: calculation,
+      response_status: "calculated", response_count: 9,
+    };
+    mockFetch.mockResolvedValue(response(calculatedPreview));
+    await expect(previewAssessmentPdf(file())).resolves.toEqual(calculatedPreview);
+  });
+
+  it("withholds a disputed score while retaining both sources for review", async () => {
+    const calibration = {
+      ...candidate("13"), source: "form_field", confidence: "low",
+      calculated_from_responses: true, form_pages: [1],
+    };
+    const mismatch = {
+      ...preview, score: null, calculated_score: calibration, reported_score: candidate("15"),
+      response_status: "mismatch", response_count: 9,
+    };
+    mockFetch.mockResolvedValue(response(mismatch));
+    await expect(previewAssessmentPdf(file())).resolves.toEqual(mismatch);
+  });
+
   it.each([
     { ...preview, ambiguous: true },
+    { ...preview, conflicts: ["score"] },
+    { ...preview, score: { ...candidate("15"), form_pages: [0] } },
+    { ...preview, score: { ...candidate("15"), text_pages: [2, 2] } },
     { ...preview, instrument: null },
     { ...preview, score: { ...candidate("15"), needs_review: false } },
+    { ...preview, ocr_status: "unknown" },
+    { ...preview, response_status: "calculated", response_count: 9 },
+    { ...preview, response_status: "mismatch", score: candidate("15") },
+    { ...preview, score: { ...candidate("15"), source: "visual_mark", confidence: "low" } },
+    { ...preview, response_count: -1 },
+    { ...preview, score: { ...candidate("15"), source: "ocr", confidence: "medium" } },
+    { ...preview, score: { ...candidate("15"), ocr_pages: [501] } },
     {
       ...preview,
       results: [

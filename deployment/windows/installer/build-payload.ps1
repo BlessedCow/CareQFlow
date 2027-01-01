@@ -163,6 +163,9 @@ $requiredSourcePaths = @(
     (Join-Path $backendSourceDirectory "authstatus_api"),
     (Join-Path $backendSourceDirectory "scripts"),
     (Join-Path $backendSourceDirectory "requirements.txt"),
+    (Join-Path $backendSourceDirectory "authstatus_api\pdf_intake\tessdata\eng.traineddata"),
+    (Join-Path $backendSourceDirectory "authstatus_api\pdf_intake\tessdata\LICENSE.txt"),
+    (Join-Path $backendSourceDirectory "authstatus_api\pdf_intake\tessdata\NOTICE.txt"),
     (Join-Path $deploymentSourceDirectory "install-production.ps1"),
     (Join-Path $deploymentSourceDirectory "run-api.ps1"),
     (Join-Path $deploymentSourceDirectory "ServiceSecurity.ps1"),
@@ -621,6 +624,9 @@ $payloadRequiredPaths = @(
     (Join-Path $payloadBackendDirectory "authstatus_api"),
     (Join-Path $payloadBackendDirectory "scripts"),
     (Join-Path $payloadBackendDirectory "requirements.txt"),
+    (Join-Path $payloadBackendDirectory "authstatus_api\pdf_intake\tessdata\eng.traineddata"),
+    (Join-Path $payloadBackendDirectory "authstatus_api\pdf_intake\tessdata\LICENSE.txt"),
+    (Join-Path $payloadBackendDirectory "authstatus_api\pdf_intake\tessdata\NOTICE.txt"),
     (Join-Path $payloadFrontendBuildDirectory "index.html"),
     (Join-Path $payloadWindowsDeploymentDirectory "ServiceSecurity.ps1"),
     (Join-Path $payloadWindowsDeploymentDirectory "verify-runtime-security.ps1"),
@@ -684,6 +690,8 @@ Invoke-CheckedCommand `
         "import cryptography; " +
         "import fastapi; " +
         "import uvicorn; " +
+        "from authstatus_api.pdf_intake.ocr import validate_ocr_runtime; " +
+        "validate_ocr_runtime(); " +
         "print('CareQFlow payload runtime validated.')"
     )
 ) `
@@ -732,7 +740,7 @@ $payloadMetadata = [ordered]@{
     created_utc    = [DateTime]::UtcNow.ToString("o")
     application    = [ordered]@{
         name            = "CareQueue"
-        backend_version = "0.7.4"
+        backend_version = "0.7.5"
     }
     runtime        = [ordered]@{
         python = $pythonVersion

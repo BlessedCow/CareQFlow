@@ -115,7 +115,9 @@ describe("DecisionHistorySection", () => {
   });
 
   it("explains inherited day counts without presenting them as a new decision allocation", async () => {
-    mockFetch.mockResolvedValue([root, { ...p2p, outcome: "P2P Overturned" }]);
+    mockFetch.mockResolvedValue([root, {
+      ...p2p, outcome: "P2P Overturned", p2p_reviewer: "Example Reviewer",
+    }]);
     showHistory();
     const group = within(await screen.findByRole("region", { name: "Decision group #10" }));
     const followUp = within(group.getAllByRole("listitem")[1]);
@@ -123,6 +125,8 @@ describe("DecisionHistorySection", () => {
     expect(followUp.queryByText("Denied days", { exact: true })).not.toBeInTheDocument();
     const disclosure = followUp.getByText("Recorded context for decision #11");
     fireEvent.click(disclosure);
+    expect(followUp.getByText("P2P reviewer at decision").nextElementSibling)
+      .toHaveTextContent("Example Reviewer");
     expect(followUp.getByText("Original denied days")).toBeVisible();
     expect(followUp.getByText(/not newly determined/)).toBeVisible();
     expect(followUp.getByText("Original approved days").nextElementSibling).toHaveTextContent("0");
@@ -191,6 +195,23 @@ describe("DecisionHistorySection", () => {
     expect(screen.getByText("PDF #7 · Still linked")).toBeVisible();
     expect(screen.getByText("PDF #9 · No longer linked")).toBeVisible();
     expect(screen.queryByText("Recorded context for decision #10")).not.toBeInTheDocument();
+  });
+
+  it("separates corrections and later PDF links from captured evidence", async () => {
+    mockFetch.mockResolvedValue([{
+      ...root,
+      clinical_evidence: {
+        ...savedEvidence, assessment_state: "modified", source_changes: { score: 0, source: "manual" },
+        added_document_ids: [11],
+      },
+    }]);
+    showHistory();
+    fireEvent.click((await screen.findByText("Clinical evidence for decision #10")).closest("summary")!);
+    const table = within(screen.getByRole("table", { name: "Changes to assessment #4" }));
+    expect(table.getByRole("row", { name: "Score 12 0" })).toBeVisible();
+    expect(table.getByRole("row", { name: "Source imported manual" })).toBeVisible();
+    expect(screen.getByText("PDFs linked after capture").nextElementSibling).toHaveTextContent("PDF #11");
+    expect(screen.getByText("PDF #7 · Still linked")).toBeVisible();
   });
 
   it.each(["modified", "deleted"] as const)("keeps the captured score when the source is %s", async (state) => {

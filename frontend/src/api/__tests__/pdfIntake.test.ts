@@ -73,6 +73,26 @@ describe("PDF intake API boundary", () => {
     await expect(previewPdfIntake(pdf())).rejects.toThrow(invalid);
   });
 
+  it("retains low-confidence OCR provenance and conflicts", async () => {
+    const ocrPreview = {
+      ...preview, ocr_status: "limited", conflicts: ["facility"],
+      client_name: { ...candidate, source: "ocr", confidence: "low", needs_review: true, ocr_pages: [2] },
+    };
+    vi.mocked(authenticatedFetch).mockResolvedValueOnce(json(ocrPreview));
+    await expect(previewPdfIntake(pdf())).resolves.toEqual(ocrPreview);
+  });
+
+  it.each([
+    { ...preview, ocr_status: "unknown" },
+    { ...preview, conflicts: ["other"] },
+    { ...preview, client_name: { ...candidate, source: "ocr", confidence: "low", needs_review: false } },
+    { ...preview, client_name: { ...candidate, source: "ocr", confidence: "high", needs_review: true } },
+    { ...preview, client_name: { ...candidate, ocr_pages: [2, 2] } },
+  ])("rejects invalid OCR metadata %#", async (invalidPreview) => {
+    vi.mocked(authenticatedFetch).mockResolvedValueOnce(json(invalidPreview));
+    await expect(previewPdfIntake(pdf())).rejects.toThrow(invalid);
+  });
+
   it("accepts candidate text at the Unicode character boundary", async () => {
     const atLimit = { ...preview, client_name: { ...candidate, value: "𐐀".repeat(4096) } };
     vi.mocked(authenticatedFetch).mockResolvedValueOnce(json(atLimit));

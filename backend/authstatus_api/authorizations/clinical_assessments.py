@@ -22,6 +22,7 @@ from authstatus_api.authorizations.assessment_results import (
 from authstatus_api.authorizations.data_quality import validate_assessment_history
 from authstatus_api.authorizations.documents import (
     ASSESSMENT_DOCUMENT_TYPE,
+    _document_row_to_dict,
     insert_auth_document,
 )
 from authstatus_api.authorizations.state import (
@@ -29,6 +30,7 @@ from authstatus_api.authorizations.state import (
     require_writable_auth,
 )
 from authstatus_api.crypto import decrypt_text
+from authstatus_api.pdf_intake.score_provenance import ImportedScore
 from authstatus_api.persistence.connections import get_conn
 from authstatus_api.persistence.schema import init_db
 
@@ -72,6 +74,18 @@ def _validate_assessment_date(
 
     if assessed_date > date.today():
         raise InvalidClinicalAssessmentError("Assessment date cannot be in the future.")
+
+    patient = conn.execute(
+        "SELECT date_of_birth FROM auths WHERE id = ?", (auth_id,)
+    ).fetchone()
+    birth = decrypt_text(patient["date_of_birth"]) if patient else ""
+    try:
+        birth_date = date.fromisoformat(birth) if birth else None
+    except ValueError:
+        birth_date = None
+
+    if birth_date and assessed_date < birth_date:
+        raise InvalidClinicalAssessmentError("Assessment date cannot precede date of birth.")
 
     if not has_supporting_pdf and is_pre_admission_assessment(conn, auth_id, assessed_at):
         raise InvalidClinicalAssessmentError(
@@ -156,6 +170,8 @@ def _prepare_assessment_values(
     score: float | None = None
 
     if score_value is not None:
+        if isinstance(score_value, bool):
+            raise InvalidClinicalAssessmentError("score must be numeric.")
         try:
             score = float(score_value)
         except (TypeError, ValueError, OverflowError) as exc:
@@ -298,6 +314,7 @@ def create_clinical_assessment(
     *,
     pdf_bytes: bytes | None = None,
     original_filename: str | None = None,
+    imported_score: ImportedScore | None = None,
     before_commit: Callable[[Any, dict[str, Any]], None] | None = None,
     document_before_commit: Callable[[Any, dict[str, Any]], None] | None = None,
 ) -> dict[str, Any] | None:
@@ -398,6 +415,12 @@ def create_clinical_assessment(
                 pdf_bytes=pdf_bytes,
             )
 
+            if imported_score is not None:
+                conn.execute(
+                    "INSERT INTO assessment_import_scores VALUES (?, ?, ?, ?)",
+                    (assessment_id, document["id"], imported_score.instrument, imported_score.score),
+                )
+
             if document_before_commit is not None:
                 document_before_commit(conn, document)
 
@@ -411,6 +434,7 @@ def list_clinical_assessments(
     auth_id: int,
     *,
     include_quality: bool = False,
+    include_documents: bool = False,
 ) -> list[dict[str, Any]] | None:
     init_db()
 
@@ -439,10 +463,42 @@ def list_clinical_assessments(
             )
             for row in rows
         ]
+        if include_documents and assessments:
+            grouped: dict[int, list[dict[str, Any]]] = {}
+            for document in conn.execute(
+                """
+                SELECT id, auth_id, assessment_id, document_type, original_filename,
+                       content_type, file_size_bytes, created_at, updated_at
+                FROM auth_documents
+                WHERE auth_id = ? AND document_type = ? AND assessment_id IS NOT NULL
+                ORDER BY id DESC
+                """,
+                (auth_id, ASSESSMENT_DOCUMENT_TYPE),
+            ):
+                grouped.setdefault(document["assessment_id"], []).append(_document_row_to_dict(document))
+            for assessment in assessments:
+                assessment["documents"] = grouped.get(assessment["id"], [])
+        if (include_documents or include_quality) and assessments:
+            originals = {
+                row["assessment_id"]: dict(row) for row in conn.execute(
+                    """
+                    SELECT p.assessment_id, p.document_id, p.instrument, p.score
+                    FROM assessment_import_scores p JOIN clinical_assessments a ON a.id = p.assessment_id
+                    WHERE a.auth_id = ?
+                    """,
+                    (auth_id,),
+                )
+            }
+            for assessment in assessments:
+                original = originals.get(assessment["id"])
+                if original is not None:
+                    assessment["original_score"] = original
         if not include_quality or not assessments:
             return assessments
 
-        admission = conn.execute("SELECT admission_date FROM auths WHERE id = ?", (auth_id,)).fetchone()
+        patient = conn.execute(
+            "SELECT admission_date, date_of_birth FROM auths WHERE id = ?", (auth_id,)
+        ).fetchone()
         documented = {
             row["assessment_id"]
             for row in conn.execute(
@@ -454,7 +510,10 @@ def list_clinical_assessments(
             )
         }
         return validate_assessment_history(
-            assessments, decrypt_text(admission["admission_date"]), documented
+            assessments,
+            decrypt_text(patient["admission_date"]),
+            documented,
+            date_of_birth=decrypt_text(patient["date_of_birth"]),
         )
 
 

@@ -11,7 +11,7 @@ from authstatus_api.authorizations.clinical_assessments import (
     update_clinical_assessment,
 )
 from authstatus_api.authorizations.events import create_auth_event
-from authstatus_api.authorizations.records import create_auth
+from authstatus_api.authorizations.records import create_auth, update_auth
 from authstatus_api.crypto import generate_encryption_key
 from authstatus_api.settings import get_settings
 
@@ -1060,3 +1060,32 @@ def test_history_quality_is_recomputed_without_changing_assessment_records():
     update_clinical_assessment(auth_id, second["id"], {"assessed_at": "2025-02-02"})
     corrected = list_clinical_assessments(auth_id, include_quality=True)
     assert corrected and all(not row["quality_issues"] for row in corrected)
+
+
+
+def test_assessment_before_birth_is_rejected_for_manual_and_documented_entries():
+    auth = _create_auth()
+    assert update_auth(auth["id"], {"date_of_birth": "2000-01-01"}) is not None
+    payload = {"instrument": "PHQ-9", "score": 2, "assessed_at": "1999-12-31"}
+    for document in (None, b"%PDF-1.7\nsynthetic assessment evidence"):
+        with pytest.raises(InvalidClinicalAssessmentError, match="precede date of birth"):
+            create_clinical_assessment(
+                auth["id"], payload, pdf_bytes=document, original_filename="evidence.pdf"
+            )
+    assert list_clinical_assessments(auth["id"]) == []
+
+
+def test_date_of_birth_correction_flags_existing_assessments_until_corrected():
+    auth = _create_auth()
+    assessment = create_clinical_assessment(
+        auth["id"], {"instrument": "PHQ-9", "score": 2, "assessed_at": "1999-12-31"}
+    )
+    assert assessment is not None
+    assert update_auth(auth["id"], {"date_of_birth": "2000-01-01"}) is not None
+    history = list_clinical_assessments(auth["id"], include_quality=True)
+    assert history[0]["quality_issues"] == ["Assessment date precedes date of birth"]
+    assert list_clinical_assessments(auth["id"]) == [assessment]
+    with pytest.raises(InvalidClinicalAssessmentError, match="precede date of birth"):
+        update_clinical_assessment(auth["id"], assessment["id"], {"assessed_at": "1999-12-30"})
+    update_clinical_assessment(auth["id"], assessment["id"], {"assessed_at": "2025-01-01"})
+    assert list_clinical_assessments(auth["id"], include_quality=True)[0]["quality_issues"] == []

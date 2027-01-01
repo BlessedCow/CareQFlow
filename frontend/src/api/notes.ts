@@ -79,7 +79,7 @@ async function readJson(response: Response, signal: AbortSignal): Promise<unknow
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const cancel = () => { void reader.cancel().catch(() => undefined); };
   signal.addEventListener("abort", cancel, { once: true });
-  let text = "";
+  const chunks: string[] = [];
   let size = 0;
   try {
     signal.throwIfAborted();
@@ -89,9 +89,10 @@ async function readJson(response: Response, signal: AbortSignal): Promise<unknow
       if (done) break;
       size += value.byteLength;
       if (size > MAX_RESPONSE_BYTES) throw new Error(INVALID_RESPONSE);
-      text += decoder.decode(value, { stream: true });
+      chunks.push(decoder.decode(value, { stream: true }));
     }
-    return JSON.parse(text + decoder.decode()) as unknown;
+    chunks.push(decoder.decode());
+    return JSON.parse(chunks.join("")) as unknown;
   } catch {
     cancel();
     signal.throwIfAborted();

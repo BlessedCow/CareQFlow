@@ -2,9 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any, Literal
+from zlib import compress, decompressobj
+from zlib import error as ZlibError
 
 from cryptography.fernet import InvalidToken
 
+from authstatus_api.authorizations.assessment_evidence import (
+    ASSESSMENT_DOCUMENT_TYPE as ASSESSMENT_DOCUMENT_TYPE,
+)
 from authstatus_api.authorizations.assessment_evidence import (
     MAX_ASSESSMENT_PDF_BYTES,
     assessment_has_documents,
@@ -37,10 +42,10 @@ AuthDocumentType = Literal[
     "other",
 ]
 
-ASSESSMENT_DOCUMENT_TYPE = "clinical_assessment"
 
 PDF_CONTENT_TYPE = "application/pdf"
 ENCRYPTED_BYTES_PREFIX = b"enc:"
+COMPRESSED_PDF_PREFIX = b"CQF-PDF-ZLIB-1:"
 DEFAULT_AUTH_DOCUMENT_FILENAME = "authorization-document.pdf"
 MAX_AUTH_DOCUMENT_FILENAME_LENGTH = 160
 MAX_AUTH_DOCUMENTS_PER_AUTH = 20
@@ -98,8 +103,32 @@ def encrypt_pdf_bytes(pdf_bytes: bytes) -> bytes:
     if pdf_bytes.startswith(ENCRYPTED_BYTES_PREFIX):
         return pdf_bytes
 
-    token = get_fernet().encrypt(pdf_bytes)
+    compressed = COMPRESSED_PDF_PREFIX + compress(pdf_bytes, level=6)
+    payload = compressed if len(compressed) < len(pdf_bytes) else pdf_bytes
+    token = get_fernet().encrypt(payload)
     return ENCRYPTED_BYTES_PREFIX + token
+
+
+def _decode_pdf_payload(payload: bytes) -> bytes:
+    if not payload.startswith(COMPRESSED_PDF_PREFIX):
+        return payload
+
+    try:
+        decoder = decompressobj()
+        decoded = decoder.decompress(
+            payload.removeprefix(COMPRESSED_PDF_PREFIX), MAX_AUTH_DOCUMENT_BYTES_PER_AUTH + 1
+        )
+        if (
+            not decoder.eof
+            or decoder.unused_data
+            or decoder.unconsumed_tail
+            or len(decoded) > MAX_AUTH_DOCUMENT_BYTES_PER_AUTH
+            or not decoded.startswith(b"%PDF")
+        ):
+            raise DecryptionError("Invalid compressed PDF payload.")
+        return decoded
+    except ZlibError as exc:
+        raise DecryptionError("Invalid compressed PDF payload.") from exc
 
 
 def decrypt_pdf_bytes(encrypted_pdf: bytes) -> bytes:
@@ -112,7 +141,7 @@ def decrypt_pdf_bytes(encrypted_pdf: bytes) -> bytes:
     token = encrypted_pdf.removeprefix(ENCRYPTED_BYTES_PREFIX)
 
     try:
-        return get_fernet().decrypt(token)
+        return _decode_pdf_payload(get_fernet().decrypt(token))
     except InvalidToken as current_key_error:
         previous_fernet = get_previous_fernet()
 
@@ -122,7 +151,7 @@ def decrypt_pdf_bytes(encrypted_pdf: bytes) -> bytes:
             ) from current_key_error
 
         try:
-            return previous_fernet.decrypt(token)
+            return _decode_pdf_payload(previous_fernet.decrypt(token))
         except InvalidToken as previous_key_error:
             raise DecryptionError(
                 "Unable to decrypt stored PDF."
@@ -142,7 +171,7 @@ def rotate_encrypted_pdf_bytes(
     current_fernet = get_fernet()
 
     try:
-        current_fernet.decrypt(token)
+        _decode_pdf_payload(current_fernet.decrypt(token))
         return encrypted_pdf, False
     except InvalidToken:
         pass
@@ -156,6 +185,7 @@ def rotate_encrypted_pdf_bytes(
 
     try:
         plaintext = previous_fernet.decrypt(token)
+        _decode_pdf_payload(plaintext)
     except InvalidToken as exc:
         raise DecryptionError(
             "Unable to decrypt stored PDF during encryption key rotation."

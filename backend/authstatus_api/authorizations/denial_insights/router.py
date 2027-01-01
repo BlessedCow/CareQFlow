@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from authstatus_api.authorizations.denial_insights.comparisons import ComparisonAxis
+from authstatus_api.audit.service import record_audit_event
+from authstatus_api.authorizations.denial_insights.comparisons import ComparisonChoice
 from authstatus_api.authorizations.denial_insights.repository import (
     InvalidDenialInsightsFilterError,
     build_denial_insights,
@@ -44,7 +45,7 @@ class DenialInsightsThresholdsRequest(BaseModel):
 
 
 class DenialInsightsQueryRequest(BaseModel):
-    compare_by: ComparisonAxis | None = None
+    compare_by: ComparisonChoice | None = None
     dimensions: list[str] = Field(default_factory=list)
     filters: dict[str, str] = Field(default_factory=dict)
     baseline_filters: dict[str, str] = Field(default_factory=dict)
@@ -69,6 +70,7 @@ class DenialInsightsResponse(BaseModel):
     summary: dict[str, Any]
     quality: dict[str, Any]
     comparisons: list[dict[str, Any]] | None
+    reviewer_outcomes: list[dict[str, Any]] | None
     follow_up_metrics: dict[str, dict[str, Any]]
     retro_root_metrics: dict[str, Any]
     baseline: dict[str, Any]
@@ -82,6 +84,7 @@ class DenialInsightsResponse(BaseModel):
 )
 def query_denial_insights(
     payload: DenialInsightsQueryRequest,
+    request: Request,
     current_user: dict = DenialInsightsUser,
 ) -> DenialInsightsResponse:
     if payload.standard_minimum < payload.preliminary_minimum:
@@ -124,4 +127,13 @@ def query_denial_insights(
             detail=str(exc),
         ) from exc
 
-    return DenialInsightsResponse(**result)
+    response = DenialInsightsResponse(**result)
+    if payload.compare_by == "p2p_reviewer":
+        record_audit_event(
+            action="denial_insights.reviewer_outcomes",
+            resource_type="auth_decision_snapshot",
+            user=current_user,
+            metadata={"result_count": len(response.reviewer_outcomes or [])},
+            request=request,
+        )
+    return response

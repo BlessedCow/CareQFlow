@@ -7,6 +7,7 @@ import {
 } from "../components/AuthTimelineSection";
 import { AuthorizationReadOnlyView } from "../components/AuthorizationReadOnlyView";
 import { AuthorizationTimelineHistory } from "../components/authorizations/AuthorizationTimelineHistory";
+import type { RecordTab } from "../components/authorizations/AuthorizationRecordTabs";
 import { DataTable } from "../components/DataTable";
 import { Button } from "../components/ui/Button";
 import { Notice } from "../components/ui/Notice";
@@ -82,6 +83,11 @@ interface AuthorizationsPageProps {
   ) => void;
   onSubmitAuth: (event: SubmitEvent<HTMLFormElement>) => void;
   onViewAuth: (auth: AuthRequest) => void;
+  onOpenAssessment?: (auth: AuthRequest) => void;
+  initialRecordTab?: RecordTab;
+  qualityError?: string | null;
+  onRefreshQuality?: () => void;
+  onAssessmentRecordsChanged?: () => void;
   onEditAuth: (auth: AuthRequest) => void;
   onManageDenialFollowUp: (auth: AuthRequest) => void;
   onDeleteAuth: (auth: AuthRequest) => void;
@@ -157,6 +163,11 @@ export function AuthorizationsPage({
   onFieldChange,
   onSubmitAuth,
   onViewAuth,
+  onOpenAssessment,
+  initialRecordTab,
+  qualityError,
+  onRefreshQuality,
+  onAssessmentRecordsChanged,
   onEditAuth,
   onManageDenialFollowUp,
   onDeleteAuth,
@@ -385,6 +396,8 @@ export function AuthorizationsPage({
           <div className="mt-4">
             <AuthorizationReadOnlyView
               auth={viewingAuth}
+              initialTab={initialRecordTab}
+              onAssessmentRecordsChanged={onAssessmentRecordsChanged}
               darkMode={darkMode}
               workflowViewMode={workflowViewMode}
               pdfViewingAllowed={pdfViewingAllowed}
@@ -402,6 +415,12 @@ export function AuthorizationsPage({
           hidden={showAddAuthForm || viewingAuth !== null}
           data-walkthrough="authorization-record-list"
         >
+          {qualityError && (
+            <Notice tone="warning">
+              {qualityError}
+              {onRefreshQuality && <Button onClick={onRefreshQuality}>Refresh data quality</Button>}
+            </Notice>
+          )}
           {workflowFocus && focusResult && (
             <WorkflowFocusNotice
               focus={workflowFocus}
@@ -419,6 +438,7 @@ export function AuthorizationsPage({
             data={focusResult?.records ?? filteredData}
             darkMode={darkMode}
             onView={onViewAuth}
+            onAssessment={canManageAuthorizations ? onOpenAssessment : undefined}
             onEdit={canManageAuthorizations ? onEditAuth : undefined}
             onVoid={canManageAuthorizations ? onVoidAuth : undefined}
             onDelete={canDeleteAuthorizations ? onDeleteAuth : undefined}

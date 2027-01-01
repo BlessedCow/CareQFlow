@@ -196,7 +196,7 @@ describe("PDF authorization acceptance", () => {
 
     expect(identifierButton).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.change(review.getByLabelText("Authorization Start Date"), {
+    fireEvent.change(review.getByLabelText("Admission Date"), {
       target: { value: "2026-03-06" },
     });
 
@@ -220,6 +220,10 @@ describe("PDF authorization acceptance", () => {
     expect(authenticatedFetch).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("Member ID")).toHaveValue("BH-001");
     expect(screen.getByLabelText("Auth End Date")).toHaveValue("2026-03-10");
+    expect(screen.getByLabelText("Auth Start Date")).toBeDisabled();
+    expect(screen.getByLabelText("Auth Start Date")).toHaveValue("2026-03-06");
+    expect(screen.getByLabelText("Review Due Date")).toBeDisabled();
+    expect(screen.getByLabelText("Review Due Date")).toHaveValue("2026-03-10");
     const form = within(
       screen.getByRole("form", { name: "Authorization form" })
     );
@@ -242,6 +246,7 @@ describe("PDF authorization acceptance", () => {
           group_number: "BH-GROUP",
           date_of_birth: "1990-01-02",
           insurance_phone: "555-111-2222 ext. 9",
+          admission_date: "2026-03-06",
           auth_start_date: "2026-03-06",
           auth_end_date: "2026-03-10",
           requested_days: 5,

@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../../../api/notes";
+import { reviewQualityAlerts, type QualityAlert } from "../../../api/qualityAlerts";
+import type { AuthRequest } from "../../../types/auth";
 import type { CurrentUser } from "../../../api/security";
 import { AlertsPage } from "../../AlertsPage";
 
+vi.mock("../../../api/qualityAlerts", () => ({ reviewQualityAlerts: vi.fn(async () => []) }));
 vi.mock("../../../api/notes", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/notes")>()),
   fetchRegisteredNameReviews: vi.fn(), dismissRegisteredNameReview: vi.fn(), registerReviewedName: vi.fn(),
@@ -15,6 +18,7 @@ describe("Administrative alerts workspace", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(api.fetchRegisteredNameReviews).mockResolvedValue({ notes: [], has_more: false });
+    vi.mocked(reviewQualityAlerts).mockResolvedValue([]);
     vi.spyOn(window, "confirm").mockReturnValue(true);
   });
   afterEach(() => { vi.restoreAllMocks(); });
@@ -75,4 +79,58 @@ describe("Administrative alerts workspace", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "No" }));
     expect(api.registerReviewedName).not.toHaveBeenCalled();
   });
+});
+
+it("dismisses reviewed data quality alerts and restores them from the archive", async () => {
+  vi.mocked(api.fetchRegisteredNameReviews).mockResolvedValue({ notes: [], has_more: false });
+  const auth = { id: "1", patientId: "Synthetic Client", facility: "Example Facility" } as AuthRequest;
+  const alert: QualityAlert = { key: "a".repeat(64), auth_id: 1, assessment_id: 2,
+    issue: "Assessment date precedes date of birth", status: "active", reason: null,
+    reviewed_by: null, reviewed_at: null };
+  vi.mocked(reviewQualityAlerts).mockResolvedValueOnce([alert])
+    .mockResolvedValueOnce([{ ...alert, status: "dismissed", reason: "reviewed_no_action" }])
+    .mockResolvedValueOnce([alert]);
+  const open = vi.fn();
+  render(<AlertsPage user={user("Admin")} registeredInsurances={[]} onDraftStateChange={vi.fn()}
+    onOpenAuthorization={open} authorizations={[auth]} />);
+  const quality = within(screen.getByRole("region", { name: "Authorization data quality" }));
+  expect(await quality.findByText(alert.issue)).toBeVisible();
+  fireEvent.click(quality.getByRole("button", { name: "View assessments" }));
+  expect(open).toHaveBeenCalledWith(auth, true);
+  fireEvent.click(quality.getByRole("button", { name: "Dismiss" }));
+  fireEvent.click(quality.getByRole("button", { name: "Confirm dismissal" }));
+  await quality.findByText("No active authorization data quality alerts.");
+  expect(reviewQualityAlerts).toHaveBeenCalledWith({ key: alert.key, action: "dismiss", reason: "reviewed_no_action" }, expect.any(AbortSignal));
+  fireEvent.click(quality.getByRole("button", { name: "Archived" }));
+  fireEvent.click(quality.getByRole("button", { name: "Restore" }));
+  await quality.findByText("No archived authorization data quality alerts.");
+  fireEvent.click(quality.getByRole("button", { name: "Active" }));
+  expect(quality.getByText(alert.issue)).toBeVisible();
+});
+
+it("acknowledges and dismisses all visible alerts with one request and refreshes the indicator", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.mocked(api.fetchRegisteredNameReviews).mockResolvedValue({ notes: [], has_more: false });
+  const items: QualityAlert[] = ["a", "b"].map((key, index) => ({
+    key: key.repeat(64), auth_id: 1, assessment_id: index + 1, issue: "Example quality check",
+    status: "active", reason: null, reviewed_by: null, reviewed_at: null,
+  }));
+  vi.mocked(reviewQualityAlerts).mockResolvedValueOnce(items)
+    .mockResolvedValueOnce(items.map(row => ({ ...row, status: "acknowledged" })))
+    .mockResolvedValueOnce(items.map(row => ({ ...row, status: "dismissed", reason: "reviewed_no_action" })));
+  const changed = vi.fn();
+  render(<AlertsPage user={user("Admin")} registeredInsurances={[]} onDraftStateChange={vi.fn()}
+    onAlertsChanged={changed} />);
+  const quality = within(screen.getByRole("region", { name: "Authorization data quality" }));
+  fireEvent.click(await quality.findByRole("button", { name: "Acknowledge all" }));
+  await quality.findByText("No active authorization data quality alerts.");
+  expect(changed).toHaveBeenCalledTimes(1);
+  fireEvent.click(quality.getByRole("button", { name: "Acknowledged" }));
+  fireEvent.click(quality.getByRole("button", { name: "Dismiss all" }));
+  fireEvent.click(quality.getByRole("button", { name: "Confirm bulk dismissal" }));
+  await quality.findByText("No acknowledged authorization data quality alerts.");
+  expect(reviewQualityAlerts).toHaveBeenCalledWith({ keys: items.map(row => row.key),
+    action: "dismiss", reason: "reviewed_no_action" }, expect.any(AbortSignal));
+  expect(changed).toHaveBeenCalledTimes(2);
+  confirm.mockRestore();
 });

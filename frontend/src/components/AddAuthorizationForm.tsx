@@ -26,7 +26,7 @@ import { findRegisteredName } from "../utils/registeredNames";
 import { SectionPanel } from "./ui/SectionPanel";
 
 const formControlClass =
-  "w-full min-w-0 min-h-[var(--cqf-control-height)] rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border-strong)] bg-[var(--cqf-surface)] px-2 py-1.5 text-[13px] text-[color:var(--cqf-text)] placeholder:text-[color:var(--cqf-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[color:var(--cqf-focus)] aria-invalid:border-[var(--cqf-danger)]";
+  "w-full min-w-0 min-h-[var(--cqf-control-height)] rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border-strong)] bg-[var(--cqf-surface)] px-2 py-1.5 text-[13px] text-[color:var(--cqf-text)] placeholder:text-[color:var(--cqf-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[color:var(--cqf-focus)] aria-invalid:border-[var(--cqf-danger)] disabled:opacity-50 disabled:cursor-not-allowed";
 
 const MAX_PDF_INTAKE_BYTES = 10 * 1024 * 1024;
 
@@ -285,8 +285,8 @@ export function AddAuthorizationForm({
       handleFieldChange("dateOfBirth", values.dateOfBirth.trim());
     }
 
-    if (values.startDate?.trim()) {
-      handleFieldChange("startDate", values.startDate.trim());
+    if (values.admissionDate?.trim()) {
+      handleFieldChange("admissionDate", values.admissionDate.trim());
     }
 
     if (values.phoneNumber?.trim()) {
@@ -496,7 +496,7 @@ export function AddAuthorizationForm({
         Client name, facility, level of care, status and authorization type are
         required.
       </p>
-      <SectionPanel title="Patient information">
+      <SectionPanel title="Patient information" className="border-2 border-[var(--cqf-border-strong)]">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label
             data-walkthrough="auth-client-name"
@@ -569,7 +569,7 @@ export function AddAuthorizationForm({
           </label>
         </div>
       </SectionPanel>
-      <SectionPanel title="Insurance information">
+      <SectionPanel title="Insurance information" className="border-2 border-[var(--cqf-border-strong)]">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div data-walkthrough="auth-insurance" className="min-w-0 space-y-2">
             <label className="block min-w-0 space-y-1 text-[13px]">
@@ -652,7 +652,7 @@ export function AddAuthorizationForm({
           </label>
         </div>
       </SectionPanel>
-      <SectionPanel title="Treatment and authorization">
+      <SectionPanel title="Treatment and authorization" className="border-2 border-[var(--cqf-border-strong)]">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div data-walkthrough="auth-facility" className="min-w-0 space-y-2">
             <label className="block min-w-0 space-y-1 text-[13px]">
@@ -917,36 +917,44 @@ export function AddAuthorizationForm({
             )}
           </label>
 
-          <label className="block min-w-0 space-y-1 text-[13px]">
-            <span
-              id={`${formId}-startDate-label`}
-              className="font-medium text-[color:var(--cqf-text-secondary)]"
-            >
-              Auth Start Date
-            </span>
-            <input
-              aria-labelledby={`${formId}-startDate-label`}
-              aria-invalid={!!formErrors.startDate}
-              aria-describedby={
-                formErrors.startDate ? `${formId}-startDate-error` : undefined
-              }
-              type="date"
-              value={form.startDate}
-              onChange={(event) =>
-                handleFieldChange("startDate", event.target.value)
-              }
-              className={formControlClass}
-            />
-            {formErrors.startDate && (
-              <p
-                id={`${formId}-startDate-error`}
-                role="alert"
-                className="text-xs text-[color:var(--cqf-danger)]"
+          <div className="min-w-0 space-y-1">
+            <label className="block min-w-0 space-y-1 text-[13px]">
+              <span
+                id={`${formId}-startDate-label`}
+                className="font-medium text-[color:var(--cqf-text-secondary)]"
               >
-                {formErrors.startDate}
-              </p>
-            )}
-          </label>
+                Auth Start Date
+              </span>
+              <input
+                aria-labelledby={`${formId}-startDate-label`}
+                aria-invalid={!!formErrors.startDate}
+                aria-describedby={
+                  formErrors.startDate ? `${formId}-startDate-error` : undefined
+                }
+                type="date"
+                value={form.startDate}
+                disabled={form.linkStartToAdmission}
+                onChange={(event) =>
+                  handleFieldChange("startDate", event.target.value)
+                }
+                className={formControlClass}
+              />
+              {formErrors.startDate && (
+                <p
+                  id={`${formId}-startDate-error`}
+                  role="alert"
+                  className="text-xs text-[color:var(--cqf-danger)]"
+                >
+                  {formErrors.startDate}
+                </p>
+              )}
+            </label>
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={form.linkStartToAdmission}
+                onChange={event => handleFieldChange("linkStartToAdmission", event.target.checked)} />
+              Same as admission date
+            </label>
+          </div>
 
           <label className="block min-w-0 space-y-1 text-[13px]">
             <span
@@ -979,41 +987,49 @@ export function AddAuthorizationForm({
             )}
           </label>
 
-          <label className="block min-w-0 space-y-1 text-[13px]">
-            <span
-              id={`${formId}-reviewDueDate-label`}
-              className="font-medium text-[color:var(--cqf-text-secondary)]"
-            >
-              Review Due Date
-            </span>
-            <input
-              aria-labelledby={`${formId}-reviewDueDate-label`}
-              aria-invalid={!!formErrors.reviewDueDate}
-              aria-describedby={
-                formErrors.reviewDueDate
-                  ? `${formId}-reviewDueDate-error`
-                  : undefined
-              }
-              type="date"
-              value={form.reviewDueDate}
-              onChange={(event) =>
-                handleFieldChange("reviewDueDate", event.target.value)
-              }
-              className={formControlClass}
-            />
-            {formErrors.reviewDueDate && (
-              <p
-                id={`${formId}-reviewDueDate-error`}
-                role="alert"
-                className="text-xs text-[color:var(--cqf-danger)]"
+          <div className="min-w-0 space-y-1">
+            <label className="block min-w-0 space-y-1 text-[13px]">
+              <span
+                id={`${formId}-reviewDueDate-label`}
+                className="font-medium text-[color:var(--cqf-text-secondary)]"
               >
-                {formErrors.reviewDueDate}
-              </p>
-            )}
-          </label>
+                Review Due Date
+              </span>
+              <input
+                aria-labelledby={`${formId}-reviewDueDate-label`}
+                aria-invalid={!!formErrors.reviewDueDate}
+                aria-describedby={
+                  formErrors.reviewDueDate
+                    ? `${formId}-reviewDueDate-error`
+                    : undefined
+                }
+                type="date"
+                value={form.reviewDueDate}
+                disabled={form.linkReviewToEnd}
+                onChange={(event) =>
+                  handleFieldChange("reviewDueDate", event.target.value)
+                }
+                className={formControlClass}
+              />
+              {formErrors.reviewDueDate && (
+                <p
+                  id={`${formId}-reviewDueDate-error`}
+                  role="alert"
+                  className="text-xs text-[color:var(--cqf-danger)]"
+                >
+                  {formErrors.reviewDueDate}
+                </p>
+              )}
+            </label>
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={form.linkReviewToEnd}
+                onChange={event => handleFieldChange("linkReviewToEnd", event.target.checked)} />
+              Same as auth end date
+            </label>
+          </div>
         </div>
       </SectionPanel>
-      <SectionPanel title="Submission details">
+      <SectionPanel title="Submission details" className="border-2 border-[var(--cqf-border-strong)]">
         <div className="mb-3 space-y-2">
           {form.payerReviewRequired && (
             <Notice tone="warning">
@@ -1191,7 +1207,7 @@ export function AddAuthorizationForm({
           </div>
         )}
       </SectionPanel>
-      <SectionPanel title="Care team">
+      <SectionPanel title="Care team" className="border-2 border-[var(--cqf-border-strong)]">
         <div className="space-y-3">
           <label className="flex items-center gap-2 text-sm">
             <input

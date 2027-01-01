@@ -1,6 +1,7 @@
 import { API_BASE_URL, authenticatedFetch } from "./client";
+import { parsePdfOcrStatus, parsePdfPages, vobConflictLabels, type PdfOcrStatus } from "./pdfOcr";
 
-export type PdfCandidateSource = "form_field" | "embedded_text";
+export type PdfCandidateSource = "form_field" | "embedded_text" | "ocr" | "visual_mark";
 export type PdfCandidateConfidence = "high" | "medium" | "low";
 
 export interface PdfIntakeCandidate {
@@ -8,6 +9,7 @@ export interface PdfIntakeCandidate {
   source: PdfCandidateSource;
   confidence: PdfCandidateConfidence;
   needs_review: boolean;
+  ocr_pages?: number[];
 }
 
 export interface PdfIntakePreview {
@@ -25,6 +27,8 @@ export interface PdfIntakePreview {
   behavioral_health_member_id: PdfIntakeCandidate | null;
   behavioral_health_group_number: PdfIntakeCandidate | null;
   has_usable_text: boolean;
+  ocr_status?: PdfOcrStatus;
+  conflicts?: (keyof typeof vobConflictLabels)[];
 }
 
 const MAX_PREVIEW_RESPONSE_BYTES = 1024 * 1024;
@@ -49,18 +53,23 @@ export function parsePdfCandidate(value: unknown): PdfIntakeCandidate | null {
     typeof value.value !== "string" ||
     !value.value.trim() ||
     Array.from(value.value).length > MAX_CANDIDATE_CHARACTERS ||
-    (value.source !== "form_field" && value.source !== "embedded_text") ||
+    (value.source !== "form_field" && value.source !== "embedded_text" &&
+      value.source !== "ocr" && value.source !== "visual_mark") ||
     (value.confidence !== "high" && value.confidence !== "medium" &&
       value.confidence !== "low") ||
-    typeof value.needs_review !== "boolean"
+    typeof value.needs_review !== "boolean" ||
+    ((value.source === "ocr" || value.source === "visual_mark") &&
+      (!value.needs_review || value.confidence !== "low"))
   ) {
     throw new Error(INVALID_PREVIEW);
   }
+  const ocrPages = parsePdfPages(value.ocr_pages);
   return {
     value: value.value,
     source: value.source,
     confidence: value.confidence,
     needs_review: value.needs_review,
+    ...(ocrPages !== undefined ? { ocr_pages: ocrPages } : {}),
   };
 }
 
@@ -75,16 +84,29 @@ function parsePreview(value: unknown): PdfIntakePreview {
   ) {
     throw new Error(INVALID_PREVIEW);
   }
+  const conflicts = value.conflicts;
+  if (conflicts !== undefined && (
+    !Array.isArray(conflicts) || conflicts.length > Object.keys(vobConflictLabels).length ||
+    new Set(conflicts).size !== conflicts.length || conflicts.some((key) =>
+      typeof key !== "string" || !Object.prototype.hasOwnProperty.call(vobConflictLabels, key)
+    )
+  )) throw new Error(INVALID_PREVIEW);
+  const ocrStatus = parsePdfOcrStatus(value.ocr_status);
   const candidates = Object.fromEntries(
     candidateFields.map((field) => [field, parsePdfCandidate(value[field])])
   ) as Record<(typeof candidateFields)[number], PdfIntakeCandidate | null>;
-  if (!value.template_matched && Object.values(candidates).some((candidate) => candidate !== null)) {
+  if (
+    Object.values(candidates).some((candidate) => candidate?.source === "visual_mark") ||
+    (!value.template_matched && Object.values(candidates).some((candidate) => candidate !== null))
+  ) {
     throw new Error(INVALID_PREVIEW);
   }
   return {
     template_id: value.template_matched ? "standard_vob_v1" : null,
     template_matched: value.template_matched,
     has_usable_text: value.has_usable_text,
+    ...(ocrStatus !== undefined ? { ocr_status: ocrStatus } : {}),
+    ...(conflicts !== undefined ? { conflicts: conflicts as (keyof typeof vobConflictLabels)[] } : {}),
     ...candidates,
   };
 }

@@ -1,6 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
 import type { AuthEvent } from "../../api/authEvents";
-import { previewAssessmentPdf } from "../../api/assessmentPdfIntake";
+import { AssessmentPreviewSources } from "./AssessmentPreviewSources";
+import { pdfOcrNotice } from "../../api/pdfOcr";
+import { conflictLabels, previewAssessmentPdf, type AssessmentPdfPreview } from "../../api/assessmentPdfIntake";
 import { PdfIntakeAccessError } from "../../api/pdfIntake";
 import type {
   ClinicalAssessmentInstrument,
@@ -31,6 +33,7 @@ import {
 interface ClinicalAssessmentFormProps {
   assessment?: ClinicalAssessmentRecord;
   admissionDate?: string;
+  dateOfBirth?: string;
   hasSupportingPdf?: boolean;
   catalog: ClinicalAssessmentInstrument[];
   events: AuthEvent[];
@@ -112,6 +115,7 @@ function parseNumericInput(value: string): number | null {
 export function ClinicalAssessmentForm({
   assessment,
   admissionDate,
+  dateOfBirth,
   hasSupportingPdf = false,
   catalog,
   events,
@@ -147,7 +151,7 @@ export function ClinicalAssessmentForm({
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewMessage, setPreviewMessage] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [appliedPreview, setAppliedPreview] = useState<{ assessedAt?: string } | null>(null);
+  const [appliedPreview, setAppliedPreview] = useState<{ assessedAt?: string; preview: AssessmentPdfPreview } | null>(null);
   const [reviewed, setReviewed] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
@@ -320,9 +324,13 @@ export function ClinicalAssessmentForm({
 
       if (preview.ambiguous || !importedDefinition) {
         setPreviewMessage(
-          preview.ambiguous
-            ? "Conflicting assessment information was found. Enter the correct values manually."
-            : "No supported assessment was identified. Enter the values manually."
+          (preview.ambiguous
+            ? "Conflicting assessment information was found. " +
+              (preview.conflicts?.length
+                ? `Check ${preview.conflicts.map((key) => conflictLabels[key]).join(", ")}. ` : "") +
+              "Enter the correct values manually."
+            : "No supported assessment was identified. Enter the values manually.") +
+          (pdfOcrNotice(preview.ocr_status) ? ` ${pdfOcrNotice(preview.ocr_status)}` : "")
         );
         return;
       }
@@ -348,7 +356,7 @@ export function ClinicalAssessmentForm({
           numeric_value: component.coded_values.length ? null : parseNumericInput(value),
           coded_value: component.coded_values.length ? value : null,
         }, component)) {
-          resultValues[component.component_key] = value;
+          resultValues[component.component_key] = component.coded_values.length ? value : String(Number(value));
         }
       }
       const numericScore = parseNumericInput(preview.score?.value ?? "");
@@ -368,7 +376,7 @@ export function ClinicalAssessmentForm({
         resultValues,
       }));
       setDetailsOpen(Boolean(importedDefinition.optional_components?.length && Object.keys(resultValues).length));
-      setAppliedPreview({ assessedAt: validTimestamp });
+      setAppliedPreview({ assessedAt: validTimestamp, preview });
       setReviewed(false);
     } catch (cause) {
       if (controller.signal.aborted || previewController.current !== controller) return;
@@ -419,7 +427,7 @@ export function ClinicalAssessmentForm({
       draft.assessed_time === originalTime;
 
     if (!timestampUnchanged) {
-      const dateError = getAssessmentDateError(isoDate);
+      const dateError = getAssessmentDateError(isoDate, undefined, false, dateOfBirth);
 
       if (dateError) {
         reject("assessed_at", dateError);
@@ -475,6 +483,7 @@ export function ClinicalAssessmentForm({
       assessed_at: assessedAt,
       loc: draft.loc.trim() || null,
       source: assessment?.source ?? (appliedPreview ? "imported" : "manual"),
+      ...(file && appliedPreview?.preview.score_proof ? { score_proof: appliedPreview.preview.score_proof } : {}),
       auth_event_id:
         draft.auth_event_id === ""
           ? null
@@ -688,6 +697,18 @@ export function ClinicalAssessmentForm({
             {requiresPdf && " Confirm that the document belongs to this patient and facility."}
           </span>
 
+          {file && (
+            <Button
+              disabled={busy}
+              onClick={() => {
+                if (fileInput.current) fileInput.current.value = "";
+                changeFile(null);
+              }}
+            >
+              Clear selected PDF
+            </Button>
+          )}
+
           {file && !selectedFileError && !appliedPreview && (
             <div className="flex flex-wrap items-center gap-2">
               {previewBusy ? (
@@ -696,7 +717,7 @@ export function ClinicalAssessmentForm({
                   <Button onClick={cancelPreview}>Cancel extraction</Button>
                 </>
               ) : (
-                <Button disabled={busy} onClick={() => void extractDetails()}>
+                <Button className="border-[var(--cqf-accent)] bg-[var(--cqf-accent-subtle)] text-[color:var(--cqf-accent)]" disabled={busy} onClick={() => void extractDetails()}>
                   Extract assessment details
                 </Button>
               )}
@@ -710,18 +731,6 @@ export function ClinicalAssessmentForm({
 
           {previewMessage && <Notice tone="warning">{previewMessage}</Notice>}
           {previewError && <Notice tone="danger">{previewError}</Notice>}
-
-          {file && (
-            <Button
-              disabled={busy}
-              onClick={() => {
-                if (fileInput.current) fileInput.current.value = "";
-                changeFile(null);
-              }}
-            >
-              Clear selected PDF
-            </Button>
-          )}
 
           {!selectedFileError && fieldMessage("pdf")}
 
@@ -1128,12 +1137,43 @@ export function ClinicalAssessmentForm({
       </fieldset>
 
 
+      {(appliedPreview?.preview.score || assessment?.original_score) && (() => {
+        const original = appliedPreview?.preview.score
+          ? { score: Number(appliedPreview.preview.score.value), instrument: appliedPreview.preview.instrument?.value }
+          : assessment?.original_score;
+        if (!original || (parseNumericInput(draft.score) === original.score &&
+          draft.instrument === original.instrument)) return null;
+        return <Notice tone="warning">
+          Recorded result differs from the original extracted result ({original.instrument}: {original.score}).
+          Verify the supporting PDF before saving.
+        </Notice>;
+      })()}
+
       {appliedPreview && (
         <div className="space-y-2 rounded-[var(--cqf-radius-sm)] border border-[var(--cqf-border)] p-3">
           <Notice tone="warning">
             Review the extracted assessment against the PDF. Correct any inaccurate
             values and enter missing information before saving.
           </Notice>
+          {pdfOcrNotice(appliedPreview.preview.ocr_status) && (
+            <Notice tone="warning">{pdfOcrNotice(appliedPreview.preview.ocr_status)}</Notice>
+          )}
+          {appliedPreview.preview.response_status === "mismatch" && (
+            <Notice tone="warning">
+              The reported score differs from the calculated score. Check the responses and enter the correct score.
+            </Notice>
+          )}
+          {appliedPreview.preview.response_status === "ambiguous" && (
+            <Notice tone="warning">
+              Some responses could not be interpreted unambiguously. Verify the responses and score manually.
+            </Notice>
+          )}
+          {appliedPreview.preview.response_status === "incomplete" && (
+            <Notice tone="warning">
+              Not all responses could be read. Verify the score against the original assessment.
+            </Notice>
+          )}
+          <AssessmentPreviewSources preview={appliedPreview.preview} />
           {appliedPreview.assessedAt && (
             <p className={helpClass}>
               Original PDF timestamp: {appliedPreview.assessedAt}

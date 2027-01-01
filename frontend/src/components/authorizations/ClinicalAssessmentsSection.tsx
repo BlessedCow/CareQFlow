@@ -1,5 +1,6 @@
+import { AssessmentTrends, filterHistory, type HistoryFilters } from "./AssessmentTrends";
 import { DataQualityIssues } from "./DataQualityIssues";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AuthEvent } from "../../api/authEvents";
 import {
   fetchClinicalAssessments,
@@ -23,6 +24,7 @@ import {
 } from "../../api/clinicalAssessmentCatalog";
 import { ClinicalAssessmentForm } from "./ClinicalAssessmentForm";
 import {
+  daysBeforeAdmission,
   getAssessmentDateError,
   isPreAdmissionAssessment,
 } from "./assessmentDateValidation";
@@ -40,7 +42,11 @@ import {
 
 interface ClinicalAssessmentsSectionProps {
   authId: string;
+  showTrends?: boolean;
+  historyFilters?: HistoryFilters;
+  onHistoryFiltersChange?: (filters: HistoryFilters) => void;
   admissionDate?: string;
+  dateOfBirth?: string;
   canManage?: boolean;
   events?: AuthEvent[];
   active?: boolean;
@@ -92,6 +98,10 @@ export function ClinicalAssessmentsSection(
 function AssessmentWorkspace({
   authId,
   admissionDate,
+  dateOfBirth,
+  showTrends = false,
+  historyFilters,
+  onHistoryFiltersChange,
   canManage = false,
   events = [],
   active = true,
@@ -176,11 +186,13 @@ function AssessmentWorkspace({
         return;
       }
       if (signal.aborted) return;
-      setEvidence({});
+      setEvidence(Object.fromEntries(assessments.filter(row => row.documents != null).map(row => [
+        row.id, { status: "ready", documents: row.documents ?? [] },
+      ])));
       setState({ status: "ready", assessments });
-      // The current API lists evidence per assessment. Load metadata sequentially.
       for (const assessment of assessments) {
         if (signal.aborted) return;
+        if (assessment.documents != null) continue;
         let next: Evidence;
         try {
           const documents = await fetchAssessmentDocuments(
@@ -363,6 +375,15 @@ function AssessmentWorkspace({
     setViewing(record);
   }
 
+  const [localFilters, setLocalFilters] = useState<HistoryFilters>({ instrument: "", from: "", through: "" });
+  const filters = historyFilters ?? localFilters;
+  const setFilters = onHistoryFiltersChange ?? setLocalFilters;
+  const records = state.status === "ready" ? state.assessments : [];
+  const visible = useMemo(
+    () => showTrends ? filterHistory(records, catalog ?? [], filters) : records,
+    [showTrends, records, catalog, filters]
+  );
+
   const fileError = file ? validateAssessmentPdf(file) : null;
   return (
     <section className="space-y-3" aria-label="Clinical assessment history">
@@ -408,7 +429,18 @@ function AssessmentWorkspace({
       )}
       {state.status === "ready" && (
         <>
-          {state.assessments.length === 0 ? (
+          {showTrends && records.length > 0 && (
+            <AssessmentTrends
+              records={records}
+              visible={visible}
+              catalog={catalog ?? []}
+              filters={filters}
+              onChange={setFilters}
+            />
+          )}
+          {records.length > 0 && !visible.length ? (
+            <Notice>No assessments match these filters.</Notice>
+          ) : records.length === 0 ? (
             <p className="text-sm text-[color:var(--cqf-text-secondary)]">
               No clinical assessments recorded for this authorization.
             </p>
@@ -437,7 +469,7 @@ function AssessmentWorkspace({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--cqf-border)]">
-                  {state.assessments.map((assessment) => {
+                  {visible.map((assessment) => {
                     const attachments = evidence[assessment.id];
                     const documents =
                       attachments?.status === "ready"
@@ -453,6 +485,7 @@ function AssessmentWorkspace({
                       admissionDate,
                       documents === undefined || documents.length > 0
                     );
+                    const historicalDays = daysBeforeAdmission(assessment.assessed_at, admissionDate);
                     const protectedPdf = preAdmission && documents?.length === 1;
                     const deleteTogether = preAdmission && !!documents?.length;
 
@@ -485,6 +518,11 @@ function AssessmentWorkspace({
                           <span className="block text-xs font-normal text-[color:var(--cqf-text-secondary)]">
                             Assessment #{assessment.id}
                           </span>
+                          {showTrends && (
+                            <span className="block text-xs font-normal">
+                              Source: {formatValue(assessment.source)} · Updated {formatDateTime(assessment.updated_at)}
+                            </span>
+                          )}
                           <DataQualityIssues issues={assessment.quality_issues} />
                         </th>
                         <td className={cellClass}>
@@ -497,8 +535,12 @@ function AssessmentWorkspace({
                           {formatAssessmentDate(assessment.assessed_at)}
                           {preAdmission && !dateError && (
                             <div className="mt-1 text-xs text-[color:var(--cqf-text-secondary)]">
-                              Pre-admission assessment
+                              <span className="block">Pre-admission assessment</span>
+                              {historicalDays !== null && <span>{historicalDays.toLocaleString()} days before admission</span>}
                             </div>
+                          )}
+                          {dateError && historicalDays !== null && (
+                            <div className="text-xs">{historicalDays.toLocaleString()} days before admission</div>
                           )}
                           {dateError && (
                             <div className="mt-1 max-w-48 whitespace-normal text-xs text-[color:var(--cqf-warning)]">
@@ -652,7 +694,7 @@ function AssessmentWorkspace({
           )}
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs text-[color:var(--cqf-text-secondary)]">
-              {state.assessments.length} recorded{" "}
+              {showTrends && `${visible.length} of `}{state.assessments.length} recorded{" "}
               {state.assessments.length === 1 ? "assessment" : "assessments"}
             </p>
             {canManage && (
@@ -705,6 +747,7 @@ function AssessmentWorkspace({
               }
               catalog={catalog ?? []}
               admissionDate={admissionDate}
+              dateOfBirth={dateOfBirth}
               hasSupportingPdf={
                 dialog.kind === "correct" &&
                 hasEvidence(dialog.assessment.id)

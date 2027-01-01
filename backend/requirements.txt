@@ -11,3 +11,5 @@ pypdf>=7.3.1,<8
 argon2-cffi>=25.1.0,<26
 pyotp>=2.9.0,<3
 sqlcipher3>=0.5.4,<1
+pypdfium2==5.15.2
+tesserocr==2.13.0

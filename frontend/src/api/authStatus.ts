@@ -8,6 +8,7 @@ function mapApiAuthToAuthRequest(item: any): AuthRequest {
 
   return {
     id: String(item.id),
+    qualityAlerts: Array.isArray(item.quality_alerts) ? item.quality_alerts : [],
     isVoided: Boolean(item.is_voided),
     voidedAt: item.voided_at ?? null,
     voidedByUserId: item.voided_by_user_id ?? null,

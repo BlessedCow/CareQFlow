@@ -318,8 +318,17 @@ class AuthUpdate(BaseModel):
         return self
 
 
+class AuthQualityAlert(BaseModel):
+    assessment_id: int | None = None
+    instrument: str | None = None
+    assessed_at: str | None = None
+    days_before_admission: int | None = None
+    issues: list[str]
+
+
 class AuthRecord(AuthBase):
     id: int
+    quality_alerts: list[AuthQualityAlert] = Field(default_factory=list)
     is_voided: bool = False
     voided_at: str | None = None
     voided_by_user_id: int | None = None
@@ -599,7 +608,12 @@ class ClinicalAssessmentBase(BaseModel):
 
 
 class ClinicalAssessmentCreate(ClinicalAssessmentBase):
-    pass
+    @field_validator("score", mode="before")
+    @classmethod
+    def reject_boolean_score(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("score must be numeric.")
+        return value
 
 
 class ClinicalAssessmentUpdate(BaseModel):
@@ -618,6 +632,13 @@ class ClinicalAssessmentUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    @field_validator("score", mode="before")
+    @classmethod
+    def reject_boolean_score(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("score must be numeric.")
+        return value
+
 
 class ClinicalAssessmentRecord(ClinicalAssessmentBase):
     id: int
@@ -626,7 +647,16 @@ class ClinicalAssessmentRecord(ClinicalAssessmentBase):
     updated_at: str
 
 
+class ClinicalAssessmentOriginalScore(BaseModel):
+    assessment_id: int
+    document_id: int
+    instrument: str
+    score: float
+
+
 class ClinicalAssessmentHistoryRecord(ClinicalAssessmentRecord):
+    documents: list[AssessmentDocumentRecord] | None = None
+    original_score: ClinicalAssessmentOriginalScore | None = None
     quality_issues: list[str] = Field(default_factory=list)
 
 
@@ -675,6 +705,7 @@ class AuthDecisionSnapshotCreate(AuthDecisionSnapshotBase):
 
 
 class AuthDecisionSnapshotRecord(AuthDecisionSnapshotBase):
+    p2p_reviewer: str | None = None
     id: int
     auth_id: int
     created_at: str
@@ -691,6 +722,15 @@ class DecisionDocumentReference(BaseModel):
 class DecisionClinicalEvidence(BaseModel):
     origin: Literal["captured", "no_score", "reconstructed"]
     assessment_state: Literal["matches", "modified", "deleted"] | None
+    saved_updated_at: str | None = None
+    source_changes: dict[
+        Literal[
+            "updated_at", "assessment_event_id", "assessed_at", "instrument",
+            "instrument_version", "scoring_method", "score", "source",
+        ],
+        str | int | float | None,
+    ] | None = None
+    added_document_ids: list[int] | None = None
     assessment_id: int | None
     assessment_event_id: int | None
     source: Literal["manual", "imported", "timeline", "other"] | None

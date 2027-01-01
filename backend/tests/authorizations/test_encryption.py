@@ -1396,7 +1396,6 @@ def test_failed_backup_verification_prevents_rotation_and_success_audit(
     assert audit_events == []
 
 
-
 def test_legacy_migration_covers_every_encrypted_authorization_field():
     auth_id = insert_authorization()
     fields = sorted(ENCRYPTED_AUTH_FIELDS)
@@ -1420,3 +1419,42 @@ def test_legacy_migration_covers_every_encrypted_authorization_field():
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM auths WHERE id = ?", (auth_id,)).fetchone()
         assert {field: row[field] for field in fields} == ciphertexts
+
+
+def test_rotate_decision_reviewer_preserves_value_and_rejects_plaintext(monkeypatch):
+    current_key, previous_key = configure_field_key_rotation(monkeypatch)
+    auth_id = insert_authorization(
+        client_name="", member_id="", auth_number="", group_number="", date_of_birth=""
+    )
+    token = Fernet(previous_key.encode()).encrypt(b"Sample Reviewer").decode()
+    with get_conn() as conn:
+        snapshot_id = conn.execute(
+            """
+            INSERT INTO auth_decision_snapshots (
+                auth_id, facility, loc, auth_type, outcome, decision_at, created_at, updated_at,
+                review_type, snapshot_role, p2p_reviewer
+            ) VALUES (?, 'Example', 'RTC', 'Initial', 'P2P Upheld', '2025-01-01', '2025', '2025',
+                      'p2p', 'follow_up', ?)
+            """,
+            (auth_id, ENCRYPTED_TEXT_PREFIX + token),
+        ).lastrowid
+
+    assert rotate_field_encryption_data()["authorization_fields"] == 1
+    assert rotate_field_encryption_data()["authorization_fields"] == 0
+    with get_conn() as conn:
+        saved = conn.execute(
+            "SELECT p2p_reviewer FROM auth_decision_snapshots WHERE id = ?",
+            (snapshot_id,),
+        ).fetchone()["p2p_reviewer"]
+        assert (
+            Fernet(current_key.encode()).decrypt(
+                saved.removeprefix(ENCRYPTED_TEXT_PREFIX).encode()
+            )
+            == b"Sample Reviewer"
+        )
+        conn.execute(
+            "UPDATE auth_decision_snapshots SET p2p_reviewer = 'invalid' WHERE id = ?",
+            (snapshot_id,),
+        )
+    with pytest.raises(DecryptionError):
+        rotate_field_encryption_data()

@@ -15,6 +15,7 @@ from authstatus_api.persistence.migration_steps.assessment_documents import (
 from authstatus_api.persistence.migration_steps.assessment_results import (
     add_clinical_assessment_results,
 )
+from authstatus_api.persistence.migration_steps.assessment_review import create_assessment_review_tables
 from authstatus_api.persistence.migration_steps.audit import (
     add_audit_event_columns,
 )
@@ -24,6 +25,7 @@ from authstatus_api.persistence.migration_steps.authorizations import (
     add_authorization_query_indexes,
     add_authorization_void_columns,
     add_core_authorization_columns,
+    add_decision_p2p_reviewer,
     add_decision_provenance_columns,
     add_denial_follow_up_columns,
     add_retro_review_context_columns,
@@ -243,6 +245,14 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(
         migration_id="0023_decision_evidence_details",
         apply=add_decision_evidence_details,
+    ),
+    Migration(
+        migration_id="0024_decision_p2p_reviewer",
+        apply=add_decision_p2p_reviewer,
+    ),
+    Migration(
+        migration_id="0025_assessment_review",
+        apply=create_assessment_review_tables,
     ),
 )
 

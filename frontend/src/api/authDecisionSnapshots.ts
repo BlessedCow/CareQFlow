@@ -3,6 +3,13 @@ import { API_BASE_URL, authenticatedFetch } from "./client";
 export interface DecisionClinicalEvidence {
   origin: "captured" | "no_score" | "reconstructed";
   assessment_state: "matches" | "modified" | "deleted" | null;
+  saved_updated_at?: string | null;
+  source_changes?: Partial<Record<
+    "updated_at" | "assessment_event_id" | "assessed_at" | "instrument" |
+    "instrument_version" | "scoring_method" | "score" | "source",
+    string | number | null
+  >> | null;
+  added_document_ids?: number[] | null;
   assessment_id: number | null;
   assessment_event_id: number | null;
   source: "manual" | "imported" | "timeline" | "other" | null;
@@ -37,6 +44,42 @@ function validEvidence(evidence: DecisionClinicalEvidence): boolean {
       documents.some((doc) => !doc || !positiveId(doc.id) || typeof doc.still_linked !== "boolean")
     ))
   ) return false;
+
+  const { source_changes: changes, added_document_ids: added, saved_updated_at: updated } = evidence;
+  if (updated != null && (origin !== "captured" || typeof updated !== "string")) return false;
+  if (changes != null) {
+    if (origin !== "captured" || state === "deleted" || typeof changes !== "object" ||
+        Array.isArray(changes) || (Object.keys(changes).length > 0) !== (state === "modified")) return false;
+    for (const [key, value] of Object.entries(changes)) {
+      switch (key) {
+        case "score":
+          if (value !== null && !Number.isFinite(value)) return false;
+          break;
+        case "assessment_event_id":
+          if (value !== null && (typeof value !== "number" || !positiveId(value))) return false;
+          break;
+        case "source":
+          if (typeof value !== "string" || !["manual", "imported", "timeline", "other"].includes(value)) return false;
+          break;
+        case "instrument_version":
+        case "scoring_method":
+          if (value !== null && typeof value !== "string") return false;
+          break;
+        case "updated_at":
+        case "assessed_at":
+        case "instrument":
+          if (typeof value !== "string") return false;
+          break;
+        default:
+          return false;
+      }
+    }
+  }
+  if (added != null && (
+    documents === null || state === "deleted" || !Array.isArray(added) ||
+    new Set(added).size !== added.length ||
+    added.some((id) => !positiveId(id) || documents.some((doc) => doc.id === id))
+  )) return false;
 
   if (count === 0) {
     return origin !== "captured" && evidence.assessment_id === null && evidence.score === null;
@@ -82,6 +125,7 @@ export interface AuthDecisionSnapshot {
   source: string;
   snapshot_role: string;
   review_type: string;
+  p2p_reviewer?: string | null;
   parent_snapshot_id: number | null;
   root_snapshot_id: number | null;
   follow_up_decision_at: string | null;
@@ -138,6 +182,7 @@ export async function fetchAuthDecisionSnapshots(
       String(snapshot.auth_id) !== authId ||
       !Number.isSafeInteger(snapshot.id) ||
       snapshot.id <= 0 ||
+      (snapshot.p2p_reviewer != null && typeof snapshot.p2p_reviewer !== "string") ||
       seenIds.has(snapshot.id)
     ) {
       throw new Error("Invalid decision history response.");

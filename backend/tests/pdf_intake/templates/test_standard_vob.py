@@ -312,3 +312,54 @@ def test_normalizes_form_field_whitespace():
 
     assert extraction.facility is not None
     assert extraction.facility.value == "Example Facility"
+
+
+def test_ocr_only_vob_candidate_requires_review():
+    text = BLANK_STANDARD_VOB_TEXT.replace(
+        "FACILITY: CALLER:", "FACILITY: Example Facility CALLER:"
+    )
+    result = parse_standard_vob(
+        PdfTextExtractionResult(1, ("",), "", False, (), ((1, text),), "completed")
+    )
+    assert result.is_match
+    assert result.facility is not None
+    assert result.facility.value == "Example Facility"
+    assert result.facility.source == ExtractionSource.OCR
+    assert result.facility.confidence == ExtractionConfidence.LOW
+    assert result.facility.needs_review
+    assert result.facility.ocr_pages == (1,)
+
+
+def test_vob_conflicting_ocr_value_is_withheld_without_losing_other_fields():
+    text = BLANK_STANDARD_VOB_TEXT.replace(
+        "FACILITY: CALLER:", "FACILITY: Native Facility CALLER:"
+    )
+    ocr = "FACILITY: Different Facility\nPATIENT: Synthetic Patient"
+    result = parse_standard_vob(
+        PdfTextExtractionResult(1, (text,), text, True, (), ((1, ocr),), "completed")
+    )
+    assert result.is_match
+    assert result.facility is None
+    assert result.conflicts == ("facility",)
+    assert result.patient_name is not None
+    assert result.patient_name.source == ExtractionSource.OCR
+
+
+def test_vob_same_identifier_inherits_ocr_provenance():
+    text = BLANK_STANDARD_VOB_TEXT
+    result = parse_standard_vob(
+        PdfTextExtractionResult(
+            1,
+            (text,),
+            text,
+            True,
+            (form_field("text_25attw", "SAME"),),
+            ((1, "MEDICAL ID#: TEST-123 MEDICAL GROUP#: NONE"),),
+            "completed",
+        )
+    )
+    assert result.behavioral_health_member_id is not None
+    assert result.behavioral_health_member_id.value == "TEST-123"
+    assert result.behavioral_health_member_id.source == ExtractionSource.OCR
+    assert result.behavioral_health_member_id.needs_review
+    assert result.behavioral_health_member_id.ocr_pages == (1,)

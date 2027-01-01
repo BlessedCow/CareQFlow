@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
-from typing import Annotated
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 from starlette.types import Message
 
+from authstatus_api.authorizations.quality_alert_management import has_active_quality_alerts
 from authstatus_api.errors import (
     request_validation_exception_handler,
     unhandled_exception_handler,
@@ -89,7 +90,7 @@ async def _bounded_request(request: Request) -> Request:
 
 
 class PersonalNoteRoute(APIRoute):
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
 
         async def handle(request: Request) -> Response:
@@ -138,7 +139,9 @@ def read_registered_name_review_status(request: Request) -> dict[str, bool]:
         raise HTTPException(status_code=401, detail="Authentication required.")
     validate_csrf_request(request)
     current_user = get_current_user(user)
-    return {"pending": has_pending_registered_name_reviews(current_user)}
+    return {"pending": (
+        has_pending_registered_name_reviews(current_user) or has_active_quality_alerts(current_user)
+    )}
 
 
 @router.get("/registered-name-reviews", response_model=RegisteredNameReviewList)

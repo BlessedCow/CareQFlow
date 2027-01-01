@@ -129,9 +129,7 @@ def test_date_only_bounds_include_the_entire_recorded_day():
             decision_at=timestamp,
         )
 
-    records = list_decision_snapshots(
-        start_at="2026-09-10", end_at="2026-09-10"
-    )
+    records = list_decision_snapshots(start_at="2026-09-10", end_at="2026-09-10")
 
     assert len(records) == 2
     assert all(record["decision_at"].startswith("2026-09-10") for record in records)
@@ -550,6 +548,7 @@ def test_build_denial_insights_reports_p2p_follow_up_metrics():
         {
             "p2p_requested": True,
             "p2p_decided_at": "2026-09-06T12:00:00+00:00",
+            "p2p_reviewer": "Sample Reviewer",
             "p2p_outcome": "Overturned",
         },
     )
@@ -604,6 +603,18 @@ def test_build_denial_insights_reports_p2p_follow_up_metrics():
 
     assert result["summary"]["decision_count"] == 3
     assert result["summary"]["denied_count"] == 3
+
+    assert result["reviewer_outcomes"] is None
+    assert "Sample Reviewer" not in str(result)
+    assert "enc:" not in str(result)
+    report = build_denial_insights(dimensions=["insurance"], compare_by="p2p_reviewer")
+    rows = report["reviewer_outcomes"]
+    assert sum(row["resolved_count"] for row in rows) == p2p["resolved_count"]
+    named = next(row for row in rows if row["reviewer"] == "Sample Reviewer")
+    assert named["payer"] == "Payer A"
+    assert named["overturn_rate"] == 1
+    assert named["sample_state"] == "insufficient"
+    assert next(row for row in rows if row["reviewer"] is None)["upheld_count"] == 1
 
 
 def test_build_denial_insights_supports_filtered_baseline():
@@ -705,3 +716,78 @@ def test_denial_insights_excludes_voided_retro_roots():
     )
 
     assert all(item["id"] != snapshot["id"] for item in list_retro_root_snapshots())
+
+
+def test_live_p2p_does_not_repeat_on_older_or_filtered_decisions():
+    auth = create_auth(
+        {
+            "facility": "Example",
+            "client_name": "Sample",
+            "loc": "RTC",
+            "submission_methods": "Fax",
+            "auth_type": "Concurrent",
+            "status": "Denied",
+            "requested_days": 3,
+            "denied_days": 3,
+            "decision_at": "2025-04-01",
+        }
+    )
+    update_auth(auth["id"], {"decision_at": "2025-04-05", "p2p_requested": True})
+    result = build_denial_insights(dimensions=["loc"])["follow_up_metrics"]["p2p"]
+    assert result["eligible_count"] == 2
+    assert result["pending_count"] == 1
+    older = build_denial_insights(dimensions=["loc"], end_at="2025-04-02")
+    assert older["follow_up_metrics"]["p2p"]["pending_count"] == 0
+
+
+def test_linked_appeal_paths_and_resolution_times(monkeypatch):
+    from authstatus_api.authorizations.denial_insights import repository
+
+    roots = [
+        dict(
+            id=i,
+            auth_id=i,
+            snapshot_role="root",
+            review_type="initial",
+            outcome="Denied",
+            decision_at="2025-01-01",
+        )
+        for i in (1, 2, 3)
+    ]
+
+    def follow(root, ident, parent, kind, outcome, day):
+        return {
+            "root_snapshot_id": root,
+            "auth_id": root,
+            "id": ident,
+            "parent_snapshot_id": parent,
+            "review_type": kind,
+            "outcome": outcome,
+            "follow_up_decision_at": day,
+        }
+
+    rows = [
+        follow(1, 4, 1, "p2p", "P2P Upheld", "2025-01-01"),
+        follow(1, 5, 4, "appeal", "Appeal Denied", "2025-01-02"),
+        follow(1, 6, 4, "appeal", "Appeal Overturned", "2025-01-06"),
+        follow(2, 7, 2, "appeal", "Appeal Approved", "2025-01-03"),
+        follow(3, 8, None, "appeal", "Appeal Denied", "2024-12-30"),
+        follow(3, 9, 3, "p2p", "P2P Pending", "2025-01-05"),
+        {**follow(1, 10, 1, "appeal", "Appeal Denied", "2025-01-09"), "auth_id": 2},
+    ]
+    monkeypatch.setattr(repository, "_list_follow_up_snapshots", lambda ids: rows)
+    monkeypatch.setattr(repository, "_list_follow_up_auth_states", lambda ids: {})
+    metrics, _ = repository._build_follow_up_metrics(roots)
+    assert metrics["p2p"]["median_days_from_decision"] == 0
+    assert metrics["p2p"]["resolved_count"] == 1
+    appeal = metrics["appeal"]
+    assert appeal["resolution_rate"] == 1
+    assert appeal["resolved_count"] == 3
+    assert appeal["overturn_rate"] == 0.3333
+    assert appeal["timed_count"] == 2
+    assert appeal["median_days_from_decision"] == 3.5
+    assert appeal["appeal_paths"] == {
+        "after_p2p": {"resolved_count": 1, "overturned_count": 1},
+        "direct": {"resolved_count": 1, "overturned_count": 0},
+        "unknown": {"resolved_count": 1, "overturned_count": 0},
+    }

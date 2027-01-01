@@ -275,6 +275,13 @@ Audit metadata identifies changed field names.
 
 ## Editing Dates
 
+New authorization drafts have **Same as admission date** and **Same as auth end date**
+enabled by default. The linked authorization start date and review due date update
+automatically and cannot be edited while linked. Uncheck the corresponding option when
+the dates differ. Existing records with different dates retain their separate values;
+continued-stay and level-of-care change drafts keep the original admission date separate
+from the new authorization period.
+
 When editing:
 
 - Keep the initial admit date as the original admission date
@@ -585,18 +592,39 @@ Review the requested review date, time zone, edit history, and timeline events b
 ## Reviewing data quality
 
 Open **Data quality checks** on a record to see the fields that need review.
+The red indicator beside a client in the authorization list identifies current actionable
+authorization and assessment issues. Expand it to see the affected assessment, date and issue.
+Admins can also review active records in **Admin Alerts**. These checks are derived from current
+records and linked document metadata. Administrators may acknowledge or dismiss these alerts
+individually or in batches without changing the source record. Correct the source record
+through the existing authorized workflow. Read-only users can inspect alerts but cannot
+correct records. Voided authorizations are excluded from the active alerts.
+
+In **Authorization Work Queue**, the **Assessment** action opens the existing Clinical Assessments
+tab for an editable authorization. The separate **Clinical Assessments** workspace supports
+search by patient, facility or authorization reference, admission date filters and sorting.
+Instrument and assessment date filters remain selected when switching authorizations.
+For instruments with overall scores and recorded components, the overall trend is displayed
+first. Expand it to view the component trends.
 
 - **Authorization information** checks missing payer, facility and level of care, calendar dates,
   reversed periods, excess day allocations and incomplete follow-up decisions.
 - **Clinical Assessments** checks historical results against the current instrument catalog and
-  checks for missing pre-admission documentation. An unregistered instrument requires manual review.
+  checks for missing pre-admission documentation, future dates and dates before birth.
+  New or corrected dates before birth or in the future are rejected. Documented historical assessments
+  are allowed; the age relative to admission is displayed without applying an arbitrary age cutoff.
+  A custom instrument whose score cannot be verified receives an advisory in its assessment history,
+  not an actionable authorization alert solely because the instrument is unregistered.
   Possible duplicates share an instrument, version, scoring method and time. Date-only records
   remain distinct from timed records. Offset timestamps are compared in UTC.
 - **Decision History** checks snapshot fields, denial details, day allocations, treatment duration,
   review dates, follow-up links and clinical evidence. It also shows changes to source assessments and
   document links. Check the source before correcting an entry. Historical snapshots remain intact.
 
-New decision snapshots reject negative day counts. Other findings are advisory. A repeated decision
+New decision snapshots reject negative day counts. Other findings are advisory.
+A partial approval does not imply a denial of every remaining requested day.
+Unallocated days remain unallocated, and denial metadata is checked only for a documented
+denial or explicitly denied days. A repeated decision
 can be legitimate. CareQFlow flags matching authorization, event, review, level of care, outcome and
 time within the selected population without deleting or merging records.
 

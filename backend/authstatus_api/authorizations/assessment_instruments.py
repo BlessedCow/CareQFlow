@@ -240,6 +240,22 @@ ASSESSMENT_INSTRUMENTS: tuple[AssessmentInstrument, ...] = (
         ),
     ),
     AssessmentInstrument(
+        instrument="CAGE",
+        category="Substance use",
+        min_score=0,
+        max_score=4,
+        score_guidance="Alcohol-use screening score. A screening result does not establish a diagnosis.",
+    ),
+    AssessmentInstrument(
+        instrument="CAGE-AID",
+        category="Substance use",
+        min_score=0,
+        max_score=4,
+        score_guidance=(
+            "Alcohol and drug-use screening score. A screening result does not establish a diagnosis."
+        ),
+    ),
+    AssessmentInstrument(
         instrument="CIWA-Ar",
         category="Withdrawal",
         min_score=0,
@@ -350,6 +366,14 @@ ASSESSMENT_INSTRUMENTS: tuple[AssessmentInstrument, ...] = (
         ),
     ),
     AssessmentInstrument(
+        instrument="GAD-2",
+        category="Anxiety screening",
+        min_score=0,
+        max_score=6,
+        aliases=("Generalized Anxiety Disorder-2", "Generalized Anxiety Disorder 2-item"),
+        score_guidance="Brief screening score; not a diagnosis or a substitute for the GAD-7.",
+    ),
+    AssessmentInstrument(
         instrument="GAD-7",
         category="Anxiety",
         min_score=0,
@@ -359,6 +383,19 @@ ASSESSMENT_INSTRUMENTS: tuple[AssessmentInstrument, ...] = (
             ScoreBand(9, "Mild anxiety symptoms"),
             ScoreBand(14, "Moderate anxiety symptoms"),
             ScoreBand(21, "Severe anxiety symptoms"),
+        ),
+    ),
+    AssessmentInstrument(
+        instrument="ISI",
+        category="Sleep",
+        min_score=0,
+        max_score=28,
+        aliases=("Insomnia Severity Index",),
+        score_bands=(
+            ScoreBand(7, "Minimal insomnia symptom range"),
+            ScoreBand(14, "Subthreshold insomnia symptom range"),
+            ScoreBand(21, "Moderate insomnia symptom range"),
+            ScoreBand(28, "Severe insomnia symptom range"),
         ),
     ),
     AssessmentInstrument(
@@ -424,6 +461,14 @@ ASSESSMENT_INSTRUMENTS: tuple[AssessmentInstrument, ...] = (
         ),
     ),
     AssessmentInstrument(
+        instrument="PHQ-2",
+        category="Depression screening",
+        min_score=0,
+        max_score=6,
+        aliases=("Patient Health Questionnaire-2", "Patient Health Questionnaire 2-item"),
+        score_guidance="Brief screening score; not a diagnosis or a substitute for the PHQ-9.",
+    ),
+    AssessmentInstrument(
         instrument="PHQ-9",
         category="Depression",
         min_score=0,
@@ -443,21 +488,15 @@ def _normalize_instrument_name(name: str) -> str:
     return re.sub(r"[\s-]+", "", name.casefold())
 
 
-def get_assessment_instrument(name: str) -> AssessmentInstrument | None:
-    normalized_name = _normalize_instrument_name(name)
+_INSTRUMENT_BY_NAME = {
+    _normalize_instrument_name(name): instrument
+    for instrument in ASSESSMENT_INSTRUMENTS
+    for name in (instrument.instrument, *instrument.aliases)
+}
 
-    return next(
-        (
-            instrument
-            for instrument in ASSESSMENT_INSTRUMENTS
-            if normalized_name
-            in {
-                _normalize_instrument_name(candidate)
-                for candidate in (instrument.instrument, *instrument.aliases)
-            }
-        ),
-        None,
-    )
+
+def get_assessment_instrument(name: str) -> AssessmentInstrument | None:
+    return _INSTRUMENT_BY_NAME.get(_normalize_instrument_name(name))
 
 
 def validate_registered_assessment(
